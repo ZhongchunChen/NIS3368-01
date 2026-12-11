@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "server exited with error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	time.Local = cfg.Location
+
+	log, err := config.NewLogger(cfg)
+	if err != nil {
+		return fmt.Errorf("init logger: %w", err)
+	}
+	defer func() {
+		_ = log.Sync()
+	}()
+
+	router := newRouter(cfg, log, nil, nil)
+	srv := &http.Server{
+		Addr:              cfg.Server.Addr(),
+		Handler:           router,
+		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout,
+		ReadTimeout:       cfg.Server.ReadTimeout,
+		WriteTimeout:      cfg.Server.WriteTimeout,
+		IdleTimeout:       cfg.Server.IdleTimeout,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Info("starting backend server",
+			zap.String("addr", srv.Addr),
+			zap.String("env", cfg.AppEnv),
+			zap.String("timezone", cfg.Timezone),
+		)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			return fmt.Errorf("listen and serve: %w", err)
+		}
+		return nil
+	case <-sigCtx.Done():
+		log.Info("shutdown signal received, draining connections",
+			zap.Duration("timeout", cfg.Server.ShutdownTimeout),
+		)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
+		defer cancel()
+
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			return fmt.Errorf("graceful shutdown: %w", err)
+		}
+		log.Info("backend server stopped cleanly")
+		return nil
+	}
+}

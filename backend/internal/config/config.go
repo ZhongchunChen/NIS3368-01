@@ -1,0 +1,328 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/joho/godotenv"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+)
+
+const (
+	DefaultTimezone         = "Asia/Shanghai"
+	DefaultMaxJSONBodyBytes = 16 * 1024 // 16 KiB per docs/frontend/api.md (S07)
+)
+
+// Config holds all runtime configuration for the backend service.
+type Config struct {
+	AppEnv   string
+	Timezone string
+	Location *time.Location
+	Server   ServerConfig
+	Security SecurityConfig
+	Log      LogConfig
+	MySQL    MySQLConfig
+	Redis    RedisConfig
+	JWT      JWTConfig
+	AI       AIConfig
+}
+
+type ServerConfig struct {
+	Host              string
+	Port              int
+	ReadHeaderTimeout time.Duration
+	ReadTimeout       time.Duration
+	WriteTimeout      time.Duration
+	IdleTimeout       time.Duration
+	ShutdownTimeout   time.Duration
+}
+
+type SecurityConfig struct {
+	AllowedHosts     []string
+	AllowedOrigins   []string
+	MaxJSONBodyBytes int64
+}
+
+type LogConfig struct {
+	Level string
+}
+
+type MySQLConfig struct {
+	DSN string
+}
+
+type RedisConfig struct {
+	Addr     string
+	Password string
+	DB       int
+}
+
+type JWTConfig struct {
+	Secret    string
+	Issuer    string
+	AccessTTL time.Duration
+}
+
+type AIConfig struct {
+	ServiceURL    string
+	InternalToken string
+	MaxUploadMB   int
+}
+
+// Addr returns the host:port bind address for the HTTP server.
+func (s ServerConfig) Addr() string {
+	return net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
+}
+
+// Load loads optional .env files (without overriding existing environment
+// variables) and parses runtime configuration from the process environment.
+func Load() (Config, error) {
+	_ = godotenv.Load(".env", "../.env")
+	return LoadFromEnv(os.LookupEnv)
+}
+
+// LoadFromEnv parses and validates configuration using the supplied env lookup function.
+func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
+	getStr := func(key, fallback string) string {
+		if v, ok := lookup(key); ok {
+			trimmed := strings.TrimSpace(v)
+			if trimmed != "" {
+				return trimmed
+			}
+		}
+		return fallback
+	}
+
+	getInt := func(key string, fallback int) (int, error) {
+		raw, ok := lookup(key)
+		if !ok || strings.TrimSpace(raw) == "" {
+			return fallback, nil
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return 0, fmt.Errorf("invalid integer for %s: %w", key, err)
+		}
+		return n, nil
+	}
+
+	appEnv := strings.ToLower(getStr("APP_ENV", "development"))
+	switch appEnv {
+	case "development", "test", "production":
+	default:
+		return Config{}, fmt.Errorf("invalid APP_ENV %q: must be development, test, or production", appEnv)
+	}
+
+	tz := getStr("TZ", DefaultTimezone)
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid TZ %q: %w", tz, err)
+	}
+
+	host := getStr("BACKEND_HOST", "127.0.0.1")
+	port, err := getInt("BACKEND_PORT", 8080)
+	if err != nil {
+		return Config{}, err
+	}
+	if port < 1 || port > 65535 {
+		return Config{}, fmt.Errorf("invalid BACKEND_PORT %d: must be between 1 and 65535", port)
+	}
+
+	allowedHosts := parseCSVLower(getStr("ALLOWED_HOSTS", ""))
+	if len(allowedHosts) == 0 && appEnv != "production" {
+		allowedHosts = []string{
+			net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+			net.JoinHostPort("localhost", strconv.Itoa(port)),
+		}
+	}
+
+	allowedOrigins := parseCSVLower(getStr("ALLOWED_ORIGINS", ""))
+	if len(allowedOrigins) == 0 && appEnv != "production" {
+		allowedOrigins = []string{
+			"http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+			"http://" + net.JoinHostPort("localhost", strconv.Itoa(port)),
+		}
+	}
+
+	defaultLogLevel := "info"
+	if appEnv == "development" {
+		defaultLogLevel = "debug"
+	}
+	logLevel := strings.ToLower(getStr("LOG_LEVEL", defaultLogLevel))
+	switch logLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		return Config{}, fmt.Errorf("invalid LOG_LEVEL %q: must be debug, info, warn, or error", logLevel)
+	}
+
+	mysqlDSN := getStr("MYSQL_DSN", "")
+	if mysqlDSN == "" {
+		mysqlHost := getStr("MYSQL_HOST", "127.0.0.1")
+		mysqlPort := getStr("MYSQL_PORT", "3307")
+		mysqlUser := getStr("MYSQL_USER", "jiaoliu")
+		mysqlPassword := getStr("MYSQL_PASSWORD", "")
+		mysqlDB := getStr("MYSQL_DATABASE", "jiaoliu")
+		mysqlDSN = buildMySQLDSN(mysqlUser, mysqlPassword, mysqlHost, mysqlPort, mysqlDB, tz)
+	}
+
+	redisAddr := getStr("REDIS_ADDR", "")
+	if redisAddr == "" {
+		redisHost := getStr("REDIS_HOST", "127.0.0.1")
+		redisPort := getStr("REDIS_PORT", "6379")
+		redisAddr = net.JoinHostPort(redisHost, redisPort)
+	}
+
+	redisDB, err := getInt("REDIS_DB", 0)
+	if err != nil {
+		return Config{}, err
+	}
+	if redisDB < 0 {
+		return Config{}, fmt.Errorf("invalid REDIS_DB %d: must be >= 0", redisDB)
+	}
+
+	jwtTTLMinutes, err := getInt("JWT_ACCESS_TTL_MINUTES", 120)
+	if err != nil {
+		return Config{}, err
+	}
+	if jwtTTLMinutes <= 0 {
+		return Config{}, fmt.Errorf("invalid JWT_ACCESS_TTL_MINUTES %d: must be > 0", jwtTTLMinutes)
+	}
+
+	maxUploadMB, err := getInt("AI_MAX_UPLOAD_MB", 10)
+	if err != nil {
+		return Config{}, err
+	}
+	if maxUploadMB < 1 || maxUploadMB > 50 {
+		return Config{}, fmt.Errorf("invalid AI_MAX_UPLOAD_MB %d: must be between 1 and 50", maxUploadMB)
+	}
+
+	cfg := Config{
+		AppEnv:   appEnv,
+		Timezone: tz,
+		Location: loc,
+		Server: ServerConfig{
+			Host:              host,
+			Port:              port,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      120 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			ShutdownTimeout:   10 * time.Second,
+		},
+		Security: SecurityConfig{
+			AllowedHosts:     allowedHosts,
+			AllowedOrigins:   allowedOrigins,
+			MaxJSONBodyBytes: DefaultMaxJSONBodyBytes,
+		},
+		Log: LogConfig{
+			Level: logLevel,
+		},
+		MySQL: MySQLConfig{
+			DSN: mysqlDSN,
+		},
+		Redis: RedisConfig{
+			Addr:     redisAddr,
+			Password: getStr("REDIS_PASSWORD", ""),
+			DB:       redisDB,
+		},
+		JWT: JWTConfig{
+			Secret:    getStr("JWT_SECRET", ""),
+			Issuer:    getStr("JWT_ISSUER", "jiaoliu-backend"),
+			AccessTTL: time.Duration(jwtTTLMinutes) * time.Minute,
+		},
+		AI: AIConfig{
+			ServiceURL:    getStr("AI_SERVICE_URL", "http://127.0.0.1:8000"),
+			InternalToken: getStr("INTERNAL_API_TOKEN", ""),
+			MaxUploadMB:   maxUploadMB,
+		},
+	}
+
+	if err := cfg.validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func (c Config) validate() error {
+	if c.AppEnv == "production" {
+		if strings.TrimSpace(c.JWT.Secret) == "" {
+			return errors.New("JWT_SECRET is required when APP_ENV=production")
+		}
+		if strings.TrimSpace(c.MySQL.DSN) == "" {
+			return errors.New("MYSQL_DSN is required when APP_ENV=production")
+		}
+		if len(c.Security.AllowedHosts) == 0 {
+			return errors.New("ALLOWED_HOSTS is required when APP_ENV=production")
+		}
+	}
+	return nil
+}
+
+func parseCSVLower(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		item := strings.ToLower(strings.TrimSpace(part))
+		if item == "" {
+			continue
+		}
+		if _, exists := seen[item]; !exists {
+			seen[item] = struct{}{}
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func buildMySQLDSN(user, password, host, port, database, tz string) string {
+	params := url.Values{}
+	params.Set("charset", "utf8mb4")
+	params.Set("parseTime", "true")
+	params.Set("loc", tz)
+	params.Set("time_zone", "'+08:00'")
+
+	auth := user
+	if password != "" {
+		auth = user + ":" + password
+	}
+	return fmt.Sprintf("%s@tcp(%s)/%s?%s", auth, net.JoinHostPort(host, port), database, params.Encode())
+}
+
+// NewLogger creates a structured zap logger configured for the current environment
+// and timezone.
+func NewLogger(cfg Config) (*zap.Logger, error) {
+	var zapCfg zap.Config
+	if cfg.AppEnv == "production" {
+		zapCfg = zap.NewProductionConfig()
+	} else {
+		zapCfg = zap.NewDevelopmentConfig()
+		zapCfg.Encoding = "json"
+	}
+
+	level, err := zapcore.ParseLevel(cfg.Log.Level)
+	if err != nil {
+		return nil, fmt.Errorf("parse log level %q: %w", cfg.Log.Level, err)
+	}
+	zapCfg.Level = zap.NewAtomicLevelAt(level)
+
+	loc := cfg.Location
+	if loc == nil {
+		loc = time.UTC
+	}
+	zapCfg.EncoderConfig.TimeKey = "ts"
+	zapCfg.EncoderConfig.EncodeTime = func(t time.Time, enc zapcore.PrimitiveArrayEncoder) {
+		enc.AppendString(t.In(loc).Format(time.RFC3339Nano))
+	}
+
+	return zapCfg.Build()
+}
