@@ -1,0 +1,6 @@
+beautifulsoup4>=4.12,<5
+lxml>=5,<7
+requests>=2.32,<3
+pypdf>=5,<8
+fonttools>=4.50,<5
+Brotli>=1.1,<2
