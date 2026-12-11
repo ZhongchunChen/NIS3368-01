@@ -1,0 +1,54 @@
+# 交留联调 API 约定
+
+默认前缀为 `/api/v1`。成功响应使用 `{"data": ...}`，失败响应使用 `{"error":{"code":"…","message":"…"}}`。浏览器通过 [`frontend/public/api-client.js`](../../frontend/public/api-client.js) 访问。前端接口前缀可在 [`frontend/public/index.html`](../../frontend/public/index.html) 的 `data-api-base` 修改。
+
+## 七个接口
+
+| 方法和路径 | 输入 | 成功时的 `data` |
+|---|---|---|
+| `GET /health` | 无 | `{status, mode}` |
+| `GET /filters` | 无 | `schools`、`colleges`、`majors`、`fields`、`regions` 为字符串数组。另含 `periods: {id,label}[]`、`dataset`、`snapshotDate`。 |
+| `GET /advisors` | `q`，`school`，`college`，可重复提交 `major` 或 `id`，以及 `sort`、`page` | `{items: Advisor[], total, page, pageSize}` |
+| `GET /advisors/{id}` | 导师 ID | `Advisor` |
+| `GET /rankings` | `field`、`region`、`period`、`sort`、`order`、`page` | `{items, total, page, pageSize, period, dataset}`。每条为 `Advisor` 加 `rank`、`rankScore`。 |
+| `POST /matches` | `{"direction":"模型压缩","summary":"研究低成本推理"}` | `{items, mode}`。每条为 `{advisor, level, reason, evidence}` |
+| `POST /drafts` | `{"advisorId":"daniel","experience":"My research project…","variant":1}` | `{advisorId, subject, body, mode}` |
+
+导师目录的 `sort` 可选 `relevance`、`citations`、`publications`、`name`。榜单的 `period` 可选 `all` 和 `recent`，年份由筛选字典返回。页码从 1 开始，每页最多 30 条。院校、学院、专业、领域和地区采用筛选字典的值。
+
+## 前端使用的对象
+
+| 对象 | 字段约定 |
+|---|---|
+| `Advisor` | 字符串 `id`、`name`、`initials`、`school`、`college`、`region`、`directions`、`academicField`、`paper`。字符串数组 `majors`。`publications`、`citations`、`paperYear` 可为数字或 `null`。布尔 `hasProfile`。接入快照时包括校方个人页 `officialProfile`、头像 `portraitUrl`、论文 `papers`、招生公告 `admissions` 以及引用观测日 `citationObservedAt`。 |
+| 排名项 | `rank` 为名次，缺失论文数时为 `null`。示例榜单使用 `rankScore`，快照榜单按 DBLP 论文数计算，`rankScore` 为 `null`。个人匹配程度来自独立的匹配接口。 |
+| 匹配项 | `advisor` 为 `Advisor`，`level` 为 `related` 或 `limited`，`reason` 为可显示的纯文本，`evidence` 为 `{title, year}[]`。 |
+| 草稿 | `subject` 和 `body` 均为纯文本。前端打开可编辑表单，并允许复制。`variant` 为 1 或 2，控制示例模板。 |
+
+`q` 最长 120 字符。`direction` 最长 200 字符，`summary` 和 `experience` 各最长 4000 字符。匹配至少提交研究方向或摘要中的一项。当前版本在浏览器内显示可选简历的文件名，接口只接收用户输入的研究方向、摘要或经历。匹配请求和草稿请求各自独立，契合程度由界面用于提示。
+
+## 错误响应与替换点
+
+| 状态码 | 典型响应 |
+|---|---|
+| 400 | 字段、查询值或 JSON 格式不合法 |
+| 403 | 本地联调的 Host 或生成请求的 Origin 校验失败 |
+| 404 | 导师或路径不存在 |
+| 405 | 请求方法与路由不符 |
+| 413 | 请求正文超过 16 KiB |
+| 415 | 写入请求正文的媒体类型不是 JSON |
+| 429 | 同一来源地址触发生成接口限流 |
+| 500 | 服务暂时不可用 |
+
+前端请求适配层集中处理路径、查询参数、JSON 解析、10 秒超时和错误提示。正式服务若采用不同数据结构，可把响应映射为本页的对象。更换为向量检索时，保留 `level`、`reason` 和 `evidence`。更换为模型生成时，保留纯文本 `subject` 和 `body`，由后端控制模型调用与输出限制。
+
+### 和上游快照的字段对应
+
+| 上游字段 | 适配结果 |
+|---|---|
+| `faculty.jsonl.id`、`school_key` 和总清单的 `schools[].school` | 导师 ID、院校筛选与院校名。ID 沿用上游「学校 × 任职人员」口径。 |
+| `official_profile`、`portrait.url` | 校方主页和头像链接。 |
+| `official_topics`、`research_statements`、`recent_topic_evidence` | 导师方向、查询内容与关键词匹配的证据。 |
+| `publications_YYYY_YYYY.jsonl` | 按导师与 `dblp_key` 去重计数，映射论文时间范围和近期论文列表。 |
+| `google_scholar.total_citations`、`observed_at` | 全时段引用量和观测日期。 |
+| `admissions.verified_notices` | 招生公告、年份口径和名额上下限。 |

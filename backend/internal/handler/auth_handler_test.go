@@ -1,0 +1,219 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
+	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
+)
+
+type stubUserStore struct {
+	users map[string]*model.User
+}
+
+func (s *stubUserStore) CreateUser(ctx context.Context, user *model.User) error {
+	if _, ok := s.users[user.Email]; ok {
+		return repository.ErrDuplicateEmail
+	}
+	user.ID = uint64(len(s.users) + 1)
+	cp := *user
+	s.users[cp.Email] = &cp
+	return nil
+}
+
+func (s *stubUserStore) GetActiveUserByEmail(ctx context.Context, email string) (*model.User, error) {
+	u, ok := s.users[email]
+	if !ok || u.DeletedAt.Valid {
+		return nil, repository.ErrNotFound
+	}
+	cp := *u
+	return &cp, nil
+}
+
+func (s *stubUserStore) GetActiveUserByPublicID(ctx context.Context, publicID string) (*model.User, error) {
+	for _, u := range s.users {
+		if u.PublicID == publicID && !u.DeletedAt.Valid {
+			cp := *u
+			return &cp, nil
+		}
+	}
+	return nil, repository.ErrNotFound
+}
+
+func (s *stubUserStore) UpdateLastLogin(ctx context.Context, publicID string, loginAt time.Time, loginIP string) error {
+	return nil
+}
+
+func (s *stubUserStore) UpdatePasswordAndBumpVersion(ctx context.Context, publicID, newPasswordHash string) (repository.CachedUserAuthState, error) {
+	for _, u := range s.users {
+		if u.PublicID == publicID && !u.DeletedAt.Valid {
+			u.PasswordHash = newPasswordHash
+			u.TokenVersion++
+			return repository.CachedUserAuthState{Status: u.Status, TokenVersion: u.TokenVersion, Role: u.Role}, nil
+		}
+	}
+	return repository.CachedUserAuthState{}, repository.ErrNotFound
+}
+
+func (s *stubUserStore) SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (repository.CachedUserAuthState, error) {
+	for _, u := range s.users {
+		if u.PublicID == publicID && !u.DeletedAt.Valid {
+			u.Status = status
+			u.TokenVersion++
+			return repository.CachedUserAuthState{Status: u.Status, TokenVersion: u.TokenVersion, Role: u.Role}, nil
+		}
+	}
+	return repository.CachedUserAuthState{}, repository.ErrNotFound
+}
+
+func (s *stubUserStore) SoftDeleteAndRewriteEmail(ctx context.Context, publicID string, now time.Time) (uint32, error) {
+	for email, u := range s.users {
+		if u.PublicID == publicID && !u.DeletedAt.Valid {
+			delete(s.users, email)
+			u.Email = fmt.Sprintf("del.%d.%s@deleted.invalid", now.Unix(), u.PublicID)
+			u.DeletedAt = gorm.DeletedAt{Time: now, Valid: true}
+			u.TokenVersion++
+			s.users[u.Email] = u
+			return u.TokenVersion, nil
+		}
+	}
+	return 0, repository.ErrNotFound
+}
+
+type stubAuthStateStore struct {
+	blacklist map[string]bool
+	userState map[string]repository.CachedUserAuthState
+}
+
+func (s *stubAuthStateStore) BlacklistToken(ctx context.Context, jti string, ttl time.Duration) error {
+	s.blacklist[jti] = true
+	return nil
+}
+
+func (s *stubAuthStateStore) IsTokenBlacklisted(ctx context.Context, jti string) (bool, error) {
+	return s.blacklist[jti], nil
+}
+
+func (s *stubAuthStateStore) GetUserAuthState(ctx context.Context, publicID string) (repository.CachedUserAuthState, bool, error) {
+	st, ok := s.userState[publicID]
+	return st, ok, nil
+}
+
+func (s *stubAuthStateStore) SetUserAuthState(ctx context.Context, publicID string, state repository.CachedUserAuthState, ttl time.Duration) error {
+	s.userState[publicID] = state
+	return nil
+}
+
+func (s *stubAuthStateStore) DeleteUserAuthState(ctx context.Context, publicID string) error {
+	delete(s.userState, publicID)
+	return nil
+}
+
+func TestAuthHandler_RegisterLoginLogoutAndRBAC(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	store := &stubUserStore{users: make(map[string]*model.User)}
+	state := &stubAuthStateStore{
+		blacklist: make(map[string]bool),
+		userState: make(map[string]repository.CachedUserAuthState),
+	}
+	jwtMgr, _ := service.NewJWTManager("handler-test-secret", "jiaoliu-test", time.Hour)
+	authSvc := service.NewAuthService(store, state, jwtMgr, loc, nil)
+	authH := NewAuthHandler(authSvc, 16*1024)
+
+	r := gin.New()
+	r.Use(middleware.RequestID())
+	r.POST("/api/v1/auth/register", authH.Register)
+	r.POST("/api/v1/auth/login", authH.Login)
+
+	requireAuth := middleware.Authenticate(authSvc)
+	r.POST("/api/v1/auth/logout", requireAuth, authH.Logout)
+	r.POST("/api/v1/auth/change-password", requireAuth, authH.ChangePassword)
+	r.GET("/api/v1/users/me", requireAuth, authH.Me)
+	r.DELETE("/api/v1/users/me", requireAuth, authH.DeleteMe)
+	r.GET("/api/v1/users/:public_id", requireAuth, middleware.RequireSelfOrRole("public_id", model.UserRoleAdmin), authH.GetUser)
+	r.POST("/api/v1/admin/users/:public_id/status", requireAuth, middleware.RequireRole(model.UserRoleAdmin), authH.AdminUpdateUserStatus)
+
+	doReq := func(method, path, body, token string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Register user A & user B
+	recA := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"a@example.test","password":"StrongPassword1!","nickname":"User A"}`, "")
+	if recA.Code != http.StatusCreated {
+		t.Fatalf("register A status = %d, want 201", recA.Code)
+	}
+	if strings.Contains(recA.Body.String(), `"password_hash"`) || strings.Contains(recA.Body.String(), `"id":`) {
+		t.Fatalf("internal fields leaked in register response: %s", recA.Body.String())
+	}
+	var authA struct {
+		Data service.AuthResultDTO `json:"data"`
+	}
+	_ = json.Unmarshal(recA.Body.Bytes(), &authA)
+
+	recB := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"b@example.test","password":"StrongPassword1!","nickname":"User B"}`, "")
+	var authB struct {
+		Data service.AuthResultDTO `json:"data"`
+	}
+	_ = json.Unmarshal(recB.Body.Bytes(), &authB)
+
+	// Mass assignment rejected
+	recEsc := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"c@example.test","password":"StrongPassword1!","role":9}`, "")
+	if recEsc.Code != http.StatusBadRequest {
+		t.Fatalf("mass assignment status = %d, want 400", recEsc.Code)
+	}
+	var env response.ErrorEnvelope
+	_ = json.Unmarshal(recEsc.Body.Bytes(), &env)
+	if env.Error.Code != response.CodeInvalidBody {
+		t.Errorf("code = %q, want %q", env.Error.Code, response.CodeInvalidBody)
+	}
+
+	// /users/me succeeds for A; horizontal access to B returns 403; vertical access to admin returns 403
+	if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusOK {
+		t.Errorf("/users/me status = %d, want 200", got)
+	}
+	if got := doReq(http.MethodGet, "/api/v1/users/"+authB.Data.User.PublicID, "", authA.Data.AccessToken).Code; got != http.StatusForbidden {
+		t.Errorf("horizontal access status = %d, want 403", got)
+	}
+	if got := doReq(http.MethodPost, "/api/v1/admin/users/"+authB.Data.User.PublicID+"/status", `{"status":2}`, authA.Data.AccessToken).Code; got != http.StatusForbidden {
+		t.Errorf("vertical escalation status = %d, want 403", got)
+	}
+
+	// Logout invalidates token A immediately
+	if got := doReq(http.MethodPost, "/api/v1/auth/logout", "", authA.Data.AccessToken).Code; got != http.StatusOK {
+		t.Fatalf("logout status = %d, want 200", got)
+	}
+	if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusUnauthorized {
+		t.Errorf("post-logout /users/me status = %d, want 401", got)
+	}
+
+	// Change password invalidates token B immediately
+	if got := doReq(http.MethodPost, "/api/v1/auth/change-password", `{"currentPassword":"StrongPassword1!","newPassword":"UpdatedPassword2!"}`, authB.Data.AccessToken).Code; got != http.StatusOK {
+		t.Fatalf("change-password status = %d, want 200", got)
+	}
+	if got := doReq(http.MethodGet, "/api/v1/users/me", "", authB.Data.AccessToken).Code; got != http.StatusUnauthorized {
+		t.Errorf("post-change-password /users/me status = %d, want 401", got)
+	}
+}

@@ -1,0 +1,118 @@
+package main
+
+import (
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
+	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
+)
+
+// RouterDeps bundles optional/wired handlers and probes injected into the HTTP router.
+type RouterDeps struct {
+	ReadyChecks        map[string]handler.CheckFunc
+	SnapshotDateFn     handler.SnapshotDateFunc
+	Authenticator      middleware.TokenAuthenticator
+	RateLimiter        middleware.RateLimitStore
+	FilterHandler      *handler.FilterHandler
+	SchoolHandler      *handler.SchoolHandler
+	AdvisorHandler     *handler.AdvisorHandler
+	RankingHandler     *handler.RankingHandler
+	PublicationHandler *handler.PublicationHandler
+	GenerationHandler  *handler.GenerationHandler
+	AuthHandler        *handler.AuthHandler
+}
+
+func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine {
+	if cfg.AppEnv == "production" {
+		gin.SetMode(gin.ReleaseMode)
+	} else if cfg.AppEnv == "test" {
+		gin.SetMode(gin.TestMode)
+	}
+
+	r := gin.New()
+	r.HandleMethodNotAllowed = true
+	// Explicitly configure trusted proxies (nil by default so spoofed X-Forwarded-For
+	// headers from untrusted peers cannot bypass IP rate limiting).
+	if len(cfg.Security.TrustedProxies) > 0 {
+		_ = r.SetTrustedProxies(cfg.Security.TrustedProxies)
+	} else {
+		_ = r.SetTrustedProxies(nil)
+	}
+
+	r.Use(middleware.RequestID())
+	r.Use(middleware.SecurityHeaders())
+	r.Use(middleware.Logger(log))
+	r.Use(middleware.Recovery(log))
+	r.Use(middleware.HostAllowlist(cfg.Security.AllowedHosts))
+
+	healthHandler := handler.NewHealthHandler(cfg.Location, deps.ReadyChecks, deps.SnapshotDateFn)
+	r.GET("/healthz", healthHandler.Healthz)
+	r.GET("/readyz", healthHandler.Readyz)
+
+	apiV1 := r.Group("/api/v1")
+	apiV1.GET("/health", healthHandler.APIHealth)
+
+	if deps.FilterHandler != nil {
+		apiV1.GET("/filters", deps.FilterHandler.GetFilters)
+	}
+	if deps.SchoolHandler != nil {
+		apiV1.GET("/snapshots", deps.SchoolHandler.ListSnapshots)
+		apiV1.GET("/schools", deps.SchoolHandler.ListSchools)
+		apiV1.GET("/schools/:school_key", deps.SchoolHandler.GetSchool)
+	}
+	if deps.AdvisorHandler != nil {
+		apiV1.GET("/advisors", deps.AdvisorHandler.ListAdvisors)
+		apiV1.GET("/advisors/:id", deps.AdvisorHandler.GetAdvisor)
+	}
+	if deps.RankingHandler != nil {
+		apiV1.GET("/rankings", deps.RankingHandler.GetRankings)
+	}
+	if deps.PublicationHandler != nil {
+		apiV1.GET("/publications", deps.PublicationHandler.ListPublications)
+		apiV1.GET("/stats/venues", deps.PublicationHandler.GetVenueStats)
+	}
+	sameOrigin := middleware.SameOrigin(cfg.Security.AllowedOrigins)
+
+	if deps.GenerationHandler != nil {
+		genRateLimit := middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute)
+		optionalAuth := middleware.OptionalAuthenticate(deps.Authenticator)
+		apiV1.POST("/matches", sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.Match)
+		apiV1.POST("/drafts", sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.CreateDraft)
+	}
+	if deps.AuthHandler != nil {
+		authRateLimit := middleware.RateLimit(deps.RateLimiter, "auth", cfg.RateLimit.AuthPerMin, time.Minute)
+		authGroup := apiV1.Group("/auth")
+		authGroup.POST("/register", sameOrigin, authRateLimit, deps.AuthHandler.Register)
+		authGroup.POST("/login", sameOrigin, authRateLimit, deps.AuthHandler.Login)
+
+		if deps.Authenticator != nil {
+			requireAuth := middleware.Authenticate(deps.Authenticator)
+			authGroup.POST("/logout", sameOrigin, requireAuth, deps.AuthHandler.Logout)
+			authGroup.POST("/change-password", sameOrigin, requireAuth, deps.AuthHandler.ChangePassword)
+
+			usersGroup := apiV1.Group("/users", requireAuth)
+			usersGroup.GET("/me", deps.AuthHandler.Me)
+			usersGroup.GET("/me/quota", deps.AuthHandler.MeQuota)
+			usersGroup.DELETE("/me", sameOrigin, deps.AuthHandler.DeleteMe)
+			usersGroup.GET("/:public_id", middleware.RequireSelfOrRole("public_id", model.UserRoleAdmin), deps.AuthHandler.GetUser)
+
+			adminGroup := apiV1.Group("/admin", requireAuth, middleware.RequireRole(model.UserRoleAdmin))
+			adminGroup.POST("/users/:public_id/status", sameOrigin, deps.AuthHandler.AdminUpdateUserStatus)
+		}
+	}
+
+	r.NoMethod(func(c *gin.Context) {
+		response.MethodNotAllowed(c, "method not allowed")
+	})
+	r.NoRoute(func(c *gin.Context) {
+		response.NotFound(c, response.CodeNotFound, "route not found")
+	})
+
+	return r
+}
