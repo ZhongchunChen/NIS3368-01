@@ -91,13 +91,13 @@ class MySQLFacultyRepository:
             with conn.cursor() as cur:
                 if raw_date:
                     cur.execute(
-                        "SELECT DATE_FORMAT(snapshot_date, '%%Y-%%m-%%d') AS d "
+                        "SELECT snapshot_date AS d "
                         "FROM faculty_snapshots WHERE snapshot_date = %s",
                         (raw_date,),
                     )
                 else:
                     cur.execute(
-                        "SELECT DATE_FORMAT(snapshot_date, '%%Y-%%m-%%d') AS d "
+                        "SELECT snapshot_date AS d "
                         "FROM faculty_snapshots ORDER BY snapshot_date DESC LIMIT 1"
                     )
                 row = cur.fetchone()
