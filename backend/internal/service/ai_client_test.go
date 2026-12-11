@@ -235,6 +235,27 @@ func TestMatchAndDraftServicesWithAIAndFallback(t *testing.T) {
 		}
 	})
 
+	t.Run("DraftService falls back to verified-template when AI returns 404 for a verified MySQL advisor", func(t *testing.T) {
+		_, draftSvc := seedGenerationServices()
+		draftSvc.WithAIClient(&stubAIClient{
+			draftFn: func(_ context.Context, _ AIDraftRequest) (AIDraftResponse, error) {
+				return AIDraftResponse{}, ErrAdvisorNotFound
+			},
+		}, nil)
+
+		res, err := draftSvc.CreateDraft(ctx, DraftInput{
+			AdvisorID:  "stanford-alice-chen",
+			Experience: "Quantization research.",
+			Variant:    1,
+		})
+		if err != nil {
+			t.Fatalf("CreateDraft AI-404 fallback err = %v, want verified-template fallback", err)
+		}
+		if res.Mode != DraftModeVerifiedTemplate || !strings.Contains(res.Body, "Dear Professor Chen,") {
+			t.Fatalf("expected verified-template fallback, got %+v", res)
+		}
+	})
+
 	t.Run("DraftService returns ErrAdvisorNotFound without calling AI for unknown advisor", func(t *testing.T) {
 		_, draftSvc := seedGenerationServices()
 		aiCalled := false

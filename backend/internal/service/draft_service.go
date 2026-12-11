@@ -101,9 +101,7 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 	}
 
 	if s.ai != nil && !input.SkipAI {
-		if aiDraft, ok, aiErr := s.tryAIDraft(ctx, snap, row, strings.TrimSpace(input.Experience), variant, input.RequestID); aiErr != nil {
-			return DraftResultDTO{}, aiErr
-		} else if ok {
+		if aiDraft, ok := s.tryAIDraft(ctx, snap, row, strings.TrimSpace(input.Experience), variant, input.RequestID); ok {
 			return aiDraft, nil
 		}
 	}
@@ -203,7 +201,7 @@ func (s *DraftService) tryAIDraft(
 	experience string,
 	variant int,
 	requestID string,
-) (DraftResultDTO, bool, error) {
+) (DraftResultDTO, bool) {
 	snapDateStr := model.FormatDate(snap.SnapshotDate)
 	aiRes, err := s.ai.CreateDraft(ctx, AIDraftRequest{
 		SnapshotDate: snapDateStr,
@@ -214,17 +212,17 @@ func (s *DraftService) tryAIDraft(
 		RequestID:    requestID,
 	})
 	if err != nil {
-		if errors.Is(err, ErrAdvisorNotFound) {
-			return DraftResultDTO{}, false, ErrAdvisorNotFound
-		}
+		// Go has already verified row in MySQL for snap.SnapshotDate, so any AI-side
+		// error (including an AI-side 404 due to replica/config skew) falls back cleanly
+		// to the verified local template instead of failing a valid draft request.
 		if s.log != nil {
-			s.log.Warn("ai draft generation unavailable, falling back to verified template",
+			s.log.Warn("ai draft generation failed, falling back to verified template",
 				zap.String("request_id", requestID),
 				zap.String("advisor_id", row.FacultyID),
 				zap.Error(err),
 			)
 		}
-		return DraftResultDTO{}, false, nil
+		return DraftResultDTO{}, false
 	}
 
 	subject := singleLineText(aiRes.Subject)
@@ -236,7 +234,7 @@ func (s *DraftService) tryAIDraft(
 				zap.String("advisor_id", row.FacultyID),
 			)
 		}
-		return DraftResultDTO{}, false, nil
+		return DraftResultDTO{}, false
 	}
 
 	templateID := aiRes.TemplateID
@@ -278,7 +276,7 @@ func (s *DraftService) tryAIDraft(
 		MissingFields: missing,
 		Mode:          DraftModeAITemplate,
 		SnapshotDate:  snapDateStr,
-	}, true, nil
+	}, true
 }
 
 // resolveSalutationTitle returns "Professor" only when the advisor's verified

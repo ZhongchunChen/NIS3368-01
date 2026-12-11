@@ -7,7 +7,7 @@ import re
 from typing import Callable, Iterator
 
 from app.services.faculty_context import AdvisorContext, FacultyContextLoader
-from app.services.llm_client import LLMClient
+from app.services.llm_client import LLMClient, LLMOutputValidationError, LLMUpstreamError
 from app.services.outreach_prompts import (
     VALID_TEMPLATES,
     build_outreach_prompts,
@@ -16,13 +16,34 @@ from app.services.outreach_prompts import (
 from app.services.prompt_guard import sanitize_single_line_subject
 
 _BODY_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_CV_ATTACHMENT_SENTENCE_RE = re.compile(
-    r"(?i)[ \t]*(?:"
-    r"I(?:'|’)?(?:ve| have)\s+attached\s+my\s+(?:cv|resume|curriculum\s+vitae)"
-    r"|Please\s+find\s+(?:attached\s+my|my)\s+(?:cv|resume|curriculum\s+vitae)(?:\s+attached)?"
-    r"|My\s+(?:cv|resume|curriculum\s+vitae)\s+is\s+attached"
-    r")[^.\n]*\.?"
+_ATTACH_WORD_RE = re.compile(
+    r"\b(?:attach(?:ed|ing|ment|ments)?|enclos(?:ed|ing|ure)|includ(?:ed|ing)|append(?:ed|ing)|please\s+find)\b",
+    re.IGNORECASE,
 )
+_CV_NOUN_RE = re.compile(
+    r"(?<!computer vision \()\b(?:cv|r[eé]sum[eé]|curriculum\s+vitae)\b",
+    re.IGNORECASE,
+)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def _strip_cv_attachment_claims(body: str) -> str:
+    """Remove any sentence claiming a CV/resume is attached or enclosed."""
+    cleaned_lines: list[str] = []
+    for raw_line in body.splitlines():
+        if not raw_line.strip():
+            cleaned_lines.append("")
+            continue
+        sentences = _SENTENCE_SPLIT_RE.split(raw_line.strip())
+        kept = [
+            s
+            for s in sentences
+            if not (_ATTACH_WORD_RE.search(s) and _CV_NOUN_RE.search(s))
+        ]
+        if kept:
+            cleaned_lines.append(" ".join(kept))
+    result = "\n".join(cleaned_lines)
+    return re.sub(r"\n{3,}", "\n\n", result).strip()
 
 
 class OutreachDraftService:
@@ -45,6 +66,23 @@ class OutreachDraftService:
     ) -> dict:
         ctx: AdvisorContext = self._loader.load(snapshot_date, advisor_id)
         chosen_template = resolve_template_id(template_id, variant)
+        return self._generate_from_context(
+            ctx,
+            experience=experience,
+            chosen_template=chosen_template,
+            cv_attached=cv_attached,
+            payload_validator=payload_validator,
+        )
+
+    def _generate_from_context(
+        self,
+        ctx: AdvisorContext,
+        *,
+        experience: str,
+        chosen_template: str,
+        cv_attached: bool,
+        payload_validator: Callable[[str], dict] | None,
+    ) -> dict:
         system_prompt, user_prompt = build_outreach_prompts(
             ctx,
             experience=experience,
@@ -61,7 +99,7 @@ class OutreachDraftService:
 
         body = _BODY_CTRL_RE.sub("", str(raw["body"])).strip()
         if not cv_attached:
-            body = _CV_ATTACHMENT_SENTENCE_RE.sub("", body).strip()
+            body = _strip_cv_attachment_claims(body)
 
         missing_fields = _normalize_missing_fields(raw.get("missing_fields", []), ctx)
 
@@ -73,6 +111,70 @@ class OutreachDraftService:
             "missing_fields": missing_fields,
             "mode": "ai-template",
         }
+
+    def prepare_draft_stream(
+        self,
+        *,
+        snapshot_date: str,
+        advisor_id: str,
+        experience: str = "",
+        variant: int = 1,
+        template_id: str | None = None,
+        cv_attached: bool = False,
+        payload_validator: Callable[[str], dict] | None = None,
+        chunk_size: int = 80,
+    ) -> Iterator[str]:
+        """Validate advisor existence synchronously, then return a lazy SSE frame generator.
+
+        Emits `event: start` immediately before invoking the LLM so clients observe
+        progress while generation is running, without buffering the whole response.
+        """
+        ctx: AdvisorContext = self._loader.load(snapshot_date, advisor_id)
+        chosen_template = resolve_template_id(template_id, variant)
+
+        def _iter_frames() -> Iterator[str]:
+            start_payload = {
+                "advisor_id": ctx.faculty_id,
+                "template_id": chosen_template,
+                "mode": "ai-template",
+            }
+            yield f"event: start\ndata: {json.dumps(start_payload, ensure_ascii=False)}\n\n"
+
+            try:
+                draft = self._generate_from_context(
+                    ctx,
+                    experience=experience,
+                    chosen_template=chosen_template,
+                    cv_attached=cv_attached,
+                    payload_validator=payload_validator,
+                )
+            except LLMOutputValidationError:
+                err = {"code": "invalid_llm_output", "message": "LLM returned malformed draft output"}
+                yield f"event: error\ndata: {json.dumps(err, ensure_ascii=False)}\n\n"
+                return
+            except LLMUpstreamError:
+                err = {"code": "service_unavailable", "message": "upstream LLM service unavailable"}
+                yield f"event: error\ndata: {json.dumps(err, ensure_ascii=False)}\n\n"
+                return
+
+            meta = {
+                "advisor_id": draft["advisor_id"],
+                "template_id": draft["template_id"],
+                "subject": draft["subject"],
+                "missing_fields": draft["missing_fields"],
+                "mode": draft["mode"],
+            }
+            yield f"event: meta\ndata: {json.dumps(meta, ensure_ascii=False)}\n\n"
+
+            body = draft["body"]
+            step = max(1, chunk_size)
+            for idx in range(0, len(body), step):
+                chunk = {"delta": body[idx : idx + step]}
+                yield f"event: chunk\ndata: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+
+            yield f"event: done\ndata: {json.dumps(draft, ensure_ascii=False)}\n\n"
+
+        return _iter_frames()
 
     def stream_draft_sse(
         self,
@@ -86,8 +188,8 @@ class OutreachDraftService:
         payload_validator: Callable[[str], dict] | None = None,
         chunk_size: int = 80,
     ) -> Iterator[str]:
-        """Yield validated draft output formatted as Server-Sent Events frames."""
-        draft = self.generate_draft_dict(
+        """Alias returning the lazy SSE generator from prepare_draft_stream."""
+        return self.prepare_draft_stream(
             snapshot_date=snapshot_date,
             advisor_id=advisor_id,
             experience=experience,
@@ -95,23 +197,8 @@ class OutreachDraftService:
             template_id=template_id,
             cv_attached=cv_attached,
             payload_validator=payload_validator,
+            chunk_size=chunk_size,
         )
-        meta = {
-            "advisor_id": draft["advisor_id"],
-            "template_id": draft["template_id"],
-            "subject": draft["subject"],
-            "missing_fields": draft["missing_fields"],
-            "mode": draft["mode"],
-        }
-        yield f"event: meta\ndata: {json.dumps(meta, ensure_ascii=False)}\n\n"
-
-        body = draft["body"]
-        step = max(1, chunk_size)
-        for idx in range(0, len(body), step):
-            chunk = {"delta": body[idx : idx + step]}
-            yield f"event: chunk\ndata: {json.dumps(chunk, ensure_ascii=False)}\n\n"
-
-        yield f"event: done\ndata: {json.dumps(draft, ensure_ascii=False)}\n\n"
 
 
 def _default_draft_validator(raw_json: str) -> dict:

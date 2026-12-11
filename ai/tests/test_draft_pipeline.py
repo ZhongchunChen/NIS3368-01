@@ -202,7 +202,44 @@ def test_draft_pipeline_raises_not_found_for_missing_advisor():
     assert llm.calls == []
 
 
-def test_stream_draft_sse_emits_meta_chunks_and_done_frames():
+def test_draft_pipeline_strips_diverse_cv_attachment_claims_when_false():
+    loader = FacultyContextLoader(_FakeFacultyRepo(_sample_docs()))
+    llm = _RecordingLLMClient(
+        {
+            "template_id": "first_contact",
+            "subject": "Fall 2027 PhD inquiry — NLP",
+            "body": (
+                "Dear Professor Chen,\n\n"
+                "I work on computer vision (CV) models, including detection, and NLP. "
+                "Attached is my CV. Please see the attached CV. My CV is included for reference.\n\n"
+                "Please find my resume attached for your review. Please find my CV below.\n\n"
+                "I can share my CV upon request.\n\n"
+                "Best regards,\n[Your name]"
+            ),
+            "missing_fields": ["your_name"],
+        }
+    )
+    service = OutreachDraftService(context_loader=loader, llm_client=llm)
+
+    res = service.generate_draft_dict(
+        snapshot_date="2026-12-07",
+        advisor_id="stanford-alice-chen",
+        experience="NLP models",
+        cv_attached=False,
+    )
+
+    assert "Attached is my CV" not in res["body"]
+    assert "Please see the attached CV" not in res["body"]
+    assert "My CV is included for reference" not in res["body"]
+    assert "Please find my CV below" not in res["body"]
+    assert "resume attached" not in res["body"]
+    # Non-attachment CV mentions must remain intact
+    assert "computer vision (CV) models, including detection" in res["body"]
+    assert "share my CV upon request." in res["body"]
+    assert "\n\n\n" not in res["body"]
+
+
+def test_stream_draft_sse_is_lazy_and_emits_start_before_llm_completes():
     loader = FacultyContextLoader(_FakeFacultyRepo(_sample_docs()))
     llm = _RecordingLLMClient(
         {
@@ -214,26 +251,54 @@ def test_stream_draft_sse_emits_meta_chunks_and_done_frames():
     )
     service = OutreachDraftService(context_loader=loader, llm_client=llm)
 
-    frames = list(
-        service.stream_draft_sse(
-            snapshot_date="2026-12-07",
-            advisor_id="stanford-alice-chen",
-            experience="NLP systems",
-            template_id=TEMPLATE_ADVERTISED_PROJECT,
-            chunk_size=25,
-        )
+    stream = service.prepare_draft_stream(
+        snapshot_date="2026-12-07",
+        advisor_id="stanford-alice-chen",
+        experience="NLP systems",
+        template_id=TEMPLATE_ADVERTISED_PROJECT,
+        chunk_size=25,
     )
-    assert frames[0].startswith("event: meta\ndata: ")
-    assert frames[-1].startswith("event: done\ndata: ")
-    chunk_frames = [f for f in frames if f.startswith("event: chunk\ndata: ")]
+    # First frame is emitted immediately before LLM runs (not buffered)
+    first_frame = next(stream)
+    assert first_frame.startswith("event: start\ndata: ")
+    assert llm.calls == []
+
+    remaining = list(stream)
+    assert len(llm.calls) == 1
+    assert remaining[0].startswith("event: meta\ndata: ")
+    assert remaining[-1].startswith("event: done\ndata: ")
+    chunk_frames = [f for f in remaining if f.startswith("event: chunk\ndata: ")]
     assert len(chunk_frames) >= 2
 
     reconstructed = "".join(
         json.loads(frame.split("data: ", 1)[1])["delta"] for frame in chunk_frames
     )
-    done_payload = json.loads(frames[-1].split("data: ", 1)[1])
+    done_payload = json.loads(remaining[-1].split("data: ", 1)[1])
     assert reconstructed == done_payload["body"]
     assert done_payload["template_id"] == TEMPLATE_ADVERTISED_PROJECT
+
+
+def test_stream_draft_sse_emits_error_frame_on_upstream_failure():
+    from app.services.llm_client import LLMUpstreamError
+
+    class _FailingLLM:
+        def complete_json(self, system_prompt, user_prompt, validator):
+            raise LLMUpstreamError("upstream down")
+
+    loader = FacultyContextLoader(_FakeFacultyRepo(_sample_docs()))
+    service = OutreachDraftService(context_loader=loader, llm_client=_FailingLLM())  # type: ignore[arg-type]
+
+    frames = list(
+        service.prepare_draft_stream(
+            snapshot_date="2026-12-07",
+            advisor_id="stanford-alice-chen",
+            experience="NLP systems",
+        )
+    )
+    assert frames[0].startswith("event: start\ndata: ")
+    assert frames[1].startswith("event: error\ndata: ")
+    err_payload = json.loads(frames[1].split("data: ", 1)[1])
+    assert err_payload["code"] == "service_unavailable"
 
 
 def test_build_outreach_prompts_supports_all_three_templates():

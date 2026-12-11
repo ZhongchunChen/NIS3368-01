@@ -236,6 +236,20 @@ func TestRouterAIIntegrationQuotaAndGracefulOutageFallback(t *testing.T) {
 		t.Errorf("mode = %q, want %q", mRes.Data.Mode, service.MatchModeAISemantic)
 	}
 
+	// 1b. Anonymous caller (no Authorization header) is ALSO bounded by IP-scoped daily AI quota
+	anon1 := doPost("/api/v1/matches", `{"direction":"natural language processing"}`, "")
+	if anon1.Code != http.StatusOK || anon1.Header().Get("X-Quota-Remaining") != "1" {
+		t.Fatalf("anon call 1 = status %d remaining %q, want 200 / 1", anon1.Code, anon1.Header().Get("X-Quota-Remaining"))
+	}
+	anon2 := doPost("/api/v1/drafts", `{"advisorId":"stanford-alice-chen","experience":"NLP","variant":1}`, "")
+	if anon2.Code != http.StatusOK || anon2.Header().Get("X-Quota-Remaining") != "0" {
+		t.Fatalf("anon call 2 = status %d remaining %q, want 200 / 0", anon2.Code, anon2.Header().Get("X-Quota-Remaining"))
+	}
+	anon3 := doPost("/api/v1/matches", `{"direction":"natural language processing"}`, "")
+	if anon3.Code != http.StatusTooManyRequests {
+		t.Fatalf("anon call 3 after exhausting daily quota = status %d, want 429 (body=%s)", anon3.Code, anon3.Body.String())
+	}
+
 	// 2. Stop AI service -> POST /api/v1/drafts falls back cleanly to verified-template AND refunds quota!
 	aiSrv.Close()
 

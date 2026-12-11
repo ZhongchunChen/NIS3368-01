@@ -131,11 +131,16 @@ def test_internal_drafts_and_stream_endpoints():
                 "mode": "ai-template",
             }
 
-        def stream_draft_sse(self, **kwargs):
+        def prepare_draft_stream(self, **kwargs):
             draft = self.generate_draft_dict(**kwargs)
-            yield 'event: meta\ndata: {"advisor_id":"stanford-alice-chen"}\n\n'
-            yield 'event: chunk\ndata: {"delta":"Dear Professor Chen,"}\n\n'
-            yield f'event: done\ndata: {{"advisor_id":"{draft["advisor_id"]}"}}\n\n'
+
+            def _gen():
+                yield f'event: start\ndata: {{"advisor_id":"{draft["advisor_id"]}"}}\n\n'
+                yield 'event: meta\ndata: {"advisor_id":"stanford-alice-chen"}\n\n'
+                yield 'event: chunk\ndata: {"delta":"Dear Professor Chen,"}\n\n'
+                yield f'event: done\ndata: {{"advisor_id":"{draft["advisor_id"]}"}}\n\n'
+
+            return _gen()
 
     settings = load_settings({"APP_ENV": "test", "INTERNAL_API_TOKEN": "draft-secret"})
     client = TestClient(create_app(settings, draft_service=_StubDraftService()))  # type: ignore[arg-type]

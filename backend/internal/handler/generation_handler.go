@@ -189,30 +189,38 @@ func (h *GenerationHandler) acquireAIQuota(c *gin.Context, aiEnabled bool) (serv
 	if !aiEnabled || h.quota == nil {
 		return service.QuotaStatus{}, false, false, false
 	}
-	user, ok := middleware.GetAuthUser(c)
-	if !ok {
-		return service.QuotaStatus{}, false, false, false
-	}
 
+	subjectKey := ""
 	tier := model.AIQuotaTierBasic
-	if h.tierLookup != nil {
-		profile, err := h.tierLookup.GetProfile(c.Request.Context(), user.PublicID)
-		if err != nil {
-			if h.log != nil {
-				h.log.Warn("failed to resolve user quota tier, degrading to local non-AI fallback",
-					zap.String("request_id", response.RequestID(c)),
-					zap.String("public_id", user.PublicID),
-					zap.Error(err),
-				)
+	if user, ok := middleware.GetAuthUser(c); ok {
+		subjectKey = user.PublicID
+		if h.tierLookup != nil {
+			profile, err := h.tierLookup.GetProfile(c.Request.Context(), user.PublicID)
+			if err != nil {
+				if h.log != nil {
+					h.log.Warn("failed to resolve user quota tier, degrading to local non-AI fallback",
+						zap.String("request_id", response.RequestID(c)),
+						zap.String("public_id", user.PublicID),
+						zap.Error(err),
+					)
+				}
+				return service.QuotaStatus{}, false, true, false
 			}
-			return service.QuotaStatus{}, false, true, false
+			if profile.AIQuotaTier > 0 {
+				tier = profile.AIQuotaTier
+			}
 		}
-		if profile.AIQuotaTier > 0 {
-			tier = profile.AIQuotaTier
+	} else {
+		// Enforce basic daily AI quota keyed by client IP for anonymous browser callers
+		// so unauthenticated requests cannot bypass daily AI usage limits.
+		clientIP := c.ClientIP()
+		if clientIP == "" {
+			clientIP = "unknown"
 		}
+		subjectKey = "anon:" + clientIP
 	}
 
-	status, err := h.quota.Consume(c.Request.Context(), user.PublicID, tier)
+	status, err := h.quota.Consume(c.Request.Context(), subjectKey, tier)
 	if errors.Is(err, service.ErrQuotaExceeded) {
 		setQuotaHeaders(c, status)
 		response.TooManyRequests(c, "daily AI quota exceeded")
@@ -222,7 +230,7 @@ func (h *GenerationHandler) acquireAIQuota(c *gin.Context, aiEnabled bool) (serv
 		if h.log != nil {
 			h.log.Warn("quota check unavailable, degrading to local non-AI fallback",
 				zap.String("request_id", response.RequestID(c)),
-				zap.String("public_id", user.PublicID),
+				zap.String("subject", subjectKey),
 				zap.Error(err),
 			)
 		}

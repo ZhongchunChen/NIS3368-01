@@ -81,16 +81,15 @@ async def stream_draft(payload: DraftRequest, request: Request):
             },
         )
 
+    prepare_fn = getattr(draft_service, "prepare_draft_stream", draft_service.stream_draft_sse)
     try:
-        frames = list(
-            draft_service.stream_draft_sse(
-                snapshot_date=payload.snapshot_date,
-                advisor_id=payload.advisor_id,
-                experience=payload.experience,
-                variant=payload.variant,
-                template_id=payload.template_id,
-                cv_attached=payload.cv_attached,
-            )
+        stream_iter = prepare_fn(
+            snapshot_date=payload.snapshot_date,
+            advisor_id=payload.advisor_id,
+            experience=payload.experience,
+            variant=payload.variant,
+            template_id=payload.template_id,
+            cv_attached=payload.cv_attached,
         )
     except AdvisorNotFoundError:
         return JSONResponse(
@@ -100,25 +99,9 @@ async def stream_draft(payload: DraftRequest, request: Request):
                 "request_id": request_id,
             },
         )
-    except LLMOutputValidationError:
-        return JSONResponse(
-            status_code=502,
-            content={
-                "error": {"code": "invalid_llm_output", "message": "LLM returned malformed draft output"},
-                "request_id": request_id,
-            },
-        )
-    except LLMUpstreamError:
-        return JSONResponse(
-            status_code=503,
-            content={
-                "error": {"code": "service_unavailable", "message": "upstream LLM service unavailable"},
-                "request_id": request_id,
-            },
-        )
 
     return StreamingResponse(
-        iter(frames),
+        stream_iter,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-store",
