@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"go.uber.org/zap"
@@ -61,6 +62,8 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo)
 	rankingSvc := service.NewRankingService(snapshotSvc, publicationRepo, facultyRepo)
 	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
+	matchSvc := service.NewMatchService(snapshotSvc, publicationRepo, facultyRepo)
+	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo)
 
 	r := newRouter(cfg, zap.NewNop(), RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -72,6 +75,7 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		AdvisorHandler:     handler.NewAdvisorHandler(facultySvc),
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
+		GenerationHandler:  handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes),
 	})
 
 	doGet := func(target string) *httptest.ResponseRecorder {
@@ -420,6 +424,76 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		}
 		if stats.Data.Items[0].SchoolKey != "mit" || stats.Data.Items[1].SchoolKey != "stanford" {
 			t.Errorf("unexpected venue stats school order: %+v", stats.Data.Items)
+		}
+	})
+
+	t.Run("POST /api/v1/matches and /api/v1/drafts satisfy F19-F22 and S02-S07 against mock MySQL", func(t *testing.T) {
+		doPost := func(path, body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+			req.Host = "127.0.0.1:8080"
+			req.Header.Set("Origin", "http://127.0.0.1:8080")
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			return rec
+		}
+
+		// F19: multi-term English match returns related + ACL 2025 paper evidence
+		rec := doPost("/api/v1/matches", `{"direction":"natural language processing","summary":""}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("matches status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		var matchRes struct {
+			Data service.MatchResultDTO `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &matchRes); err != nil {
+			t.Fatalf("unmarshal matches: %v", err)
+		}
+		if matchRes.Data.Mode != service.MatchModeSnapshotKeywords || len(matchRes.Data.Items) != 1 {
+			t.Fatalf("unexpected match result: %+v", matchRes.Data)
+		}
+		if matchRes.Data.Items[0].Advisor.ID != "stanford-alice-chen" || matchRes.Data.Items[0].Level != "related" {
+			t.Errorf("unexpected item: %+v", matchRes.Data.Items[0])
+		}
+		if len(matchRes.Data.Items[0].Evidence) != 1 || matchRes.Data.Items[0].Evidence[0].Title != "Mock Language Models" {
+			t.Errorf("unexpected evidence: %+v", matchRes.Data.Items[0].Evidence)
+		}
+
+		// F20: single term returns limited
+		rec = doPost("/api/v1/matches", `{"direction":"自然语言处理"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("limited match status = %d, want 200", rec.Code)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &matchRes); err != nil {
+			t.Fatalf("unmarshal limited match: %v", err)
+		}
+		if len(matchRes.Data.Items) != 1 || matchRes.Data.Items[0].Level != "limited" {
+			t.Errorf("expected 1 limited match, got %+v", matchRes.Data.Items)
+		}
+
+		// F21/F22: draft variants 1 & 2 work independently and differ in subject
+		rec1 := doPost("/api/v1/drafts", `{"advisorId":"stanford-alice-chen","experience":"My research project.","variant":1}`)
+		rec2 := doPost("/api/v1/drafts", `{"advisorId":"stanford-alice-chen","experience":"My research project.","variant":2}`)
+		if rec1.Code != http.StatusOK || rec2.Code != http.StatusOK {
+			t.Fatalf("draft statuses = %d, %d; want 200, 200", rec1.Code, rec2.Code)
+		}
+		var d1, d2 struct {
+			Data service.DraftResultDTO `json:"data"`
+		}
+		if err := json.Unmarshal(rec1.Body.Bytes(), &d1); err != nil {
+			t.Fatalf("unmarshal d1: %v", err)
+		}
+		if err := json.Unmarshal(rec2.Body.Bytes(), &d2); err != nil {
+			t.Fatalf("unmarshal d2: %v", err)
+		}
+		if d1.Data.Subject == d2.Data.Subject || !strings.Contains(d1.Data.Body, "Dear Professor Chen,") || !strings.Contains(d2.Data.Body, "My research project.") {
+			t.Errorf("unexpected drafts: d1=%+v d2=%+v", d1.Data, d2.Data)
+		}
+
+		// S05: extra contact field rejected without echoing
+		recBad := doPost("/api/v1/drafts", `{"advisorId":"stanford-alice-chen","contact":"synthetic-contact"}`)
+		if recBad.Code != http.StatusBadRequest || strings.Contains(recBad.Body.String(), "synthetic-contact") {
+			t.Errorf("S05 failed: status=%d body=%s", recBad.Code, recBad.Body.String())
 		}
 	})
 }

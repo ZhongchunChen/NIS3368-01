@@ -61,6 +61,8 @@ func run() error {
 	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo)
 	rankingSvc := service.NewRankingService(snapshotSvc, publicationRepo, facultyRepo)
 	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
+	matchSvc := service.NewMatchService(snapshotSvc, publicationRepo, facultyRepo)
+	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo)
 
 	router := newRouter(cfg, log, RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -72,6 +74,7 @@ func run() error {
 		AdvisorHandler:     handler.NewAdvisorHandler(facultySvc),
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
+		GenerationHandler:  handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes),
 	})
 
 	srv := &http.Server{

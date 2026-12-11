@@ -19,6 +19,7 @@ type RouterDeps struct {
 	AdvisorHandler     *handler.AdvisorHandler
 	RankingHandler     *handler.RankingHandler
 	PublicationHandler *handler.PublicationHandler
+	GenerationHandler  *handler.GenerationHandler
 }
 
 func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine {
@@ -62,6 +63,11 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 	if deps.PublicationHandler != nil {
 		apiV1.GET("/publications", deps.PublicationHandler.ListPublications)
 		apiV1.GET("/stats/venues", deps.PublicationHandler.GetVenueStats)
+	}
+	if deps.GenerationHandler != nil {
+		sameOrigin := middleware.SameOrigin(cfg.Security.AllowedOrigins)
+		apiV1.POST("/matches", sameOrigin, deps.GenerationHandler.Match)
+		apiV1.POST("/drafts", sameOrigin, deps.GenerationHandler.CreateDraft)
 	}
 
 	r.NoMethod(func(c *gin.Context) {
