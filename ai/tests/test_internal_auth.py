@@ -21,7 +21,11 @@ def _make_client(token: str = "test-internal-secret") -> TestClient:
 
 
 def test_healthz_is_accessible_and_propagates_request_id():
-    client = _make_client()
+    settings = load_settings({"APP_ENV": "test", "INTERNAL_API_TOKEN": "test-internal-secret"})
+    app = create_app(settings)
+    assert app.state.match_service is not None
+    assert app.state.draft_service is not None
+    client = TestClient(app)
     res = client.get("/healthz", headers={"X-Request-ID": "req-ai-001"})
     assert res.status_code == 200
     assert res.headers["X-Request-ID"] == "req-ai-001"

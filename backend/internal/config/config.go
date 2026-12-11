@@ -92,6 +92,7 @@ type AIConfig struct {
 	ServiceURL    string
 	InternalToken string
 	MaxUploadMB   int
+	Timeout       time.Duration
 }
 
 // Addr returns the host:port bind address for the HTTP server.
@@ -229,6 +230,14 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("invalid AI_MAX_UPLOAD_MB %d: must be between 1 and 50", maxUploadMB)
 	}
 
+	aiTimeoutSec, err := getInt("AI_SERVICE_TIMEOUT_SECONDS", 8)
+	if err != nil {
+		return Config{}, err
+	}
+	if aiTimeoutSec < 1 || aiTimeoutSec > 60 {
+		return Config{}, fmt.Errorf("invalid AI_SERVICE_TIMEOUT_SECONDS %d: must be between 1 and 60", aiTimeoutSec)
+	}
+
 	genRateLimit, err := getInt("RATE_LIMIT_GENERATION_PER_MIN", 25)
 	if err != nil {
 		return Config{}, err
@@ -324,6 +333,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 			ServiceURL:    getStr("AI_SERVICE_URL", "http://127.0.0.1:8000"),
 			InternalToken: getStr("INTERNAL_API_TOKEN", ""),
 			MaxUploadMB:   maxUploadMB,
+			Timeout:       time.Duration(aiTimeoutSec) * time.Second,
 		},
 	}
 

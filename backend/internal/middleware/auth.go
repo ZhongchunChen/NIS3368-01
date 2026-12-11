@@ -55,6 +55,21 @@ func Authenticate(authenticator TokenAuthenticator) gin.HandlerFunc {
 	}
 }
 
+// OptionalAuthenticate validates Authorization: Bearer <token> when the header is
+// present, storing AuthenticatedUser in context, while allowing requests without
+// an Authorization header to proceed anonymously (preserving docs/frontend/api.md
+// compatibility for browser routes that also enforce SameOrigin and IP rate limits).
+func OptionalAuthenticate(authenticator TokenAuthenticator) gin.HandlerFunc {
+	strict := Authenticate(authenticator)
+	return func(c *gin.Context) {
+		if authenticator == nil || strings.TrimSpace(c.GetHeader("Authorization")) == "" {
+			c.Next()
+			return
+		}
+		strict(c)
+	}
+}
+
 // GetAuthUser retrieves the authenticated caller from Gin context.
 func GetAuthUser(c *gin.Context) (service.AuthenticatedUser, bool) {
 	if c == nil {

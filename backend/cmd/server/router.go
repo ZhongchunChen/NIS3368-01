@@ -81,8 +81,9 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 
 	if deps.GenerationHandler != nil {
 		genRateLimit := middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute)
-		apiV1.POST("/matches", sameOrigin, genRateLimit, deps.GenerationHandler.Match)
-		apiV1.POST("/drafts", sameOrigin, genRateLimit, deps.GenerationHandler.CreateDraft)
+		optionalAuth := middleware.OptionalAuthenticate(deps.Authenticator)
+		apiV1.POST("/matches", sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.Match)
+		apiV1.POST("/drafts", sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.CreateDraft)
 	}
 	if deps.AuthHandler != nil {
 		authRateLimit := middleware.RateLimit(deps.RateLimiter, "auth", cfg.RateLimit.AuthPerMin, time.Minute)

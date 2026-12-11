@@ -117,3 +117,45 @@ def test_sync_snapshot_vectors_is_idempotent_and_incremental():
     hits = store.query("2026-12-07", [1.0, 0.0, 0.0], top_k=5)
     assert hits[0].faculty_id == "stanford-alice-chen"
     assert store.query("2025-01-01", [1.0, 0.0, 0.0], top_k=5) == []
+
+
+def test_sync_snapshot_vectors_prunes_removed_faculty_without_affecting_other_snapshots():
+    docs = _sample_docs()
+    docs.append(
+        FacultyDocument(
+            snapshot_date="2026-11-30",
+            faculty_id="stanford-alice-chen",
+            school_key="stanford",
+            school_name_en="Stanford University",
+            name="Alice Chen",
+            title="Associate Professor",
+            role_group="faculty",
+            topics=("Natural language processing",),
+        )
+    )
+    repo = _FakeRepo(docs)
+    embedder = _FakeEmbedder()
+    store = InMemoryVectorStore()
+
+    sync_snapshot_vectors("2026-11-30", repo=repo, llm_client=embedder, vector_store=store)
+    sync_snapshot_vectors("2026-12-07", repo=repo, llm_client=embedder, vector_store=store)
+    assert len(store) == 4
+
+    # Remove stanford-alice-chen from the refreshed 2026-12-07 snapshot
+    repo.docs = [
+        d for d in repo.docs if not (d.snapshot_date == "2026-12-07" and d.faculty_id == "stanford-alice-chen")
+    ]
+    res = sync_snapshot_vectors("2026-12-07", repo=repo, llm_client=embedder, vector_store=store)
+    assert res.total_faculty == 2
+    assert res.upserted == 0
+    assert res.skipped_unchanged == 2
+    assert res.deleted == 1
+
+    # Stale vector must no longer appear in 2026-12-07 retrieval results
+    dec_hits = [h.faculty_id for h in store.query("2026-12-07", [1.0, 0.0, 0.0], top_k=10)]
+    assert "stanford-alice-chen" not in dec_hits
+    assert len(dec_hits) == 2
+
+    # Earlier snapshot remains untouched
+    nov_hits = [h.faculty_id for h in store.query("2026-11-30", [1.0, 0.0, 0.0], top_k=10)]
+    assert nov_hits == ["stanford-alice-chen"]

@@ -14,6 +14,7 @@ from app.middleware.internal_auth import InternalAuthMiddleware, REQUEST_ID_HEAD
 from app.routers.drafts import router as drafts_router
 from app.routers.match import router as match_router
 from app.services.draft_pipeline import OutreachDraftService
+from app.services.factory import build_default_services
 from app.services.match_pipeline import TwoStageMatchService
 
 
@@ -25,6 +26,13 @@ def create_app(
 ) -> FastAPI:
     cfg = settings or load_settings()
     tz = ZoneInfo(cfg.timezone)
+
+    if match_service is None or draft_service is None:
+        default_match, default_draft = build_default_services(cfg)
+        if match_service is None:
+            match_service = default_match
+        if draft_service is None:
+            draft_service = default_draft
 
     app = FastAPI(
         title="Jiaoliu Internal AI Service",

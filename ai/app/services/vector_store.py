@@ -37,6 +37,7 @@ class VectorHit:
 class VectorStore(Protocol):
     def get_existing_hashes(self, snapshot_date: str) -> dict[str, str]: ...
     def upsert_records(self, records: list[VectorRecord]) -> None: ...
+    def delete_ids(self, doc_ids: list[str]) -> int: ...
     def query(
         self,
         snapshot_date: str,
@@ -50,16 +51,25 @@ class ChromaVectorStore:
     """Persistent embedded ChromaDB index (derived from MySQL; freely rebuildable)."""
 
     def __init__(self, persist_dir: str, collection_name: str = COLLECTION_NAME) -> None:
+        self._persist_dir = persist_dir
+        self._collection_name = collection_name
+        self._client = None
+        self._collection = None
+
+    def _get_collection(self):
+        if self._collection is not None:
+            return self._collection
         import chromadb  # type: ignore
 
-        self._client = chromadb.PersistentClient(path=persist_dir)
+        self._client = chromadb.PersistentClient(path=self._persist_dir)
         self._collection = self._client.get_or_create_collection(
-            name=collection_name,
+            name=self._collection_name,
             metadata={"hnsw:space": "cosine"},
         )
+        return self._collection
 
     def get_existing_hashes(self, snapshot_date: str) -> dict[str, str]:
-        result = self._collection.get(
+        result = self._get_collection().get(
             where={"snapshot_date": snapshot_date},
             include=["metadatas"],
         )
@@ -69,12 +79,14 @@ class ChromaVectorStore:
         for doc_id, meta in zip(ids, metas):
             if isinstance(meta, dict) and meta.get("content_hash"):
                 hashes[str(doc_id)] = str(meta["content_hash"])
+            else:
+                hashes[str(doc_id)] = ""
         return hashes
 
     def upsert_records(self, records: list[VectorRecord]) -> None:
         if not records:
             return
-        self._collection.upsert(
+        self._get_collection().upsert(
             ids=[r.doc_id for r in records],
             embeddings=[r.embedding for r in records],
             documents=[r.document for r in records],
@@ -90,6 +102,12 @@ class ChromaVectorStore:
             ],
         )
 
+    def delete_ids(self, doc_ids: list[str]) -> int:
+        if not doc_ids:
+            return 0
+        self._get_collection().delete(ids=doc_ids)
+        return len(doc_ids)
+
     def query(
         self,
         snapshot_date: str,
@@ -101,7 +119,7 @@ class ChromaVectorStore:
         if school_key:
             where = {"$and": [{"snapshot_date": snapshot_date}, {"school_key": school_key}]}
 
-        res = self._collection.query(
+        res = self._get_collection().query(
             query_embeddings=[embedding],
             n_results=top_k,
             where=where,
@@ -141,6 +159,13 @@ class InMemoryVectorStore:
     def upsert_records(self, records: list[VectorRecord]) -> None:
         for rec in records:
             self._records[rec.doc_id] = rec
+
+    def delete_ids(self, doc_ids: list[str]) -> int:
+        removed = 0
+        for doc_id in doc_ids:
+            if self._records.pop(doc_id, None) is not None:
+                removed += 1
+        return removed
 
     def query(
         self,

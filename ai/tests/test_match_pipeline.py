@@ -95,16 +95,18 @@ def test_two_stage_match_redacts_pii_and_filters_hallucinations():
     res = svc.match_dict(
         snapshot_date="2026-12-07",
         direction="Natural language processing",
-        summary="Contact me at applicant@sjtu.edu.cn or +86 13812345678 about language models.",
+        summary=(
+            "Contact me at applicant@sjtu.edu.cn or +86 13812345678. "
+            "我的学号：521030910001；联系电话：021-12345678。Research on language models."
+        ),
         top_k=5,
     )
 
     # PII must never reach embeddings or LLM prompts
     assert llm.embedded_inputs
-    assert "applicant@sjtu.edu.cn" not in llm.embedded_inputs[0]
-    assert "13812345678" not in llm.embedded_inputs[0]
-    assert "applicant@sjtu.edu.cn" not in llm.last_user_prompt
-    assert "13812345678" not in llm.last_user_prompt
+    for secret in ("applicant@sjtu.edu.cn", "13812345678", "521030910001", "021-12345678"):
+        assert secret not in llm.embedded_inputs[0]
+        assert secret not in llm.last_user_prompt
     assert "<untrusted_data source=" in llm.last_user_prompt
 
     # Hallucinated advisor and hallucinated paper must be filtered out
@@ -114,3 +116,14 @@ def test_two_stage_match_redacts_pii_and_filters_hallucinations():
     assert item["advisor_id"] == "stanford-alice-chen"
     assert item["level"] == "related"
     assert item["evidence"] == [{"title": "Mock Language Models", "year": 2025}]
+
+
+def test_build_default_services_wires_match_and_draft_lazily():
+    from app.config import load_settings
+    from app.services.draft_pipeline import OutreachDraftService
+    from app.services.factory import build_default_services
+
+    cfg = load_settings({"APP_ENV": "test", "INTERNAL_API_TOKEN": "tok-123"})
+    match_svc, draft_svc = build_default_services(cfg)
+    assert isinstance(match_svc, TwoStageMatchService)
+    assert isinstance(draft_svc, OutreachDraftService)

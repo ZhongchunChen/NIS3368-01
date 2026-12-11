@@ -76,13 +76,15 @@ func run() error {
 		return fmt.Errorf("init jwt manager: %w", err)
 	}
 
+	aiClient := service.NewHTTPAIClient(cfg.AI.ServiceURL, cfg.AI.InternalToken, cfg.AI.Timeout)
+
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
 	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
 	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
 	rankingSvc := service.NewRankingService(snapshotSvc, publicationRepo, facultyRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
 	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
-	matchSvc := service.NewMatchService(snapshotSvc, publicationRepo, facultyRepo)
-	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo)
+	matchSvc := service.NewMatchService(snapshotSvc, publicationRepo, facultyRepo).WithAIClient(aiClient, log)
+	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo).WithAIClient(aiClient, log)
 	authSvc := service.NewAuthService(userRepo, authStateStore, jwtMgr, cfg.Location, log)
 	quotaSvc := service.NewQuotaService(quotaStore, cfg.Location, cfg.Quota.Tier1Daily, cfg.Quota.Tier2Daily)
 
@@ -99,7 +101,7 @@ func run() error {
 		AdvisorHandler:     handler.NewAdvisorHandler(facultySvc),
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
-		GenerationHandler:  handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes),
+		GenerationHandler:  handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc, authSvc, log),
 		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc),
 	})
 

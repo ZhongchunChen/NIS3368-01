@@ -7,13 +7,17 @@ import (
 	"regexp"
 	"strings"
 
+	"go.uber.org/zap"
+
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 )
 
 const (
 	DraftModeVerifiedTemplate  = "verified-template"
+	DraftModeAITemplate        = "ai-template"
 	TemplateFirstContact       = "first_contact"
+	TemplateAdvertisedProject  = "advertised_project"
 	TemplateExploratoryFit     = "exploratory_fit"
 	fallbackOutreachTopic      = "your group's research"
 	fallbackExperienceSentence = "[Add a sentence about your relevant research or project.]"
@@ -28,6 +32,8 @@ type DraftInput struct {
 	AdvisorID  string
 	Experience string
 	Variant    int // 1 (first_contact) or 2 (exploratory_fit)
+	RequestID  string
+	SkipAI     bool
 }
 
 // DraftResultDTO matches POST /api/v1/drafts in docs/frontend/api.md and
@@ -43,10 +49,13 @@ type DraftResultDTO struct {
 }
 
 // DraftService builds verified plain-text English outreach email drafts
-// grounded in MySQL faculty records and docs/frontend/outreach_templates.md.
+// using the internal AI microservice when available and falling back cleanly
+// to deterministic verified templates grounded in MySQL faculty records.
 type DraftService struct {
 	snapshots *SnapshotService
 	faculty   FacultyStore
+	ai        AIClient
+	log       *zap.Logger
 }
 
 func NewDraftService(snapshots *SnapshotService, faculty FacultyStore) *DraftService {
@@ -54,6 +63,18 @@ func NewDraftService(snapshots *SnapshotService, faculty FacultyStore) *DraftSer
 		snapshots: snapshots,
 		faculty:   faculty,
 	}
+}
+
+// WithAIClient attaches the optional internal AI client for template-grounded LLM drafting.
+func (s *DraftService) WithAIClient(ai AIClient, log *zap.Logger) *DraftService {
+	s.ai = ai
+	s.log = log
+	return s
+}
+
+// HasAI reports whether an internal AI client is configured on this service.
+func (s *DraftService) HasAI() bool {
+	return s.ai != nil
 }
 
 // CreateDraft generates a plain-text outreach draft for a verified advisor.
@@ -77,6 +98,14 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 	}
 	if err != nil {
 		return DraftResultDTO{}, err
+	}
+
+	if s.ai != nil && !input.SkipAI {
+		if aiDraft, ok, aiErr := s.tryAIDraft(ctx, snap, row, strings.TrimSpace(input.Experience), variant, input.RequestID); aiErr != nil {
+			return DraftResultDTO{}, aiErr
+		} else if ok {
+			return aiDraft, nil
+		}
 	}
 
 	hydration, err := s.faculty.HydrateFaculty(ctx, snap.SnapshotDate, []string{row.FacultyID})
@@ -165,6 +194,91 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		Mode:          DraftModeVerifiedTemplate,
 		SnapshotDate:  model.FormatDate(snap.SnapshotDate),
 	}, nil
+}
+
+func (s *DraftService) tryAIDraft(
+	ctx context.Context,
+	snap *model.FacultySnapshot,
+	row *repository.FacultyWithSchool,
+	experience string,
+	variant int,
+	requestID string,
+) (DraftResultDTO, bool, error) {
+	snapDateStr := model.FormatDate(snap.SnapshotDate)
+	aiRes, err := s.ai.CreateDraft(ctx, AIDraftRequest{
+		SnapshotDate: snapDateStr,
+		AdvisorID:    row.FacultyID,
+		Experience:   experience,
+		Variant:      variant,
+		CVAttached:   false,
+		RequestID:    requestID,
+	})
+	if err != nil {
+		if errors.Is(err, ErrAdvisorNotFound) {
+			return DraftResultDTO{}, false, ErrAdvisorNotFound
+		}
+		if s.log != nil {
+			s.log.Warn("ai draft generation unavailable, falling back to verified template",
+				zap.String("request_id", requestID),
+				zap.String("advisor_id", row.FacultyID),
+				zap.Error(err),
+			)
+		}
+		return DraftResultDTO{}, false, nil
+	}
+
+	subject := singleLineText(aiRes.Subject)
+	body := strings.TrimSpace(aiRes.Body)
+	if subject == "" || body == "" {
+		if s.log != nil {
+			s.log.Warn("ai draft returned empty subject or body, falling back to verified template",
+				zap.String("request_id", requestID),
+				zap.String("advisor_id", row.FacultyID),
+			)
+		}
+		return DraftResultDTO{}, false, nil
+	}
+
+	templateID := aiRes.TemplateID
+	switch templateID {
+	case TemplateFirstContact, TemplateAdvertisedProject, TemplateExploratoryFit:
+	default:
+		if variant == 2 {
+			templateID = TemplateExploratoryFit
+		} else {
+			templateID = TemplateFirstContact
+		}
+	}
+
+	_, titleVerified := resolveSalutationTitle(row.Faculty.Title)
+	missing := make([]string, 0, len(aiRes.MissingFields)+1)
+	seen := make(map[string]struct{}, len(aiRes.MissingFields)+1)
+	addMissing := func(field string) {
+		cleaned := strings.TrimSpace(field)
+		if cleaned == "" {
+			return
+		}
+		if _, ok := seen[cleaned]; !ok {
+			seen[cleaned] = struct{}{}
+			missing = append(missing, cleaned)
+		}
+	}
+	if !titleVerified {
+		addMissing("advisor_title")
+	}
+	for _, m := range aiRes.MissingFields {
+		addMissing(m)
+	}
+
+	return DraftResultDTO{
+		AdvisorID:     row.FacultyID,
+		TemplateID:    templateID,
+		Subject:       subject,
+		Body:          body,
+		MissingFields: missing,
+		Mode:          DraftModeAITemplate,
+		SnapshotDate:  snapDateStr,
+	}, true, nil
 }
 
 // resolveSalutationTitle returns "Professor" only when the advisor's verified

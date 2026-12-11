@@ -32,6 +32,7 @@ class SyncSummary:
     total_faculty: int
     upserted: int
     skipped_unchanged: int
+    deleted: int = 0
 
 
 def sync_snapshot_vectors(
@@ -42,7 +43,7 @@ def sync_snapshot_vectors(
     vector_store: VectorStore,
     batch_size: int = 64,
 ) -> SyncSummary:
-    """Idempotently embed and upsert faculty profiles for one snapshot into Chroma."""
+    """Idempotently embed, upsert, and prune faculty profiles for one snapshot in Chroma."""
     if batch_size < 1:
         raise ValueError("batch_size must be >= 1")
 
@@ -50,10 +51,12 @@ def sync_snapshot_vectors(
     docs = repo.load_snapshot_documents(resolved_date)
     existing_hashes = vector_store.get_existing_hashes(resolved_date)
 
+    current_ids: set[str] = set()
     pending: list[tuple[str, str, str, object]] = []
     skipped = 0
     for doc in docs:
         doc_id = make_vector_doc_id(resolved_date, doc.faculty_id)
+        current_ids.add(doc_id)
         emb_text = build_embedding_text(doc)
         content_hash = compute_content_hash(emb_text)
         if existing_hashes.get(doc_id) == content_hash:
@@ -86,11 +89,17 @@ def sync_snapshot_vectors(
         vector_store.upsert_records(records)
         upserted += len(records)
 
+    stale_ids = sorted(doc_id for doc_id in existing_hashes if doc_id not in current_ids)
+    deleted = 0
+    for start in range(0, len(stale_ids), batch_size):
+        deleted += vector_store.delete_ids(stale_ids[start : start + batch_size])
+
     return SyncSummary(
         snapshot_date=resolved_date,
         total_faculty=len(docs),
         upserted=upserted,
         skipped_unchanged=skipped,
+        deleted=deleted,
     )
 
 
@@ -114,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"Synced snapshot {summary.snapshot_date}: total={summary.total_faculty} "
-        f"upserted={summary.upserted} skipped={summary.skipped_unchanged}"
+        f"upserted={summary.upserted} skipped={summary.skipped_unchanged} deleted={summary.deleted}"
     )
     return 0
 

@@ -7,12 +7,17 @@ import (
 	"sort"
 	"strings"
 
+	"go.uber.org/zap"
+
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 )
 
 const (
 	MatchModeSnapshotKeywords = "snapshot-keywords"
+	MatchModeAISemantic       = "ai-semantic"
 	maxMatchResults           = 30
+	defaultAITopK             = 5
 )
 
 var ErrEmptyProfile = errors.New("research direction or project summary is required")
@@ -34,6 +39,8 @@ var matchStopWords = map[string]struct{}{
 type MatchInput struct {
 	Direction string
 	Summary   string
+	RequestID string
+	SkipAI    bool
 }
 
 // MatchEvidenceDTO is a supporting paper reference inside a match result.
@@ -57,12 +64,15 @@ type MatchResultDTO struct {
 	SnapshotDate string         `json:"snapshotDate"`
 }
 
-// MatchService performs baseline keyword/evidence matching against the active
-// MySQL snapshot (used before AI deployment and as graceful fallback).
+// MatchService performs AI semantic matching (when configured and available)
+// with transparent fallback to baseline keyword/evidence matching against the
+// active MySQL snapshot.
 type MatchService struct {
 	snapshots *SnapshotService
 	rankings  RankingStore
 	faculty   FacultyStore
+	ai        AIClient
+	log       *zap.Logger
 }
 
 func NewMatchService(snapshots *SnapshotService, rankings RankingStore, faculty FacultyStore) *MatchService {
@@ -73,8 +83,21 @@ func NewMatchService(snapshots *SnapshotService, rankings RankingStore, faculty 
 	}
 }
 
-// MatchProfile matches user-supplied direction and summary against snapshot
-// research evidence and returns up to 30 ranked candidates.
+// WithAIClient attaches the optional internal AI client for semantic matching.
+func (s *MatchService) WithAIClient(ai AIClient, log *zap.Logger) *MatchService {
+	s.ai = ai
+	s.log = log
+	return s
+}
+
+// HasAI reports whether an internal AI client is configured on this service.
+func (s *MatchService) HasAI() bool {
+	return s.ai != nil
+}
+
+// MatchProfile matches user-supplied direction and summary against the active
+// snapshot, using AI semantic matching when available and falling back cleanly
+// to snapshot keyword matching when AI is unavailable.
 func (s *MatchService) MatchProfile(ctx context.Context, input MatchInput) (MatchResultDTO, error) {
 	direction := strings.TrimSpace(input.Direction)
 	summary := strings.TrimSpace(input.Summary)
@@ -86,6 +109,162 @@ func (s *MatchService) MatchProfile(ctx context.Context, input MatchInput) (Matc
 	if err != nil {
 		return MatchResultDTO{}, err
 	}
+
+	if s.ai != nil && !input.SkipAI {
+		if aiResult, ok := s.tryAIMatch(ctx, snap, direction, summary, input.RequestID); ok {
+			return aiResult, nil
+		}
+	}
+
+	return s.matchProfileFallback(ctx, snap, direction, summary)
+}
+
+func (s *MatchService) tryAIMatch(
+	ctx context.Context,
+	snap *model.FacultySnapshot,
+	direction, summary, requestID string,
+) (MatchResultDTO, bool) {
+	snapDateStr := model.FormatDate(snap.SnapshotDate)
+	aiRes, err := s.ai.Match(ctx, AIMatchRequest{
+		SnapshotDate: snapDateStr,
+		Direction:    direction,
+		Summary:      summary,
+		TopK:         defaultAITopK,
+		RequestID:    requestID,
+	})
+	if err != nil {
+		if s.log != nil {
+			s.log.Warn("ai semantic match unavailable, falling back to snapshot keywords",
+				zap.String("request_id", requestID),
+				zap.String("snapshot_date", snapDateStr),
+				zap.Error(err),
+			)
+		}
+		return MatchResultDTO{}, false
+	}
+
+	if len(aiRes.Items) == 0 {
+		return MatchResultDTO{}, false
+	}
+
+	ids := make([]string, 0, len(aiRes.Items))
+	seen := make(map[string]struct{}, len(aiRes.Items))
+	for _, item := range aiRes.Items {
+		id := strings.TrimSpace(item.AdvisorID)
+		if id == "" {
+			continue
+		}
+		if _, exists := seen[id]; !exists {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return MatchResultDTO{}, false
+	}
+
+	rows, _, err := s.faculty.ListFaculty(ctx, repository.FacultyFilter{
+		SnapshotDate: snap.SnapshotDate,
+		IDs:          ids,
+		Page:         1,
+		PageSize:     len(ids),
+	})
+	if err != nil {
+		if s.log != nil {
+			s.log.Warn("failed to load faculty rows for ai match hydration, falling back",
+				zap.String("request_id", requestID),
+				zap.Error(err),
+			)
+		}
+		return MatchResultDTO{}, false
+	}
+	if len(rows) == 0 {
+		return MatchResultDTO{}, false
+	}
+
+	rowByID := make(map[string]repository.FacultyWithSchool, len(rows))
+	validIDs := make([]string, 0, len(rows))
+	for _, r := range rows {
+		rowByID[r.FacultyID] = r
+		validIDs = append(validIDs, r.FacultyID)
+	}
+
+	hydration, err := s.faculty.HydrateFaculty(ctx, snap.SnapshotDate, validIDs)
+	if err != nil {
+		if s.log != nil {
+			s.log.Warn("failed to hydrate faculty details for ai match, falling back",
+				zap.String("request_id", requestID),
+				zap.Error(err),
+			)
+		}
+		return MatchResultDTO{}, false
+	}
+
+	items := make([]MatchItemDTO, 0, len(aiRes.Items))
+	emitted := make(map[string]struct{}, len(aiRes.Items))
+	for _, candidate := range aiRes.Items {
+		id := strings.TrimSpace(candidate.AdvisorID)
+		if _, dup := emitted[id]; dup {
+			continue
+		}
+		row, ok := rowByID[id]
+		if !ok {
+			continue
+		}
+		reason := strings.TrimSpace(candidate.Reason)
+		if reason == "" {
+			continue
+		}
+
+		level := "limited"
+		if candidate.Level == "related" {
+			level = "related"
+		}
+
+		evidence := make([]MatchEvidenceDTO, 0, len(candidate.Evidence))
+		for _, ev := range candidate.Evidence {
+			title := strings.TrimSpace(ev.Title)
+			if title == "" {
+				continue
+			}
+			evidence = append(evidence, MatchEvidenceDTO{
+				Title: title,
+				Year:  ev.Year,
+			})
+		}
+
+		dto := model.BuildAdvisorDTO(
+			row.Faculty,
+			row.SchoolNameEN,
+			hydration.EvidenceByFaculty[row.FacultyID],
+			hydration.AdmissionsByFaculty[row.FacultyID],
+			hydration.PublicationsByFaculty[row.FacultyID],
+		)
+
+		emitted[id] = struct{}{}
+		items = append(items, MatchItemDTO{
+			Advisor:  dto,
+			Level:    level,
+			Reason:   reason,
+			Evidence: evidence,
+		})
+	}
+	if len(items) == 0 {
+		return MatchResultDTO{}, false
+	}
+
+	return MatchResultDTO{
+		Items:        items,
+		Mode:         MatchModeAISemantic,
+		SnapshotDate: snapDateStr,
+	}, true
+}
+
+func (s *MatchService) matchProfileFallback(
+	ctx context.Context,
+	snap *model.FacultySnapshot,
+	direction, summary string,
+) (MatchResultDTO, error) {
 
 	rows, evByFaculty, err := s.rankings.ListFacultyForRanking(
 		ctx,
