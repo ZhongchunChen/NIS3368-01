@@ -37,11 +37,45 @@ def test_redact_pii_masks_email_phone_national_id_student_id_and_contact():
     assert second.total_redactions == 0
 
 
+def test_redact_pii_masks_chinese_prefixed_student_id_and_landline():
+    sample = (
+        "我是申请人，我的学号：521030910001，联系电话：021-12345678，"
+        "家庭座机：(0755) 88889999，手机：138-1234-5678，国际电话 +86-21-87654321，"
+        "我的微信号：wx_demo99。研究方向为自然语言处理。"
+    )
+    res = redact_pii(sample)
+
+    for leaked in (
+        "521030910001",
+        "021-12345678",
+        "88889999",
+        "138-1234-5678",
+        "87654321",
+        "wx_demo99",
+    ):
+        assert leaked not in res.text, f"PII leaked: {leaked} in {res.text}"
+
+    assert "[REDACTED_STUDENT_ID]" in res.text
+    assert "[REDACTED_PHONE]" in res.text
+    assert "[REDACTED_CONTACT]" in res.text
+    assert "研究方向为自然语言处理。" in res.text
+
+    # Idempotency check
+    second = redact_pii(res.text)
+    assert second.text == res.text
+    assert second.total_redactions == 0
+
+
 def test_redact_pii_preserves_research_years_and_metrics():
     clean = "Published 3 papers in ACL 2025 and ICML 2026 with 1200 citations."
     res = redact_pii(clean)
     assert res.text == clean
     assert res.total_redactions == 0
+
+    boundary = "Phone: 555-1234. 2025 NeurIPS paper."
+    boundary_res = redact_pii(boundary)
+    assert "555-1234" not in boundary_res.text
+    assert "2025 NeurIPS paper." in boundary_res.text
 
 
 def test_load_settings_validates_production_token():

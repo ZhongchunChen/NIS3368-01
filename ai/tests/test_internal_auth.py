@@ -7,6 +7,7 @@ import pytest
 from app.config import load_settings
 from app.main import create_app
 from app.schemas import DraftRequest, MatchRequest
+from app.services.faculty_context import AdvisorNotFoundError
 
 
 def _make_client(token: str = "test-internal-secret") -> TestClient:
@@ -110,4 +111,78 @@ def test_internal_match_endpoint_enforces_token_and_returns_validated_response()
     )
     assert extra.status_code == 400
     assert extra.json()["error"]["code"] == "invalid_body"
+
+
+def test_internal_drafts_and_stream_endpoints():
+    class _StubDraftService:
+        def generate_draft_dict(self, **kwargs):
+            if kwargs["advisor_id"] == "missing-advisor":
+                raise AdvisorNotFoundError("not found")
+            return {
+                "advisor_id": kwargs["advisor_id"],
+                "template_id": kwargs.get("template_id") or "first_contact",
+                "subject": "[intended start term] PhD inquiry — NLP",
+                "body": "Dear Professor Chen,\n\nHello.\n\nBest regards,\n[Your name]",
+                "missing_fields": ["intended_start_term"],
+                "mode": "ai-template",
+            }
+
+        def stream_draft_sse(self, **kwargs):
+            draft = self.generate_draft_dict(**kwargs)
+            yield 'event: meta\ndata: {"advisor_id":"stanford-alice-chen"}\n\n'
+            yield 'event: chunk\ndata: {"delta":"Dear Professor Chen,"}\n\n'
+            yield f'event: done\ndata: {{"advisor_id":"{draft["advisor_id"]}"}}\n\n'
+
+    settings = load_settings({"APP_ENV": "test", "INTERNAL_API_TOKEN": "draft-secret"})
+    client = TestClient(create_app(settings, draft_service=_StubDraftService()))  # type: ignore[arg-type]
+
+    unauth = client.post(
+        "/internal/v1/drafts",
+        json={"snapshot_date": "2026-12-07", "advisor_id": "stanford-alice-chen"},
+    )
+    assert unauth.status_code == 401
+
+    ok = client.post(
+        "/internal/v1/drafts",
+        headers={"X-Internal-Token": "draft-secret", "X-Request-ID": "req-d1"},
+        json={
+            "snapshot_date": "2026-12-07",
+            "advisor_id": "stanford-alice-chen",
+            "experience": "Quantization research",
+            "variant": 1,
+        },
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["request_id"] == "req-d1"
+    assert body["data"]["advisor_id"] == "stanford-alice-chen"
+    assert body["data"]["template_id"] == "first_contact"
+
+    not_found = client.post(
+        "/internal/v1/drafts",
+        headers={"X-Internal-Token": "draft-secret"},
+        json={"snapshot_date": "2026-12-07", "advisor_id": "missing-advisor"},
+    )
+    assert not_found.status_code == 404
+    assert not_found.json()["error"]["code"] == "advisor_not_found"
+
+    extra = client.post(
+        "/internal/v1/drafts",
+        headers={"X-Internal-Token": "draft-secret"},
+        json={"snapshot_date": "2026-12-07", "advisor_id": "stanford-alice-chen", "email": "no"},
+    )
+    assert extra.status_code == 400
+    assert extra.json()["error"]["code"] == "invalid_body"
+
+    stream_res = client.post(
+        "/internal/v1/drafts/stream",
+        headers={"X-Internal-Token": "draft-secret", "X-Request-ID": "req-d2"},
+        json={"snapshot_date": "2026-12-07", "advisor_id": "stanford-alice-chen"},
+    )
+    assert stream_res.status_code == 200
+    assert stream_res.headers["content-type"].startswith("text/event-stream")
+    assert stream_res.headers["X-Accel-Buffering"] == "no"
+    assert "event: meta" in stream_res.text
+    assert "event: done" in stream_res.text
+
 

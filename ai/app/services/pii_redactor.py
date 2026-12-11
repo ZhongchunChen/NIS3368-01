@@ -14,18 +14,33 @@ _CN_NATIONAL_ID_RE = re.compile(
     r"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"
 )
 
-# Mainland China mobile numbers (+86 optional) and international formatted phone numbers.
-_CN_MOBILE_RE = re.compile(r"(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d{9}(?!\d)")
+# Mainland China mobile numbers (+86 optional, with optional internal hyphens/spaces).
+_CN_MOBILE_RE = re.compile(r"(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d(?:[-\s]?\d{4}){2}(?!\d)")
+
+# Mainland China landline numbers (e.g., 021-12345678, (021) 12345678, 0755-88889999, +86-21-12345678).
+_CN_LANDLINE_RE = re.compile(
+    r"(?<!\d)(?:(?:\+?86[-\s]?)?(?:\(0\d{2,3}\)\s*|0\d{2,3}[-\s])\d{7,8}|\+?86[-\s]\d{2,3}[-\s]\d{7,8})(?!\d)"
+)
+
+# International formatted phone numbers (e.g., +1 (415) 555-0199, 415-555-0199).
 _INTL_PHONE_RE = re.compile(
     r"(?<!\d)(?:\+\d{1,3}[-\s.]?)?(?:\(\d{2,4}\)|\d{3})[-\s.]\d{3,4}[-\s.]\d{4}(?!\d)"
 )
 
-# Labeled student ID / applicant ID / WeChat / QQ identifiers.
-_STUDENT_ID_RE = re.compile(
-    r"(?i)(\b(?:student\s*id|stu\.?\s*id|applicant\s*id|学号|证件号)\s*[:：#]?\s*)([A-Za-z0-9-]{5,24})"
+# Labeled phone numbers (English word-bounded OR Chinese labels without \b so "我的联系电话：" matches).
+_LABELED_PHONE_RE = re.compile(
+    r"(?i)((?:\b(?:phone|tel|telephone|mobile|cell)|联系电话|电话号码?|手机号?|座机)\s*[:：]?\s*)"
+    r"(\+?(?:\(\d{2,4}\)[-\s]?|\d)(?:[-\s.]?(?:\(\d{2,4}\)|\d)){6,15})(?!\d)"
 )
+
+# Labeled student/applicant/document IDs (Chinese labels must NOT have leading \b since CJK chars are \w).
+_STUDENT_ID_RE = re.compile(
+    r"(?i)((?:\b(?:student\s*id|stu\.?\s*id|applicant\s*id)|学号|证件号|身份证号|护照号)\s*[:：#]?\s*)([A-Za-z0-9-]{5,24})"
+)
+
+# Labeled WeChat/QQ handles.
 _SOCIAL_HANDLE_RE = re.compile(
-    r"(?i)(\b(?:wechat|weixin|qq)\s*[:：]?\s*|微信号?\s*[:：]?\s*)([A-Za-z0-9_.-]{4,32})"
+    r"(?i)((?:\b(?:wechat|weixin|qq)|微信号?|QQ号?)\s*[:：]?\s*)([A-Za-z0-9_.-]{4,32})"
 )
 
 
@@ -40,7 +55,7 @@ class RedactionResult:
 
 
 def redact_pii(text: str) -> RedactionResult:
-    """Redact emails, phone numbers, national/student IDs, and contact handles.
+    """Redact emails, phone/landline numbers, national/student IDs, and contact handles.
 
     Safe to call repeatedly (idempotent) and never mutates input strings.
     """
@@ -62,6 +77,8 @@ def redact_pii(text: str) -> RedactionResult:
     _sub(_STUDENT_ID_RE, r"\1[REDACTED_STUDENT_ID]", "student_id")
     _sub(_SOCIAL_HANDLE_RE, r"\1[REDACTED_CONTACT]", "contact")
     _sub(_CN_MOBILE_RE, "[REDACTED_PHONE]", "phone")
+    _sub(_CN_LANDLINE_RE, "[REDACTED_PHONE]", "phone")
     _sub(_INTL_PHONE_RE, "[REDACTED_PHONE]", "phone")
+    _sub(_LABELED_PHONE_RE, r"\1[REDACTED_PHONE]", "phone")
 
     return RedactionResult(text=current, counts=counts)
