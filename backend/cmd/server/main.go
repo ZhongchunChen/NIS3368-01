@@ -13,6 +13,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 )
 
 func main() {
@@ -38,7 +40,21 @@ func run() error {
 		_ = log.Sync()
 	}()
 
-	router := newRouter(cfg, log, nil, nil)
+	db, err := repository.OpenMySQL(context.Background(), cfg, log)
+	if err != nil {
+		return fmt.Errorf("init mysql: %w", err)
+	}
+	defer func() {
+		if closeErr := repository.CloseMySQL(db); closeErr != nil {
+			log.Warn("failed to close mysql pool cleanly", zap.Error(closeErr))
+		}
+	}()
+
+	readyChecks := map[string]handler.CheckFunc{
+		"mysql": repository.PingMySQL(db),
+	}
+
+	router := newRouter(cfg, log, readyChecks, nil)
 	srv := &http.Server{
 		Addr:              cfg.Server.Addr(),
 		Handler:           router,
