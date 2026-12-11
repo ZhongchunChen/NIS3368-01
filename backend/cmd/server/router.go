@@ -20,6 +20,7 @@ type RouterDeps struct {
 	RankingHandler     *handler.RankingHandler
 	PublicationHandler *handler.PublicationHandler
 	GenerationHandler  *handler.GenerationHandler
+	AuthHandler        *handler.AuthHandler
 }
 
 func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine {
@@ -68,6 +69,11 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 		sameOrigin := middleware.SameOrigin(cfg.Security.AllowedOrigins)
 		apiV1.POST("/matches", sameOrigin, deps.GenerationHandler.Match)
 		apiV1.POST("/drafts", sameOrigin, deps.GenerationHandler.CreateDraft)
+	}
+	if deps.AuthHandler != nil {
+		authGroup := apiV1.Group("/auth")
+		authGroup.POST("/register", deps.AuthHandler.Register)
+		authGroup.POST("/login", deps.AuthHandler.Login)
 	}
 
 	r.NoMethod(func(c *gin.Context) {

@@ -207,6 +207,21 @@ func TestRankingService_PeriodNullRankAndFieldFilter(t *testing.T) {
 		}
 	})
 
+	t.Run("sort=rankScore preserves Step 1 base rank order when all rankScores are null", func(t *testing.T) {
+		for _, order := range []string{"asc", "desc"} {
+			res, err := svc.GetRankings(ctx, RankingInput{Period: "all", Sort: "rankScore", Order: order})
+			if err != nil {
+				t.Fatalf("order=%s err=%v", order, err)
+			}
+			// Base rank order for all period is Carol (#1, 3 pubs), Alice (#2, 2 pubs), Unknown (#null).
+			// If wrongly tie-broken by name, Alice would precede Carol.
+			if res.Items[0].ID != "mit-carol-wang" || res.Items[1].ID != "stanford-alice-chen" || res.Items[2].ID != "stanford-unknown-dblp" {
+				t.Errorf("order=%s: got [%s, %s, %s], want base rank order [mit-carol-wang, stanford-alice-chen, stanford-unknown-dblp]",
+					order, res.Items[0].ID, res.Items[1].ID, res.Items[2].ID)
+			}
+		}
+	})
+
 	t.Run("invalid enum inputs rejected", func(t *testing.T) {
 		for _, bad := range []RankingInput{
 			{Field: "不存在的方向"},

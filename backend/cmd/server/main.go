@@ -55,6 +55,12 @@ func run() error {
 	schoolRepo := repository.NewSchoolRepository(db)
 	facultyRepo := repository.NewFacultyRepository(db)
 	publicationRepo := repository.NewPublicationRepository(db)
+	userRepo := repository.NewUserRepository(db)
+
+	jwtMgr, err := service.NewJWTManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL)
+	if err != nil {
+		return fmt.Errorf("init jwt manager: %w", err)
+	}
 
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
 	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo)
@@ -63,6 +69,7 @@ func run() error {
 	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
 	matchSvc := service.NewMatchService(snapshotSvc, publicationRepo, facultyRepo)
 	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo)
+	authSvc := service.NewAuthService(userRepo, jwtMgr, cfg.Location)
 
 	router := newRouter(cfg, log, RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -75,6 +82,7 @@ func run() error {
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 		GenerationHandler:  handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes),
+		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes),
 	})
 
 	srv := &http.Server{

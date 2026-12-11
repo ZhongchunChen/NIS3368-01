@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -57,6 +58,11 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	schoolRepo := repository.NewSchoolRepository(db)
 	facultyRepo := repository.NewFacultyRepository(db)
 	publicationRepo := repository.NewPublicationRepository(db)
+	userRepo := repository.NewUserRepository(db)
+	jwtMgr, err := service.NewJWTManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL)
+	if err != nil {
+		t.Fatalf("NewJWTManager: %v", err)
+	}
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
 	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo)
 	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo)
@@ -64,6 +70,7 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
 	matchSvc := service.NewMatchService(snapshotSvc, publicationRepo, facultyRepo)
 	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo)
+	authSvc := service.NewAuthService(userRepo, jwtMgr, cfg.Location)
 
 	r := newRouter(cfg, zap.NewNop(), RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -76,6 +83,7 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 		GenerationHandler:  handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes),
+		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes),
 	})
 
 	doGet := func(target string) *httptest.ResponseRecorder {
@@ -387,6 +395,17 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		if !reflect.DeepEqual(gotIDs, wantIDs) {
 			t.Errorf("citations asc = %v, want %v", gotIDs, wantIDs)
 		}
+
+		// sort=rankScore keeps Step 1 base rank order (Alice, Carol, Bob) when all rankScores are null
+		rec = doGet("/api/v1/rankings?sort=rankScore")
+		if err := json.Unmarshal(rec.Body.Bytes(), &rankings); err != nil {
+			t.Fatalf("unmarshal sort=rankScore: %v", err)
+		}
+		gotIDs = []string{rankings.Data.Items[0].ID, rankings.Data.Items[1].ID, rankings.Data.Items[2].ID}
+		wantIDs = []string{"stanford-alice-chen", "mit-carol-wang", "stanford-bob-lee"}
+		if !reflect.DeepEqual(gotIDs, wantIDs) {
+			t.Errorf("sort=rankScore = %v, want base rank order %v", gotIDs, wantIDs)
+		}
 	})
 
 	t.Run("GET /api/v1/publications and /api/v1/stats/venues deduplicate co-authored conf/icml/Shared2026", func(t *testing.T) {
@@ -494,6 +513,81 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		recBad := doPost("/api/v1/drafts", `{"advisorId":"stanford-alice-chen","contact":"synthetic-contact"}`)
 		if recBad.Code != http.StatusBadRequest || strings.Contains(recBad.Body.String(), "synthetic-contact") {
 			t.Errorf("S05 failed: status=%d body=%s", recBad.Code, recBad.Body.String())
+		}
+	})
+
+	t.Run("POST /api/v1/auth/register and /login against mock MySQL with cleanup", func(t *testing.T) {
+		testEmail := "test-commit8-user@example.test"
+		defer func() {
+			_ = db.Unscoped().Where("email = ?", testEmail).Delete(&model.User{}).Error
+		}()
+		_ = db.Unscoped().Where("email = ?", testEmail).Delete(&model.User{}).Error
+
+		doAuthPost := func(path, body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+			req.Host = "127.0.0.1:8080"
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			return rec
+		}
+
+		// Register succeeds (201) and hides internal ID/password_hash
+		rec := doAuthPost("/api/v1/auth/register", `{"email":"`+testEmail+`","password":"TestPassword123!","nickname":"Commit8 Tester"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("register status = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+		}
+		var regRes struct {
+			Data service.AuthResultDTO `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &regRes); err != nil {
+			t.Fatalf("unmarshal register: %v", err)
+		}
+		if len(regRes.Data.User.PublicID) != 36 || regRes.Data.AccessToken == "" {
+			t.Fatalf("unexpected register payload: %+v", regRes.Data)
+		}
+
+		// Duplicate registration returns 409
+		recDup := doAuthPost("/api/v1/auth/register", `{"email":"`+testEmail+`","password":"TestPassword123!"}`)
+		if recDup.Code != http.StatusConflict {
+			t.Errorf("duplicate register status = %d, want 409", recDup.Code)
+		}
+
+		// Login succeeds (200), verifies JWT claims, and updates last_login_at
+		recLogin := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`)
+		if recLogin.Code != http.StatusOK {
+			t.Fatalf("login status = %d, want 200 (body=%s)", recLogin.Code, recLogin.Body.String())
+		}
+		var loginRes struct {
+			Data service.AuthResultDTO `json:"data"`
+		}
+		if err := json.Unmarshal(recLogin.Body.Bytes(), &loginRes); err != nil {
+			t.Fatalf("unmarshal login: %v", err)
+		}
+		claims, err := jwtMgr.Verify(loginRes.Data.AccessToken, time.Now())
+		if err != nil {
+			t.Fatalf("verify login JWT: %v", err)
+		}
+		if claims.Sub != regRes.Data.User.PublicID || claims.TokenVersion != 1 || claims.Role != model.UserRoleStudent {
+			t.Errorf("unexpected JWT claims: %+v", claims)
+		}
+
+		// Blocking account causes login to return 403 forbidden
+		if err := db.Model(&model.User{}).Where("email = ?", testEmail).Update("status", model.UserStatusBlocked).Error; err != nil {
+			t.Fatalf("block test user: %v", err)
+		}
+		recBlocked := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`)
+		if recBlocked.Code != http.StatusForbidden {
+			t.Errorf("blocked user login status = %d, want 403", recBlocked.Code)
+		}
+
+		// Soft-deleting account causes login to return 401 unauthorized
+		if err := db.Where("email = ?", testEmail).Delete(&model.User{}).Error; err != nil {
+			t.Fatalf("soft delete test user: %v", err)
+		}
+		recDeleted := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`)
+		if recDeleted.Code != http.StatusUnauthorized {
+			t.Errorf("soft-deleted user login status = %d, want 401", recDeleted.Code)
 		}
 	})
 }

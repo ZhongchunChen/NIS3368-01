@@ -202,6 +202,11 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("invalid AI_MAX_UPLOAD_MB %d: must be between 1 and 50", maxUploadMB)
 	}
 
+	jwtSecret := getStr("JWT_SECRET", "")
+	if jwtSecret == "" && appEnv != "production" {
+		jwtSecret = "dev-insecure-jwt-secret-change-me"
+	}
+
 	cfg := Config{
 		AppEnv:   appEnv,
 		Timezone: tz,
@@ -232,7 +237,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 			DB:       redisDB,
 		},
 		JWT: JWTConfig{
-			Secret:    getStr("JWT_SECRET", ""),
+			Secret:    jwtSecret,
 			Issuer:    getStr("JWT_ISSUER", "jiaoliu-backend"),
 			AccessTTL: time.Duration(jwtTTLMinutes) * time.Minute,
 		},

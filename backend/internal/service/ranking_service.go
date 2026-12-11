@@ -224,13 +224,7 @@ func (s *RankingService) GetRankings(ctx context.Context, input RankingInput) (R
 			// Snapshot rankings have rankScore == null for all rows; preserve base rank order.
 			cmp = 0
 		}
-		if cmp != 0 {
-			return cmp < 0
-		}
-		if nameCmp := strings.Compare(a.name, b.name); nameCmp != 0 {
-			return nameCmp < 0
-		}
-		return a.row.FacultyID < b.row.FacultyID
+		return cmp < 0
 	})
 
 	total := int64(len(candidates))
