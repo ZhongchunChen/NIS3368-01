@@ -10,7 +10,15 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
 )
 
-func newRouter(cfg config.Config, log *zap.Logger, readyChecks map[string]handler.CheckFunc, snapshotDate handler.SnapshotDateFunc) *gin.Engine {
+// RouterDeps bundles optional/wired handlers and probes injected into the HTTP router.
+type RouterDeps struct {
+	ReadyChecks    map[string]handler.CheckFunc
+	SnapshotDateFn handler.SnapshotDateFunc
+	FilterHandler  *handler.FilterHandler
+	SchoolHandler  *handler.SchoolHandler
+}
+
+func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine {
 	if cfg.AppEnv == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	} else if cfg.AppEnv == "test" {
@@ -26,12 +34,21 @@ func newRouter(cfg config.Config, log *zap.Logger, readyChecks map[string]handle
 	r.Use(middleware.Recovery(log))
 	r.Use(middleware.HostAllowlist(cfg.Security.AllowedHosts))
 
-	healthHandler := handler.NewHealthHandler(cfg.Location, readyChecks, snapshotDate)
+	healthHandler := handler.NewHealthHandler(cfg.Location, deps.ReadyChecks, deps.SnapshotDateFn)
 	r.GET("/healthz", healthHandler.Healthz)
 	r.GET("/readyz", healthHandler.Readyz)
 
 	apiV1 := r.Group("/api/v1")
 	apiV1.GET("/health", healthHandler.APIHealth)
+
+	if deps.FilterHandler != nil {
+		apiV1.GET("/filters", deps.FilterHandler.GetFilters)
+	}
+	if deps.SchoolHandler != nil {
+		apiV1.GET("/snapshots", deps.SchoolHandler.ListSnapshots)
+		apiV1.GET("/schools", deps.SchoolHandler.ListSchools)
+		apiV1.GET("/schools/:school_key", deps.SchoolHandler.GetSchool)
+	}
 
 	r.NoMethod(func(c *gin.Context) {
 		response.MethodNotAllowed(c, "method not allowed")

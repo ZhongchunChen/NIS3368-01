@@ -15,6 +15,7 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
 )
 
 func main() {
@@ -50,11 +51,21 @@ func run() error {
 		}
 	}()
 
-	readyChecks := map[string]handler.CheckFunc{
-		"mysql": repository.PingMySQL(db),
-	}
+	snapshotRepo := repository.NewSnapshotRepository(db)
+	schoolRepo := repository.NewSchoolRepository(db)
 
-	router := newRouter(cfg, log, readyChecks, nil)
+	snapshotSvc := service.NewSnapshotService(snapshotRepo)
+	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo)
+
+	router := newRouter(cfg, log, RouterDeps{
+		ReadyChecks: map[string]handler.CheckFunc{
+			"mysql": repository.PingMySQL(db),
+		},
+		SnapshotDateFn: snapshotSvc.LatestSnapshotDate,
+		FilterHandler:  handler.NewFilterHandler(schoolSvc),
+		SchoolHandler:  handler.NewSchoolHandler(snapshotSvc, schoolSvc),
+	})
+
 	srv := &http.Server{
 		Addr:              cfg.Server.Addr(),
 		Handler:           router,

@@ -23,7 +23,7 @@ func TestRouter_HealthSecurityAndErrors(t *testing.T) {
 		t.Fatalf("LoadFromEnv: %v", err)
 	}
 
-	r := newRouter(cfg, zap.NewNop(), nil, nil)
+	r := newRouter(cfg, zap.NewNop(), RouterDeps{})
 
 	newLocalReq := func(method, target string) *http.Request {
 		req := httptest.NewRequest(method, target, nil)
