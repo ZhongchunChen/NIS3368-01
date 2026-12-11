@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+py="$base/.venv/bin/python"
+if [ ! -x "$py" ]; then
+    for interpreter in "${CS30_PYTHON:-}" python3.13 python3.12 python3.11 python3.10 python3; do
+        [ -n "$interpreter" ] || continue
+        if command -v "$interpreter" >/dev/null 2>&1 && "$interpreter" -c 'import sys;sys.exit(sys.version_info<(3,10))'; then
+            "$interpreter" -m venv "$base/.venv"
+            break
+        fi
+    done
+    if [ ! -x "$py" ]; then
+        echo '需要 Python 3.10 或更新版本。可用 CS30_PYTHON 指定解释器绝对路径。' >&2
+        exit 1
+    fi
+fi
+if ! "$py" -c 'import bs4, requests, lxml, pypdf, brotli, fontTools' 2>/dev/null; then
+    "$py" -m pip install -r "$base/requirements.txt"
+fi
+exec "$py" -u "$base/导师更新.py" "$@"

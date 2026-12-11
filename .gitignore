@@ -1,2 +1,16 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+基线/
+导师更新记录/
+美国CS研究生Top30/
+*.zip
+*.pyz
+*.gz
+*.sqlite*
+包版本.txt
+.导师脚本安装锁
 # secrets
 .env
