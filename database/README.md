@@ -12,9 +12,9 @@
 以下命令在项目根目录运行。`--dry-run` 离线校验数据，`--schema-only` 创建空库和表，省略两者则执行建表和导入。
 
 ```powershell
-python .\数据库\init_mysql.py --dry-run
-python .\数据库\init_mysql.py --schema-only --host 127.0.0.1 --port 3306 --user root --password
-python .\数据库\init_mysql.py --host 127.0.0.1 --port 3306 --user root --password
+python .\database\init_mysql.py --dry-run
+python .\database\init_mysql.py --schema-only --host 127.0.0.1 --port 3306 --user root --password
+python .\database\init_mysql.py --host 127.0.0.1 --port 3306 --user root --password
 ```
 
 `--password` 由 MySQL 客户端提示输入。可以用 `--login-path` 读取 `mysql_config_editor` 中配置的连接，或用 `--mysql-client` 指定客户端路径。脚本默认使用 `jiaoliu` 库和项目根目录的数据，支持通过 `--database` 和 `--data-dir` 指定目标库和资料目录。资料目录须包含 `覆盖与来源.json` 和 `分校压缩包/`。
@@ -22,7 +22,7 @@ python .\数据库\init_mysql.py --host 127.0.0.1 --port 3306 --user root --pass
 也可从项目根目录用 MySQL 客户端直接执行建表 SQL。
 
 ```bash
-mysql --default-character-set=utf8mb4 --host=127.0.0.1 --user=root -p < ./数据库/schema.sql
+mysql --default-character-set=utf8mb4 --host=127.0.0.1 --user=root -p < ./database/schema.sql
 ```
 
 脚本在连接 MySQL 前核对总清单、分校覆盖、导师 ID 和论文关联。每次导入在一个 InnoDB 事务中替换同一日期的导师快照，账号与其他日期的快照独立保存。导入发生 SQL 错误时，当前事务回滚。
@@ -32,8 +32,8 @@ mysql --default-character-set=utf8mb4 --host=127.0.0.1 --user=root -p < ./数据
 仓库的 `自动更新/` 可手动运行，也可用 macOS launchd 定时运行，校验通过的产物发布到 `导师更新记录/最新/`。在仓库根目录将 `--data-dir` 指向其中包含 `覆盖与来源.json` 的资料目录。
 
 ```powershell
-python .\数据库\init_mysql.py --data-dir '.\导师更新记录\最新\美国CS研究生Top30' --dry-run
-python .\数据库\init_mysql.py --data-dir '.\导师更新记录\最新\美国CS研究生Top30' --host 127.0.0.1 --user root --password
+python .\database\init_mysql.py --data-dir '.\导师更新记录\最新\美国CS研究生Top30' --dry-run
+python .\database\init_mysql.py --data-dir '.\导师更新记录\最新\美国CS研究生Top30' --host 127.0.0.1 --user root --password
 ```
 
 导入使用总清单的快照年份读取向前五个自然年的论文文件，例如快照年份为 2027 时读取 `publications_2023_2027.jsonl`。会议计数仅从同年份区间的来源字段提取，其他区间的历史值保存在原始导师 JSON 中。
