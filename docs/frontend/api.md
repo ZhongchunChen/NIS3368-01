@@ -1,6 +1,6 @@
 # 交留联调 API 约定
 
-默认前缀为 `/api/v1`。成功响应使用 `{"data": ...}`，失败响应使用 `{"error":{"code":"…","message":"…"}}`。浏览器通过 `public/api-client.js` 访问。前端接口前缀可在 `public/index.html` 的 `data-api-base` 修改。
+默认前缀为 `/api/v1`。成功响应使用 `{"data": ...}`，失败响应使用 `{"error":{"code":"…","message":"…"}}`。浏览器通过 [`frontend/public/api-client.js`](../../frontend/public/api-client.js) 访问。前端接口前缀可在 [`frontend/public/index.html`](../../frontend/public/index.html) 的 `data-api-base` 修改。
 
 ## 七个接口
 

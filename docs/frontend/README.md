@@ -4,8 +4,8 @@
 
 ## 页面入口
 
-- **前后端联调**。从 `server.cjs` 启动，浏览器通过本机 HTTP 访问。服务首页加载这里的 `public/index.html`、样式和 API 客户端，用来联调导师库、榜单、匹配和套磁信。
-- **离线 UI 演示**。仓库根目录的 [交留前端.html](../交留前端.html) 可以双击打开。它内置示例数据和交互逻辑，适合离线评审界面。
+- **前后端联调**。从 [`frontend/server.cjs`](../../frontend/server.cjs) 启动，浏览器通过本机 HTTP 访问。服务首页加载 [`frontend/public/index.html`](../../frontend/public/index.html)、样式和 API 客户端，用来联调导师库、榜单、匹配和套磁信。
+- **离线 UI 演示**。[frontend/demo.html](../../frontend/demo.html) 可以直接在浏览器打开。它内置示例数据和交互逻辑，适合离线评审界面。
 
 ## 启动与验证
 
@@ -13,10 +13,10 @@
 
 ```text
 node --version
-node ".\交留前后端联调\server.cjs"
+node .\frontend\server.cjs
 ```
 
-如果终端已经在 `交留前后端联调` 目录，运行：
+如果终端已经在 `frontend` 目录，运行：
 
 ```powershell
 node server.cjs
@@ -24,7 +24,7 @@ node server.cjs
 
 看到启动地址后保持终端运行，在浏览器打开 [本机联调页面](http://127.0.0.1:4173/)。退出时在服务终端按 `Ctrl+C`。可以先在导师库用学院和专业筛选，随后到智能匹配点击「开始匹配」。从 Daniel Park 的匹配结果打开套磁信，侧栏会提示研究方向重合较少，仍可点击「生成草稿」，然后编辑或复制。
 
-在 `交留前后端联调` 目录运行自动测试：
+在 `frontend` 目录运行自动测试：
 
 ```powershell
 node test.cjs
@@ -40,7 +40,7 @@ Invoke-RestMethod http://127.0.0.1:4173/api/v1/health
 
 ## 接入小组导师快照
 
-截至 `dev-backend@0161c58`，小组仓库提供 `自动更新/` 的资料导出和 `数据库/` 的 MySQL 导入。交留本地服务可读取同一份发布快照，再通过 API 给页面提供数据。下面在 `交留前后端联调` 目录执行，转换需要 Python 3.9 或更新版本。
+小组仓库提供 `自动更新/` 的资料导出和 `database/` 的 MySQL 导入。交留本地服务可读取同一份发布快照，再通过 API 给页面提供数据。下面在 `frontend` 目录执行，转换需要 Python 3.9 或更新版本。
 
 ```powershell
 python .\import_faculty.py "C:\资料\美国CS研究生Top30" --output .\faculty-catalog.local.json
@@ -54,7 +54,7 @@ node server.cjs
 
 转换产物属于本机数据，`faculty-catalog*.local.json` 已忽略。照片使用快照中的 HTTPS 链接，加载失败时显示姓名首字母。浏览器直接加载图片，使用无 Referer 的请求。
 
-在本目录运行 `python -B -m unittest test_import_faculty.py` 可以复测导入规则。设置 `JIAOLIU_CATALOG` 后运行 `node smoke.cjs`，会校验快照接口的分页、详情、榜单和匹配。
+在 `frontend` 目录运行 `python -B -m unittest test_import_faculty.py` 可以复测导入规则。设置 `JIAOLIU_CATALOG` 后运行 `node smoke.cjs`，会校验快照接口的分页、详情、榜单和匹配。
 
 ## 组内合并
 
@@ -67,4 +67,16 @@ node server.cjs
 
 两端可以用同一个 HTTP 来源联调。前后端采用不同开发端口时，可由前端开发服务将 `/api/v1` 代理到组内后端。生产身份、会话、安全响应头和访问控制按正式部署设计配置。
 
-接口请求和响应见 [接口约定](API.md)。安全设计、威胁和测试编号见 [安全开发与课程验收](安全开发说明.md)。
+接口请求和响应见 [接口约定](api.md)。安全设计、威胁和测试编号见 [安全开发与课程验收](security.md)。套磁信内容参考 [模板说明](outreach_templates.md)。
+
+## 界面设计稿
+
+设计稿保存在 [`design/`](design/)：
+
+- [导师库初稿](design/01-faculty-directory-draft.png)
+- [套磁信填写与低匹配提示](design/02-outreach-low-match.png)
+- [信纸笔图标与校方个人主页](design/03-letter-icon-faculty-profile.png)
+- [导师库筛选与详情](design/04-faculty-filters-detail.png)
+- [智能匹配](design/05-smart-matching.png)
+- [学术排名](design/06-academic-rankings.png)
+- [套磁信草稿编辑](design/07-outreach-draft-editor.png)
