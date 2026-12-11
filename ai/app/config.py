@@ -8,6 +8,16 @@ from typing import Mapping
 from urllib.parse import urlparse
 
 
+def _is_insecure_placeholder(raw: str) -> bool:
+    trimmed = raw.strip()
+    if not trimmed:
+        return True
+    lower = trimmed.lower()
+    if any(marker in lower for marker in ("change-me", "replace-with", "dev-insecure")):
+        return True
+    return lower in {"mock-password", "password", "secret"}
+
+
 def is_deepseek_base_url(url: str) -> bool:
     """Return True if url targets DeepSeek's API (which serves chat models only, not embeddings)."""
     if not url:
@@ -109,10 +119,17 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         raise ValueError(f"invalid VECTOR_SYNC_BATCH_SIZE: {sync_batch_size}")
 
     internal_token = get_str("INTERNAL_API_TOKEN", "")
-    if not internal_token:
-        if app_env == "production":
-            raise ValueError("INTERNAL_API_TOKEN is required when APP_ENV=production")
+    if app_env == "production":
+        if _is_insecure_placeholder(internal_token) or len(internal_token) < 16:
+            raise ValueError(
+                "INTERNAL_API_TOKEN must be a strong non-placeholder token (>= 16 chars) when APP_ENV=production"
+            )
+    elif not internal_token:
         internal_token = "dev-insecure-internal-token-change-me"
+
+    mysql_password = get_str("MYSQL_PASSWORD", "")
+    if app_env == "production" and _is_insecure_placeholder(mysql_password):
+        raise ValueError("MYSQL_PASSWORD must be a non-placeholder secret when APP_ENV=production")
 
     llm_api_base_url = get_str("LLM_API_BASE_URL", "https://api.deepseek.com/v1")
     llm_api_key = get_str("LLM_API_KEY", "")
@@ -157,5 +174,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         mysql_port=get_int("MYSQL_PORT", 3307),
         mysql_database=get_str("MYSQL_DATABASE", "jiaoliu"),
         mysql_user=get_str("MYSQL_USER", "jiaoliu"),
-        mysql_password=get_str("MYSQL_PASSWORD", ""),
+        mysql_password=mysql_password,
     )

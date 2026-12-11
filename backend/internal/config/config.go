@@ -230,7 +230,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("invalid AI_MAX_UPLOAD_MB %d: must be between 1 and 50", maxUploadMB)
 	}
 
-	aiTimeoutSec, err := getInt("AI_SERVICE_TIMEOUT_SECONDS", 8)
+	aiTimeoutSec, err := getInt("AI_SERVICE_TIMEOUT_SECONDS", 20)
 	if err != nil {
 		return Config{}, err
 	}
@@ -345,17 +345,56 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 
 func (c Config) validate() error {
 	if c.AppEnv == "production" {
-		if strings.TrimSpace(c.JWT.Secret) == "" {
-			return errors.New("JWT_SECRET is required when APP_ENV=production")
+		if isInsecureSecretPlaceholder(c.JWT.Secret) || len(strings.TrimSpace(c.JWT.Secret)) < 32 {
+			return errors.New("JWT_SECRET must be a strong non-placeholder secret (>= 32 chars) when APP_ENV=production")
 		}
-		if strings.TrimSpace(c.MySQL.DSN) == "" {
-			return errors.New("MYSQL_DSN is required when APP_ENV=production")
+		if strings.TrimSpace(c.MySQL.DSN) == "" || hasInsecureDSNPassword(c.MySQL.DSN) {
+			return errors.New("MYSQL_DSN with a non-placeholder password is required when APP_ENV=production")
+		}
+		if isInsecureSecretPlaceholder(c.Redis.Password) {
+			return errors.New("REDIS_PASSWORD must be a non-placeholder secret when APP_ENV=production")
 		}
 		if len(c.Security.AllowedHosts) == 0 {
 			return errors.New("ALLOWED_HOSTS is required when APP_ENV=production")
 		}
+		if len(c.Security.AllowedOrigins) == 0 {
+			return errors.New("ALLOWED_ORIGINS is required when APP_ENV=production")
+		}
+		if strings.TrimSpace(c.AI.ServiceURL) != "" {
+			if isInsecureSecretPlaceholder(c.AI.InternalToken) || len(strings.TrimSpace(c.AI.InternalToken)) < 16 {
+				return errors.New("INTERNAL_API_TOKEN must be a strong non-placeholder token (>= 16 chars) when APP_ENV=production")
+			}
+		}
 	}
 	return nil
+}
+
+func isInsecureSecretPlaceholder(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	for _, marker := range []string{"change-me", "replace-with", "dev-insecure"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	switch lower {
+	case "dev-redis-password", "mock-password", "password", "secret":
+		return true
+	}
+	return false
+}
+
+func hasInsecureDSNPassword(dsn string) bool {
+	lower := strings.ToLower(dsn)
+	for _, marker := range []string{"change-me", "replace-with", "mock-password"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseCSVLower(raw string) []string {

@@ -83,8 +83,44 @@ def test_load_settings_validates_production_token():
     assert cfg.timezone == "Asia/Shanghai"
     assert cfg.max_upload_bytes == 10 * 1024 * 1024
 
-    try:
-        load_settings({"APP_ENV": "production"})
-        assert False, "expected ValueError when INTERNAL_API_TOKEN is missing in production"
-    except ValueError as exc:
-        assert "INTERNAL_API_TOKEN" in str(exc)
+    for bad_env, expected in [
+        ({"APP_ENV": "production"}, "INTERNAL_API_TOKEN"),
+        (
+            {
+                "APP_ENV": "production",
+                "INTERNAL_API_TOKEN": "dev-insecure-internal-token-change-me",
+                "MYSQL_PASSWORD": "strong-prod-db-password",
+            },
+            "INTERNAL_API_TOKEN",
+        ),
+        (
+            {
+                "APP_ENV": "production",
+                "INTERNAL_API_TOKEN": "short-token",
+                "MYSQL_PASSWORD": "strong-prod-db-password",
+            },
+            "INTERNAL_API_TOKEN",
+        ),
+        (
+            {
+                "APP_ENV": "production",
+                "INTERNAL_API_TOKEN": "strong-prod-internal-token-2026",
+                "MYSQL_PASSWORD": "change-me-mysql-password",
+            },
+            "MYSQL_PASSWORD",
+        ),
+    ]:
+        try:
+            load_settings(bad_env)
+            assert False, f"expected ValueError for {bad_env}"
+        except ValueError as exc:
+            assert expected in str(exc)
+
+    ok_prod = load_settings(
+        {
+            "APP_ENV": "production",
+            "INTERNAL_API_TOKEN": "strong-prod-internal-token-2026",
+            "MYSQL_PASSWORD": "strong-prod-db-password",
+        }
+    )
+    assert ok_prod.app_env == "production"
