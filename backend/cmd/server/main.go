@@ -54,19 +54,24 @@ func run() error {
 	snapshotRepo := repository.NewSnapshotRepository(db)
 	schoolRepo := repository.NewSchoolRepository(db)
 	facultyRepo := repository.NewFacultyRepository(db)
+	publicationRepo := repository.NewPublicationRepository(db)
 
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
 	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo)
 	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo)
+	rankingSvc := service.NewRankingService(snapshotSvc, publicationRepo, facultyRepo)
+	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
 
 	router := newRouter(cfg, log, RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
 			"mysql": repository.PingMySQL(db),
 		},
-		SnapshotDateFn: snapshotSvc.LatestSnapshotDate,
-		FilterHandler:  handler.NewFilterHandler(schoolSvc),
-		SchoolHandler:  handler.NewSchoolHandler(snapshotSvc, schoolSvc),
-		AdvisorHandler: handler.NewAdvisorHandler(facultySvc),
+		SnapshotDateFn:     snapshotSvc.LatestSnapshotDate,
+		FilterHandler:      handler.NewFilterHandler(schoolSvc),
+		SchoolHandler:      handler.NewSchoolHandler(snapshotSvc, schoolSvc),
+		AdvisorHandler:     handler.NewAdvisorHandler(facultySvc),
+		RankingHandler:     handler.NewRankingHandler(rankingSvc),
+		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 	})
 
 	srv := &http.Server{

@@ -12,11 +12,13 @@ import (
 
 // RouterDeps bundles optional/wired handlers and probes injected into the HTTP router.
 type RouterDeps struct {
-	ReadyChecks    map[string]handler.CheckFunc
-	SnapshotDateFn handler.SnapshotDateFunc
-	FilterHandler  *handler.FilterHandler
-	SchoolHandler  *handler.SchoolHandler
-	AdvisorHandler *handler.AdvisorHandler
+	ReadyChecks        map[string]handler.CheckFunc
+	SnapshotDateFn     handler.SnapshotDateFunc
+	FilterHandler      *handler.FilterHandler
+	SchoolHandler      *handler.SchoolHandler
+	AdvisorHandler     *handler.AdvisorHandler
+	RankingHandler     *handler.RankingHandler
+	PublicationHandler *handler.PublicationHandler
 }
 
 func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine {
@@ -53,6 +55,13 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 	if deps.AdvisorHandler != nil {
 		apiV1.GET("/advisors", deps.AdvisorHandler.ListAdvisors)
 		apiV1.GET("/advisors/:id", deps.AdvisorHandler.GetAdvisor)
+	}
+	if deps.RankingHandler != nil {
+		apiV1.GET("/rankings", deps.RankingHandler.GetRankings)
+	}
+	if deps.PublicationHandler != nil {
+		apiV1.GET("/publications", deps.PublicationHandler.ListPublications)
+		apiV1.GET("/stats/venues", deps.PublicationHandler.GetVenueStats)
 	}
 
 	r.NoMethod(func(c *gin.Context) {

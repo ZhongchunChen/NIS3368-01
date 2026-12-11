@@ -55,18 +55,23 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	snapshotRepo := repository.NewSnapshotRepository(db)
 	schoolRepo := repository.NewSchoolRepository(db)
 	facultyRepo := repository.NewFacultyRepository(db)
+	publicationRepo := repository.NewPublicationRepository(db)
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
 	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo)
 	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo)
+	rankingSvc := service.NewRankingService(snapshotSvc, publicationRepo, facultyRepo)
+	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
 
 	r := newRouter(cfg, zap.NewNop(), RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
 			"mysql": repository.PingMySQL(db),
 		},
-		SnapshotDateFn: snapshotSvc.LatestSnapshotDate,
-		FilterHandler:  handler.NewFilterHandler(schoolSvc),
-		SchoolHandler:  handler.NewSchoolHandler(snapshotSvc, schoolSvc),
-		AdvisorHandler: handler.NewAdvisorHandler(facultySvc),
+		SnapshotDateFn:     snapshotSvc.LatestSnapshotDate,
+		FilterHandler:      handler.NewFilterHandler(schoolSvc),
+		SchoolHandler:      handler.NewSchoolHandler(snapshotSvc, schoolSvc),
+		AdvisorHandler:     handler.NewAdvisorHandler(facultySvc),
+		RankingHandler:     handler.NewRankingHandler(rankingSvc),
+		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 	})
 
 	doGet := func(target string) *httptest.ResponseRecorder {
@@ -317,6 +322,104 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		rec = doGet("/api/v1/advisors/unknown")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("unknown advisor status = %d, want 404", rec.Code)
+		}
+	})
+
+	t.Run("GET /api/v1/rankings supports period, field filter, rankScore=null, and NULL-last sorting", func(t *testing.T) {
+		var rankings struct {
+			Data service.RankingsDTO `json:"data"`
+		}
+
+		// period=all: Alice (2, rank 1), Carol (1, rank 2), Bob (0, rank 3)
+		rec := doGet("/api/v1/rankings?period=all")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &rankings); err != nil {
+			t.Fatalf("unmarshal rankings: %v", err)
+		}
+		if rankings.Data.Total != 3 || rankings.Data.Period != "all" || rankings.Data.Dataset != "faculty-snapshot" {
+			t.Fatalf("unexpected rankings metadata: %+v", rankings.Data)
+		}
+		gotIDs := []string{rankings.Data.Items[0].ID, rankings.Data.Items[1].ID, rankings.Data.Items[2].ID}
+		wantIDs := []string{"stanford-alice-chen", "mit-carol-wang", "stanford-bob-lee"}
+		if !reflect.DeepEqual(gotIDs, wantIDs) {
+			t.Errorf("rankings order = %v, want %v", gotIDs, wantIDs)
+		}
+		for _, item := range rankings.Data.Items {
+			if item.RankScore != nil {
+				t.Errorf("expected nil rankScore for %s, got %v", item.ID, *item.RankScore)
+			}
+		}
+
+		// period=recent (2025-2026)
+		rec = doGet("/api/v1/rankings?period=recent")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("recent status = %d, want 200", rec.Code)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &rankings); err != nil {
+			t.Fatalf("unmarshal recent rankings: %v", err)
+		}
+		if rankings.Data.Period != "recent" || rankings.Data.Items[0].ID != "stanford-alice-chen" {
+			t.Errorf("unexpected recent rankings: %+v", rankings.Data)
+		}
+
+		// field=自然语言处理 narrows to Alice Chen
+		rec = doGet("/api/v1/rankings?field=" + url.QueryEscape("自然语言处理"))
+		if err := json.Unmarshal(rec.Body.Bytes(), &rankings); err != nil {
+			t.Fatalf("unmarshal NLP rankings: %v", err)
+		}
+		if rankings.Data.Total != 1 || rankings.Data.Items[0].ID != "stanford-alice-chen" {
+			t.Errorf("expected only stanford-alice-chen for 自然语言处理, got %+v", rankings.Data.Items)
+		}
+
+		// sort=citations asc & desc both keep Bob (null citations) last
+		rec = doGet("/api/v1/rankings?sort=citations&order=asc")
+		if err := json.Unmarshal(rec.Body.Bytes(), &rankings); err != nil {
+			t.Fatalf("unmarshal citations asc: %v", err)
+		}
+		gotIDs = []string{rankings.Data.Items[0].ID, rankings.Data.Items[1].ID, rankings.Data.Items[2].ID}
+		wantIDs = []string{"stanford-alice-chen", "mit-carol-wang", "stanford-bob-lee"}
+		if !reflect.DeepEqual(gotIDs, wantIDs) {
+			t.Errorf("citations asc = %v, want %v", gotIDs, wantIDs)
+		}
+	})
+
+	t.Run("GET /api/v1/publications and /api/v1/stats/venues deduplicate co-authored conf/icml/Shared2026", func(t *testing.T) {
+		var pubs struct {
+			Data service.PublicationListDTO `json:"data"`
+		}
+		rec := doGet("/api/v1/publications")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("publications status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &pubs); err != nil {
+			t.Fatalf("unmarshal publications: %v", err)
+		}
+		if pubs.Data.Total != 2 || pubs.Data.Items[0].DBLPKey != "conf/icml/Shared2026" {
+			t.Fatalf("unexpected publications: %+v", pubs.Data)
+		}
+		wantAuthors := []string{"mit-carol-wang", "stanford-alice-chen"}
+		if !reflect.DeepEqual(pubs.Data.Items[0].FacultyIDs, wantAuthors) {
+			t.Errorf("Shared2026 facultyIds = %v, want %v", pubs.Data.Items[0].FacultyIDs, wantAuthors)
+		}
+
+		// School-level venue stats for ICML: 1 distinct paper globally, 1 for mit, 1 for stanford
+		var stats struct {
+			Data service.VenueStatsDTO `json:"data"`
+		}
+		rec = doGet("/api/v1/stats/venues?venue=ICML")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("venue stats status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+			t.Fatalf("unmarshal venue stats: %v", err)
+		}
+		if stats.Data.DistinctPaperTotal != 1 || stats.Data.Total != 2 {
+			t.Fatalf("expected distinctPaperTotal=1 and 2 school rows, got %+v", stats.Data)
+		}
+		if stats.Data.Items[0].SchoolKey != "mit" || stats.Data.Items[1].SchoolKey != "stanford" {
+			t.Errorf("unexpected venue stats school order: %+v", stats.Data.Items)
 		}
 	})
 }

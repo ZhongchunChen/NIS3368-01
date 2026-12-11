@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,14 +24,20 @@ var (
 	pagePattern    = regexp.MustCompile(`^[1-9]\d{0,3}$`)
 )
 
-// ValidateAllowedParams rejects any query parameter not in the allowlist with
-// 400 unknown_parameter (docs/frontend/security.md T-02 / SR-02).
+// ValidateAllowedParams parses RawQuery strictly (rejecting malformed percent
+// encodings or semicolon delimiters with 400 invalid_parameter) and rejects any
+// query parameter not in the allowlist with 400 unknown_parameter.
 func ValidateAllowedParams(c *gin.Context, allowed ...string) bool {
+	values, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		response.BadRequest(c, response.CodeInvalidParam, "malformed query string")
+		return false
+	}
 	set := make(map[string]struct{}, len(allowed))
 	for _, k := range allowed {
 		set[k] = struct{}{}
 	}
-	for key := range c.Request.URL.Query() {
+	for key := range values {
 		if _, ok := set[key]; !ok {
 			response.BadRequest(c, response.CodeUnknownParam, "request contains an undefined query parameter")
 			return false
