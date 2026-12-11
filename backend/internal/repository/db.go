@@ -43,12 +43,8 @@ func NormalizeMySQLDSN(rawDSN string, loc *time.Location) (string, error) {
 	if parsed.Params == nil {
 		parsed.Params = make(map[string]string)
 	}
-	if _, ok := parsed.Params["charset"]; !ok {
-		parsed.Params["charset"] = "utf8mb4"
-	}
-	if _, ok := parsed.Params["time_zone"]; !ok {
-		parsed.Params["time_zone"] = "'+08:00'"
-	}
+	parsed.Params["charset"] = "utf8mb4"
+	parsed.Params["time_zone"] = "'+08:00'"
 	return parsed.FormatDSN(), nil
 }
 

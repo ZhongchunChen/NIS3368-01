@@ -53,9 +53,11 @@ func run() error {
 
 	snapshotRepo := repository.NewSnapshotRepository(db)
 	schoolRepo := repository.NewSchoolRepository(db)
+	facultyRepo := repository.NewFacultyRepository(db)
 
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
 	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo)
+	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo)
 
 	router := newRouter(cfg, log, RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -64,6 +66,7 @@ func run() error {
 		SnapshotDateFn: snapshotSvc.LatestSnapshotDate,
 		FilterHandler:  handler.NewFilterHandler(schoolSvc),
 		SchoolHandler:  handler.NewSchoolHandler(snapshotSvc, schoolSvc),
+		AdvisorHandler: handler.NewAdvisorHandler(facultySvc),
 	})
 
 	srv := &http.Server{

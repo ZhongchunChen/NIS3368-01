@@ -16,6 +16,7 @@ import (
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
@@ -53,8 +54,10 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 
 	snapshotRepo := repository.NewSnapshotRepository(db)
 	schoolRepo := repository.NewSchoolRepository(db)
+	facultyRepo := repository.NewFacultyRepository(db)
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
 	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo)
+	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo)
 
 	r := newRouter(cfg, zap.NewNop(), RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -63,6 +66,7 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		SnapshotDateFn: snapshotSvc.LatestSnapshotDate,
 		FilterHandler:  handler.NewFilterHandler(schoolSvc),
 		SchoolHandler:  handler.NewSchoolHandler(snapshotSvc, schoolSvc),
+		AdvisorHandler: handler.NewAdvisorHandler(facultySvc),
 	})
 
 	doGet := func(target string) *httptest.ResponseRecorder {
@@ -203,6 +207,116 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		rec = doGet("/api/v1/schools/nonexistent")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", rec.Code)
+		}
+	})
+
+	t.Run("GET /api/v1/advisors supports sorting with NULLs last, NLP search, repeatable id, and backend filters", func(t *testing.T) {
+		var list struct {
+			Data service.AdvisorListDTO `json:"data"`
+		}
+
+		// Default list returns all 3 seeded advisors
+		rec := doGet("/api/v1/advisors")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if list.Data.Total != 3 || list.Data.SnapshotDate != "2026-12-07" {
+			t.Fatalf("expected 3 seeded advisors on 2026-12-07, got total=%d date=%q", list.Data.Total, list.Data.SnapshotDate)
+		}
+
+		// sort=citations puts Carol (4200), Alice (1200), Bob (null LAST!)
+		rec = doGet("/api/v1/advisors?sort=citations")
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("unmarshal sort=citations: %v", err)
+		}
+		gotOrder := []string{list.Data.Items[0].ID, list.Data.Items[1].ID, list.Data.Items[2].ID}
+		wantOrder := []string{"mit-carol-wang", "stanford-alice-chen", "stanford-bob-lee"}
+		if !reflect.DeepEqual(gotOrder, wantOrder) {
+			t.Errorf("sort=citations order = %v, want %v", gotOrder, wantOrder)
+		}
+		if list.Data.Items[2].Citations != nil {
+			t.Errorf("expected nil citations for stanford-bob-lee, got %v", *list.Data.Items[2].Citations)
+		}
+
+		// sort=publications puts Alice (2), Carol (1), Bob (0)
+		rec = doGet("/api/v1/advisors?sort=publications")
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("unmarshal sort=publications: %v", err)
+		}
+		gotOrder = []string{list.Data.Items[0].ID, list.Data.Items[1].ID, list.Data.Items[2].ID}
+		wantOrder = []string{"stanford-alice-chen", "mit-carol-wang", "stanford-bob-lee"}
+		if !reflect.DeepEqual(gotOrder, wantOrder) {
+			t.Errorf("sort=publications order = %v, want %v", gotOrder, wantOrder)
+		}
+
+		// English and Chinese NLP queries both match Alice Chen
+		for _, q := range []string{"Natural language", "自然语言处理"} {
+			rec = doGet("/api/v1/advisors?q=" + url.QueryEscape(q))
+			if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+				t.Fatalf("unmarshal q=%s: %v", q, err)
+			}
+			if list.Data.Total != 1 || list.Data.Items[0].ID != "stanford-alice-chen" {
+				t.Errorf("q=%q expected only stanford-alice-chen, got %+v", q, list.Data.Items)
+			}
+		}
+
+		// Repeatable id filtering
+		rec = doGet("/api/v1/advisors?id=stanford-alice-chen&id=mit-carol-wang&sort=name")
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("unmarshal repeatable id: %v", err)
+		}
+		if list.Data.Total != 2 || list.Data.Items[0].ID != "stanford-alice-chen" || list.Data.Items[1].ID != "mit-carol-wang" {
+			t.Errorf("unexpected repeatable id result: %+v", list.Data.Items)
+		}
+
+		// Admission notice and venue filters
+		rec = doGet("/api/v1/advisors?admission_degree=PhD&admission_year=2027&admission_status=looking")
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("unmarshal admission filter: %v", err)
+		}
+		if list.Data.Total != 1 || list.Data.Items[0].ID != "stanford-alice-chen" {
+			t.Errorf("expected only stanford-alice-chen for PhD 2027 looking, got %+v", list.Data.Items)
+		}
+
+		rec = doGet("/api/v1/advisors?venue_code=icml")
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("unmarshal venue filter: %v", err)
+		}
+		if list.Data.Total != 1 || list.Data.Items[0].ID != "mit-carol-wang" {
+			t.Errorf("expected only mit-carol-wang for venue_code=icml, got %+v", list.Data.Items)
+		}
+
+		// S08 invalid sort returns 400
+		rec = doGet("/api/v1/advisors?sort=other")
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("sort=other status = %d, want 400", rec.Code)
+		}
+	})
+
+	t.Run("GET /api/v1/advisors/:id returns whitelisted DTO with papers and admissions, or 404", func(t *testing.T) {
+		rec := doGet("/api/v1/advisors/stanford-alice-chen")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Data model.AdvisorDTO `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("unmarshal advisor detail: %v", err)
+		}
+		if body.Data.ID != "stanford-alice-chen" || len(body.Data.Papers) != 2 || len(body.Data.Admissions) != 1 {
+			t.Errorf("unexpected advisor detail: %+v", body.Data)
+		}
+		if body.Data.Admissions[0].PlannedMin != nil || body.Data.Admissions[0].PlannedMax == nil || *body.Data.Admissions[0].PlannedMax != 2 {
+			t.Errorf("unexpected admission plannedMin/Max: %+v", body.Data.Admissions[0])
+		}
+
+		rec = doGet("/api/v1/advisors/unknown")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("unknown advisor status = %d, want 404", rec.Code)
 		}
 	})
 }

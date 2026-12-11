@@ -16,6 +16,7 @@ type RouterDeps struct {
 	SnapshotDateFn handler.SnapshotDateFunc
 	FilterHandler  *handler.FilterHandler
 	SchoolHandler  *handler.SchoolHandler
+	AdvisorHandler *handler.AdvisorHandler
 }
 
 func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine {
@@ -48,6 +49,10 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 		apiV1.GET("/snapshots", deps.SchoolHandler.ListSnapshots)
 		apiV1.GET("/schools", deps.SchoolHandler.ListSchools)
 		apiV1.GET("/schools/:school_key", deps.SchoolHandler.GetSchool)
+	}
+	if deps.AdvisorHandler != nil {
+		apiV1.GET("/advisors", deps.AdvisorHandler.ListAdvisors)
+		apiV1.GET("/advisors/:id", deps.AdvisorHandler.GetAdvisor)
 	}
 
 	r.NoMethod(func(c *gin.Context) {
