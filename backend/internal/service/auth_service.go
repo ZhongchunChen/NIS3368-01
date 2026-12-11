@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"go.uber.org/zap"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
@@ -16,16 +17,19 @@ import (
 )
 
 const (
-	minPasswordBytes = 8
-	maxPasswordBytes = 72 // bcrypt maximum input length
-	maxEmailLen      = 128
-	maxIPLen         = 45
+	minPasswordBytes     = 8
+	maxPasswordBytes     = 72 // bcrypt maximum input length
+	maxEmailLen          = 128
+	maxIPLen             = 45
+	userAuthStateCacheTTL = 5 * time.Minute
 )
 
 var (
 	ErrEmailAlreadyExists = errors.New("email is already registered")
 	ErrInvalidCredentials = errors.New("invalid email or password")
 	ErrAccountBlocked     = errors.New("account is frozen or blocked")
+	ErrTokenRevoked       = errors.New("token has been revoked")
+	ErrUserNotFound       = errors.New("user not found")
 	ErrInvalidEmail       = errors.New("invalid email address")
 	ErrWeakPassword       = errors.New("password must be between 8 and 72 bytes")
 )
@@ -39,6 +43,28 @@ type UserStore interface {
 	GetActiveUserByEmail(ctx context.Context, email string) (*model.User, error)
 	GetActiveUserByPublicID(ctx context.Context, publicID string) (*model.User, error)
 	UpdateLastLogin(ctx context.Context, publicID string, loginAt time.Time, loginIP string) error
+	UpdatePasswordAndBumpVersion(ctx context.Context, publicID, newPasswordHash string) (uint32, error)
+	SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (uint32, error)
+	SoftDeleteAndRewriteEmail(ctx context.Context, publicID string, now time.Time) error
+}
+
+// AuthStateStore abstracts Redis JWT jti blacklisting and user auth state caching.
+type AuthStateStore interface {
+	BlacklistToken(ctx context.Context, jti string, ttl time.Duration) error
+	IsTokenBlacklisted(ctx context.Context, jti string) (bool, error)
+	GetUserAuthState(ctx context.Context, publicID string) (repository.CachedUserAuthState, bool, error)
+	SetUserAuthState(ctx context.Context, publicID string, state repository.CachedUserAuthState, ttl time.Duration) error
+	DeleteUserAuthState(ctx context.Context, publicID string) error
+}
+
+// AuthenticatedUser represents a verified caller extracted from a valid JWT
+// and cross-checked against Redis blacklist + current (status, token_version).
+type AuthenticatedUser struct {
+	PublicID     string
+	JTI          string
+	Role         uint8
+	TokenVersion uint32
+	ExpiresAt    time.Time
 }
 
 type RegisterInput struct {
@@ -77,22 +103,29 @@ type AuthResultDTO struct {
 	User        UserProfileDTO `json:"user"`
 }
 
-// AuthService manages account registration, login, and role-aware JWT issuance.
+// AuthService manages account lifecycle, JWT verification, Redis revocation, and audit logging.
 type AuthService struct {
 	users      UserStore
+	state      AuthStateStore
 	jwt        *JWTManager
 	loc        *time.Location
+	log        *zap.Logger
 	bcryptCost int
 }
 
-func NewAuthService(users UserStore, jwt *JWTManager, loc *time.Location) *AuthService {
+func NewAuthService(users UserStore, state AuthStateStore, jwt *JWTManager, loc *time.Location, log *zap.Logger) *AuthService {
 	if loc == nil {
 		loc = time.UTC
 	}
+	if log == nil {
+		log = zap.NewNop()
+	}
 	return &AuthService{
 		users:      users,
+		state:      state,
 		jwt:        jwt,
 		loc:        loc,
+		log:        log,
 		bcryptCost: bcrypt.DefaultCost,
 	}
 }
@@ -142,10 +175,24 @@ func (s *AuthService) Register(ctx context.Context, input RegisterInput) (AuthRe
 		return AuthResultDTO{}, err
 	}
 
+	if s.state != nil {
+		_ = s.state.SetUserAuthState(ctx, user.PublicID, repository.CachedUserAuthState{
+			Status:       user.Status,
+			TokenVersion: user.TokenVersion,
+			Role:         user.Role,
+		}, userAuthStateCacheTTL)
+	}
+
 	token, _, err := s.jwt.Sign(user, now)
 	if err != nil {
 		return AuthResultDTO{}, err
 	}
+
+	s.log.Info("audit",
+		zap.String("action", "auth.register"),
+		zap.String("actor_public_id", user.PublicID),
+		zap.Uint8("role", user.Role),
+	)
 
 	return AuthResultDTO{
 		AccessToken: token,
@@ -191,10 +238,24 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (AuthResultDT
 	user.LastLoginAt = &now
 	user.LastLoginIP = loginIP
 
+	if s.state != nil {
+		_ = s.state.SetUserAuthState(ctx, user.PublicID, repository.CachedUserAuthState{
+			Status:       user.Status,
+			TokenVersion: user.TokenVersion,
+			Role:         user.Role,
+		}, userAuthStateCacheTTL)
+	}
+
 	token, _, err := s.jwt.Sign(user, now)
 	if err != nil {
 		return AuthResultDTO{}, err
 	}
+
+	s.log.Info("audit",
+		zap.String("action", "auth.login"),
+		zap.String("actor_public_id", user.PublicID),
+		zap.Uint8("role", user.Role),
+	)
 
 	return AuthResultDTO{
 		AccessToken: token,
@@ -202,6 +263,201 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (AuthResultDT
 		ExpiresIn:   int64(s.jwt.AccessTTL().Seconds()),
 		User:        toUserProfileDTO(user, s.loc),
 	}, nil
+}
+
+// AuthenticateToken validates the JWT signature/expiry, Redis jti blacklist,
+// and current account (status, token_version, role) with MySQL fallback on cache miss.
+func (s *AuthService) AuthenticateToken(ctx context.Context, rawToken string) (AuthenticatedUser, error) {
+	now := time.Now().In(s.loc)
+	claims, err := s.jwt.Verify(rawToken, now)
+	if err != nil {
+		return AuthenticatedUser{}, ErrInvalidToken
+	}
+
+	if s.state != nil {
+		blacklisted, err := s.state.IsTokenBlacklisted(ctx, claims.JTI)
+		if err != nil {
+			return AuthenticatedUser{}, fmt.Errorf("check blacklist: %w", err)
+		}
+		if blacklisted {
+			return AuthenticatedUser{}, ErrTokenRevoked
+		}
+	}
+
+	var authState repository.CachedUserAuthState
+	var cacheHit bool
+	if s.state != nil {
+		cached, hit, err := s.state.GetUserAuthState(ctx, claims.Sub)
+		if err == nil && hit {
+			authState = cached
+			cacheHit = true
+		}
+	}
+
+	if !cacheHit {
+		user, err := s.users.GetActiveUserByPublicID(ctx, claims.Sub)
+		if errors.Is(err, repository.ErrNotFound) {
+			return AuthenticatedUser{}, ErrInvalidToken
+		}
+		if err != nil {
+			return AuthenticatedUser{}, err
+		}
+		authState = repository.CachedUserAuthState{
+			Status:       user.Status,
+			TokenVersion: user.TokenVersion,
+			Role:         user.Role,
+		}
+		if s.state != nil {
+			_ = s.state.SetUserAuthState(ctx, claims.Sub, authState, userAuthStateCacheTTL)
+		}
+	}
+
+	if authState.Status != model.UserStatusActive {
+		return AuthenticatedUser{}, ErrAccountBlocked
+	}
+	if authState.TokenVersion != claims.TokenVersion {
+		return AuthenticatedUser{}, ErrTokenRevoked
+	}
+
+	return AuthenticatedUser{
+		PublicID:     claims.Sub,
+		JTI:          claims.JTI,
+		Role:         authState.Role,
+		TokenVersion: authState.TokenVersion,
+		ExpiresAt:    time.Unix(claims.ExpiresAt, 0).In(s.loc),
+	}, nil
+}
+
+// Logout blacklists the caller's token jti in Redis for its remaining lifetime.
+func (s *AuthService) Logout(ctx context.Context, caller AuthenticatedUser) error {
+	if s.state != nil {
+		remaining := time.Until(caller.ExpiresAt)
+		if remaining > 0 {
+			if err := s.state.BlacklistToken(ctx, caller.JTI, remaining); err != nil {
+				return err
+			}
+		}
+	}
+	s.log.Info("audit",
+		zap.String("action", "auth.logout"),
+		zap.String("actor_public_id", caller.PublicID),
+	)
+	return nil
+}
+
+// GetProfile returns the public profile for an active user by public_id.
+func (s *AuthService) GetProfile(ctx context.Context, publicID string) (UserProfileDTO, error) {
+	user, err := s.users.GetActiveUserByPublicID(ctx, publicID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return UserProfileDTO{}, ErrUserNotFound
+	}
+	if err != nil {
+		return UserProfileDTO{}, err
+	}
+	return toUserProfileDTO(user, s.loc), nil
+}
+
+// ChangePassword verifies currentPassword, updates password_hash, atomically
+// increments token_version, and invalidates Redis user state so all prior JWTs
+// fail immediately.
+func (s *AuthService) ChangePassword(ctx context.Context, publicID, currentPassword, newPassword string) error {
+	if len(newPassword) < minPasswordBytes || len(newPassword) > maxPasswordBytes {
+		return ErrWeakPassword
+	}
+	if currentPassword == "" || len(currentPassword) > maxPasswordBytes {
+		return ErrInvalidCredentials
+	}
+
+	user, err := s.users.GetActiveUserByPublicID(ctx, publicID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrUserNotFound
+	}
+	if err != nil {
+		return err
+	}
+
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(currentPassword)); err != nil {
+		return ErrInvalidCredentials
+	}
+
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), s.bcryptCost)
+	if err != nil {
+		return fmt.Errorf("hash new password: %w", err)
+	}
+
+	newVersion, err := s.users.UpdatePasswordAndBumpVersion(ctx, publicID, string(newHash))
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrUserNotFound
+	}
+	if err != nil {
+		return err
+	}
+
+	if s.state != nil {
+		if err := s.state.DeleteUserAuthState(ctx, publicID); err != nil {
+			return err
+		}
+	}
+
+	s.log.Info("audit",
+		zap.String("action", "auth.change_password"),
+		zap.String("actor_public_id", publicID),
+		zap.Uint32("token_version", newVersion),
+	)
+	return nil
+}
+
+// SetUserStatus allows an admin to freeze/unfreeze an account, bumping
+// token_version and invalidating Redis cache immediately.
+func (s *AuthService) SetUserStatus(ctx context.Context, actorPublicID, targetPublicID string, status uint8) error {
+	if status != model.UserStatusActive && status != model.UserStatusBlocked {
+		return ErrInvalidParameter
+	}
+	newVersion, err := s.users.SetUserStatusAndBumpVersion(ctx, targetPublicID, status)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrUserNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if s.state != nil {
+		if err := s.state.DeleteUserAuthState(ctx, targetPublicID); err != nil {
+			return err
+		}
+	}
+
+	s.log.Info("audit",
+		zap.String("action", "admin.set_user_status"),
+		zap.String("actor_public_id", actorPublicID),
+		zap.String("target_public_id", targetPublicID),
+		zap.Uint8("status", status),
+		zap.Uint32("token_version", newVersion),
+	)
+	return nil
+}
+
+// DeleteAccount transactionally soft-deletes the user, rewrites email within
+// VARCHAR(128) for re-registration, bumps token_version, and invalidates Redis state.
+func (s *AuthService) DeleteAccount(ctx context.Context, caller AuthenticatedUser) error {
+	now := time.Now().In(s.loc)
+	if err := s.users.SoftDeleteAndRewriteEmail(ctx, caller.PublicID, now); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return ErrUserNotFound
+		}
+		return err
+	}
+	if s.state != nil {
+		_ = s.state.DeleteUserAuthState(ctx, caller.PublicID)
+		if remaining := time.Until(caller.ExpiresAt); remaining > 0 {
+			_ = s.state.BlacklistToken(ctx, caller.JTI, remaining)
+		}
+	}
+
+	s.log.Info("audit",
+		zap.String("action", "auth.delete_account"),
+		zap.String("actor_public_id", caller.PublicID),
+	)
+	return nil
 }
 
 func normalizeAndValidateEmail(raw string) (string, error) {

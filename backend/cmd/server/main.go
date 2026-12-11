@@ -51,11 +51,22 @@ func run() error {
 		}
 	}()
 
+	redisClient, err := repository.OpenRedis(context.Background(), cfg.Redis, log)
+	if err != nil {
+		return fmt.Errorf("init redis: %w", err)
+	}
+	defer func() {
+		if closeErr := repository.CloseRedis(redisClient); closeErr != nil {
+			log.Warn("failed to close redis client cleanly", zap.Error(closeErr))
+		}
+	}()
+
 	snapshotRepo := repository.NewSnapshotRepository(db)
 	schoolRepo := repository.NewSchoolRepository(db)
 	facultyRepo := repository.NewFacultyRepository(db)
 	publicationRepo := repository.NewPublicationRepository(db)
 	userRepo := repository.NewUserRepository(db)
+	authStateStore := repository.NewRedisAuthStateStore(redisClient)
 
 	jwtMgr, err := service.NewJWTManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL)
 	if err != nil {
@@ -69,13 +80,15 @@ func run() error {
 	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
 	matchSvc := service.NewMatchService(snapshotSvc, publicationRepo, facultyRepo)
 	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo)
-	authSvc := service.NewAuthService(userRepo, jwtMgr, cfg.Location)
+	authSvc := service.NewAuthService(userRepo, authStateStore, jwtMgr, cfg.Location, log)
 
 	router := newRouter(cfg, log, RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
 			"mysql": repository.PingMySQL(db),
+			"redis": repository.PingRedis(redisClient),
 		},
 		SnapshotDateFn:     snapshotSvc.LatestSnapshotDate,
+		Authenticator:      authSvc,
 		FilterHandler:      handler.NewFilterHandler(schoolSvc),
 		SchoolHandler:      handler.NewSchoolHandler(snapshotSvc, schoolSvc),
 		AdvisorHandler:     handler.NewAdvisorHandler(facultySvc),

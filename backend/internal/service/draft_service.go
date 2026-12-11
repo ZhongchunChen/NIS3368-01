@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
@@ -16,7 +17,11 @@ const (
 	TemplateExploratoryFit     = "exploratory_fit"
 	fallbackOutreachTopic      = "your group's research"
 	fallbackExperienceSentence = "[Add a sentence about your relevant research or project.]"
+	confirmTitlePlaceholder    = "[Confirm title]"
+	targetProgramPlaceholder   = "[target program]"
 )
+
+var professorTitlePattern = regexp.MustCompile(`(?i)\bprofessor\b`)
 
 // DraftInput holds validated fields for POST /api/v1/drafts.
 type DraftInput struct {
@@ -87,6 +92,7 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		hydration.PublicationsByFaculty[row.FacultyID],
 	)
 
+	advisorTitle, titleVerified := resolveSalutationTitle(row.Faculty.Title)
 	surname := extractSurname(dto.Name)
 	topic := dto.AcademicField
 	if topic == "" || topic == model.FallbackAcademicField {
@@ -96,11 +102,15 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 	topicSingleLine := singleLineText(topic)
 
 	experience := strings.TrimSpace(input.Experience)
-	missing := []string{"applicant_name", "applicant_role", "applicant_institution", "start_term"}
+	missing := make([]string, 0, 7)
+	if !titleVerified {
+		missing = append(missing, "advisor_title")
+	}
 	if surname == "" {
 		surname = "[Confirm surname]"
-		missing = append([]string{"advisor_surname"}, missing...)
+		missing = append(missing, "advisor_surname")
 	}
+	missing = append(missing, "applicant_name", "applicant_role", "applicant_institution", "program", "start_term")
 	if experience == "" {
 		experience = fallbackExperienceSentence
 		missing = append(missing, "applicant_project")
@@ -116,14 +126,15 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		templateID = TemplateFirstContact
 		subject = fmt.Sprintf("PhD inquiry — %s", topicSingleLine)
 		body = fmt.Sprintf(
-			"Dear Professor %s,\n\n"+
-				"I'm [Your name], a [current role] at [your institution], planning to apply to the %s PhD program for [intended start term].\n\n"+
+			"Dear %s %s,\n\n"+
+				"I'm [Your name], a [current role] at [your institution]. I plan to apply to the %s PhD program for [intended start term].\n\n"+
 				"I was interested in your work on %s. %s\n\n"+
 				"Are you considering new PhD students for [intended start term]?\n\n"+
 				"Best regards,\n"+
 				"[Your name]",
+			advisorTitle,
 			surname,
-			singleLineText(dto.School),
+			targetProgramPlaceholder,
 			workRef,
 			experience,
 		)
@@ -131,14 +142,15 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		templateID = TemplateExploratoryFit
 		subject = fmt.Sprintf("PhD research fit enquiry — %s", topicSingleLine)
 		body = fmt.Sprintf(
-			"Dear Professor %s,\n\n"+
-				"I'm [Your name], a [current role] at [your institution], and I'm exploring PhD options at %s for [intended start term].\n\n"+
+			"Dear %s %s,\n\n"+
+				"I'm [Your name], a [current role] at [your institution], and I'm exploring %s PhD options for [intended start term].\n\n"+
 				"%s Your work on %s made me wonder whether my background could connect with the directions your group plans to pursue.\n\n"+
 				"Would a research direction along these lines fit your group's upcoming plans?\n\n"+
 				"Best regards,\n"+
 				"[Your name]",
+			advisorTitle,
 			surname,
-			singleLineText(dto.School),
+			targetProgramPlaceholder,
 			experience,
 			workRef,
 		)
@@ -153,6 +165,16 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		Mode:          DraftModeVerifiedTemplate,
 		SnapshotDate:  model.FormatDate(snap.SnapshotDate),
 	}, nil
+}
+
+// resolveSalutationTitle returns "Professor" only when the advisor's verified
+// official title explicitly establishes a professorial rank; otherwise it
+// returns a placeholder so the applicant confirms the appropriate title.
+func resolveSalutationTitle(officialTitle string) (string, bool) {
+	if professorTitlePattern.MatchString(officialTitle) {
+		return "Professor", true
+	}
+	return confirmTitlePlaceholder, false
 }
 
 func extractSurname(name string) string {

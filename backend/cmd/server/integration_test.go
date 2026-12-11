@@ -29,6 +29,14 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	if dsn == "" {
 		dsn = "jiaoliu:mock-password@tcp(127.0.0.1:3307)/jiaoliu?charset=utf8mb4&parseTime=true&loc=Asia%2FShanghai&time_zone=%27%2B08%3A00%27"
 	}
+	redisAddr := os.Getenv("TEST_REDIS_ADDR")
+	if redisAddr == "" {
+		redisAddr = "127.0.0.1:6379"
+	}
+	redisPassword := os.Getenv("TEST_REDIS_PASSWORD")
+	if redisPassword == "" {
+		redisPassword = "dev-redis-password"
+	}
 
 	cfg, err := config.LoadFromEnv(func(key string) (string, bool) {
 		switch key {
@@ -36,6 +44,10 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 			return "test", true
 		case "MYSQL_DSN":
 			return dsn, true
+		case "REDIS_ADDR":
+			return redisAddr, true
+		case "REDIS_PASSWORD":
+			return redisPassword, true
 		default:
 			return "", false
 		}
@@ -54,11 +66,22 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		}
 	}()
 
+	redisClient, err := repository.OpenRedis(context.Background(), cfg.Redis, zap.NewNop())
+	if err != nil {
+		t.Fatalf("OpenRedis: %v", err)
+	}
+	defer func() {
+		if err := repository.CloseRedis(redisClient); err != nil {
+			t.Errorf("CloseRedis: %v", err)
+		}
+	}()
+
 	snapshotRepo := repository.NewSnapshotRepository(db)
 	schoolRepo := repository.NewSchoolRepository(db)
 	facultyRepo := repository.NewFacultyRepository(db)
 	publicationRepo := repository.NewPublicationRepository(db)
 	userRepo := repository.NewUserRepository(db)
+	authStateStore := repository.NewRedisAuthStateStore(redisClient)
 	jwtMgr, err := service.NewJWTManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL)
 	if err != nil {
 		t.Fatalf("NewJWTManager: %v", err)
@@ -70,13 +93,15 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
 	matchSvc := service.NewMatchService(snapshotSvc, publicationRepo, facultyRepo)
 	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo)
-	authSvc := service.NewAuthService(userRepo, jwtMgr, cfg.Location)
+	authSvc := service.NewAuthService(userRepo, authStateStore, jwtMgr, cfg.Location, zap.NewNop())
 
 	r := newRouter(cfg, zap.NewNop(), RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
 			"mysql": repository.PingMySQL(db),
+			"redis": repository.PingRedis(redisClient),
 		},
 		SnapshotDateFn:     snapshotSvc.LatestSnapshotDate,
+		Authenticator:      authSvc,
 		FilterHandler:      handler.NewFilterHandler(schoolSvc),
 		SchoolHandler:      handler.NewSchoolHandler(snapshotSvc, schoolSvc),
 		AdvisorHandler:     handler.NewAdvisorHandler(facultySvc),
@@ -588,6 +613,101 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		recDeleted := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`)
 		if recDeleted.Code != http.StatusUnauthorized {
 			t.Errorf("soft-deleted user login status = %d, want 401", recDeleted.Code)
+		}
+	})
+
+	t.Run("Redis JWT blacklist, token_version change-password, RBAC, and transactional soft-delete", func(t *testing.T) {
+		emailA := "test-commit9-a@example.test"
+		emailB := "test-commit9-b@example.test"
+		cleanup := func() {
+			var pubIDs []string
+			_ = db.Unscoped().Model(&model.User{}).Where("email IN ? OR email LIKE ?", []string{emailA, emailB}, "del.%@deleted.invalid").Pluck("public_id", &pubIDs).Error
+			for _, id := range pubIDs {
+				_ = authStateStore.DeleteUserAuthState(context.Background(), id)
+			}
+			_ = db.Unscoped().Where("email IN ? OR email LIKE ?", []string{emailA, emailB}, "del.%@deleted.invalid").Delete(&model.User{}).Error
+		}
+		cleanup()
+		defer cleanup()
+
+		doReq := func(method, path, body, token string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, path, strings.NewReader(body))
+			req.Host = "127.0.0.1:8080"
+			if body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			if token != "" {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			return rec
+		}
+
+		// /readyz reports both mysql and redis as ok
+		recReady := doReq(http.MethodGet, "/readyz", "", "")
+		if recReady.Code != http.StatusOK || !strings.Contains(recReady.Body.String(), `"mysql":"ok"`) || !strings.Contains(recReady.Body.String(), `"redis":"ok"`) {
+			t.Fatalf("/readyz unexpected: status=%d body=%s", recReady.Code, recReady.Body.String())
+		}
+
+		// Register A and B
+		recA := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"`+emailA+`","password":"PasswordA123!","nickname":"User A"}`, "")
+		recB := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"`+emailB+`","password":"PasswordB123!","nickname":"User B"}`, "")
+		if recA.Code != http.StatusCreated || recB.Code != http.StatusCreated {
+			t.Fatalf("register A/B failed: %d / %d", recA.Code, recB.Code)
+		}
+		var authA, authB struct {
+			Data service.AuthResultDTO `json:"data"`
+		}
+		_ = json.Unmarshal(recA.Body.Bytes(), &authA)
+		_ = json.Unmarshal(recB.Body.Bytes(), &authB)
+
+		// /users/me succeeds for A
+		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusOK {
+			t.Fatalf("/users/me status = %d, want 200", got)
+		}
+		// Horizontal & vertical escalation blocked (403)
+		if got := doReq(http.MethodGet, "/api/v1/users/"+authB.Data.User.PublicID, "", authA.Data.AccessToken).Code; got != http.StatusForbidden {
+			t.Errorf("horizontal escalation status = %d, want 403", got)
+		}
+		if got := doReq(http.MethodPost, "/api/v1/admin/users/"+authB.Data.User.PublicID+"/status", `{"status":2}`, authA.Data.AccessToken).Code; got != http.StatusForbidden {
+			t.Errorf("vertical escalation status = %d, want 403", got)
+		}
+
+		// Logout blacklists jti in Redis -> subsequent call returns 401
+		if got := doReq(http.MethodPost, "/api/v1/auth/logout", "", authA.Data.AccessToken).Code; got != http.StatusOK {
+			t.Fatalf("logout status = %d, want 200", got)
+		}
+		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusUnauthorized {
+			t.Errorf("logged-out token status = %d, want 401", got)
+		}
+
+		// Change password increments token_version + invalidates Redis cache -> prior token returns 401
+		if got := doReq(http.MethodPost, "/api/v1/auth/change-password", `{"currentPassword":"PasswordB123!","newPassword":"NewPasswordB456!"}`, authB.Data.AccessToken).Code; got != http.StatusOK {
+			t.Fatalf("change-password status = %d, want 200", got)
+		}
+		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authB.Data.AccessToken).Code; got != http.StatusUnauthorized {
+			t.Errorf("pre-change-password token status = %d, want 401", got)
+		}
+
+		// Login with new password -> DELETE /users/me -> re-register same email succeeds
+		recLoginB := doReq(http.MethodPost, "/api/v1/auth/login", `{"email":"`+emailB+`","password":"NewPasswordB456!"}`, "")
+		if recLoginB.Code != http.StatusOK {
+			t.Fatalf("login B after password change status = %d, want 200", recLoginB.Code)
+		}
+		var loginB struct {
+			Data service.AuthResultDTO `json:"data"`
+		}
+		_ = json.Unmarshal(recLoginB.Body.Bytes(), &loginB)
+
+		if got := doReq(http.MethodDelete, "/api/v1/users/me", "", loginB.Data.AccessToken).Code; got != http.StatusOK {
+			t.Fatalf("delete /users/me status = %d, want 200", got)
+		}
+		if got := doReq(http.MethodGet, "/api/v1/users/me", "", loginB.Data.AccessToken).Code; got != http.StatusUnauthorized {
+			t.Errorf("deleted user token status = %d, want 401", got)
+		}
+		if got := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"`+emailB+`","password":"ReRegistered123!"}`, "").Code; got != http.StatusCreated {
+			t.Errorf("re-registering soft-deleted email status = %d, want 201", got)
 		}
 	})
 }

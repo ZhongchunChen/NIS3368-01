@@ -71,3 +71,10 @@ func TestPingMySQL_NilDB(t *testing.T) {
 		t.Fatalf("expected error when pinging nil DB")
 	}
 }
+
+func TestPingRedis_NilClient(t *testing.T) {
+	check := PingRedis(nil)
+	if err := check(context.Background()); err == nil {
+		t.Fatalf("expected error when pinging nil Redis client")
+	}
+}

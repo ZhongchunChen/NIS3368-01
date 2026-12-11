@@ -22,6 +22,7 @@ func seedGenerationServices() (*MatchService, *DraftService) {
 		FacultyID:          "stanford-alice-chen",
 		SchoolKey:          "stanford",
 		Name:               "Alice Chen",
+		Title:              "Associate Professor",
 		OfficialProfileURL: &aliceURL,
 	}
 	carol := model.Faculty{
@@ -29,6 +30,7 @@ func seedGenerationServices() (*MatchService, *DraftService) {
 		FacultyID:    "mit-carol-wang",
 		SchoolKey:    "mit",
 		Name:         "Carol Wang",
+		Title:        "Research Scientist",
 	}
 
 	rStore := &fakeRankingStore{
@@ -135,13 +137,45 @@ func TestDraftService(t *testing.T) {
 			t.Errorf("subjects must be strictly single-line")
 		}
 		if !strings.Contains(first.Body, "Dear Professor Chen,") {
-			t.Errorf("expected advisor surname greeting, got:\n%s", first.Body)
+			t.Errorf("expected verified professor greeting, got:\n%s", first.Body)
+		}
+		if !strings.Contains(first.Body, "[target program]") || strings.Contains(first.Body, "Stanford University PhD program") {
+			t.Errorf("expected [target program] placeholder instead of fabricated school PhD program:\n%s", first.Body)
+		}
+		if containsString(first.MissingFields, "advisor_title") {
+			t.Errorf("verified professor should not list advisor_title in missingFields: %v", first.MissingFields)
+		}
+		if !containsString(first.MissingFields, "program") {
+			t.Errorf("expected program in missingFields: %v", first.MissingFields)
 		}
 		if !strings.Contains(second.Body, "My research project on <eval> & compression.") {
 			t.Errorf("expected literal plain-text experience in body, got:\n%s", second.Body)
 		}
 		if first.TemplateID != TemplateFirstContact || second.TemplateID != TemplateExploratoryFit {
 			t.Errorf("unexpected template IDs: %q, %q", first.TemplateID, second.TemplateID)
+		}
+	})
+
+	t.Run("non-professor advisor uses title placeholder and never assumes Professor", func(t *testing.T) {
+		res, err := draftSvc.CreateDraft(ctx, DraftInput{
+			AdvisorID:  "mit-carol-wang",
+			Experience: "Worked on robot manipulation.",
+			Variant:    1,
+		})
+		if err != nil {
+			t.Fatalf("CreateDraft(non-professor): %v", err)
+		}
+		if !strings.Contains(res.Body, "Dear [Confirm title] Wang,") {
+			t.Errorf("expected [Confirm title] salutation for Research Scientist, got:\n%s", res.Body)
+		}
+		if strings.Contains(res.Body, "Professor") {
+			t.Errorf("non-professor advisor must not be addressed as Professor:\n%s", res.Body)
+		}
+		if !strings.Contains(res.Body, "[target program]") {
+			t.Errorf("expected [target program] placeholder:\n%s", res.Body)
+		}
+		if !containsString(res.MissingFields, "advisor_title") || !containsString(res.MissingFields, "program") {
+			t.Errorf("expected advisor_title and program in missingFields, got %v", res.MissingFields)
 		}
 	})
 

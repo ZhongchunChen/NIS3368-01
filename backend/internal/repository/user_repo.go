@@ -78,3 +78,100 @@ func (r *UserRepository) UpdateLastLogin(ctx context.Context, publicID string, l
 	}
 	return nil
 }
+
+// UpdatePasswordAndBumpVersion atomically replaces password_hash and increments
+// token_version within a transaction so all previously issued JWTs become invalid.
+func (r *UserRepository) UpdatePasswordAndBumpVersion(ctx context.Context, publicID, newPasswordHash string) (uint32, error) {
+	var newVersion uint32
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var user model.User
+		if err := tx.Where("public_id = ?", publicID).Take(&user).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return fmt.Errorf("load user for password update: %w", err)
+		}
+
+		res := tx.Model(&model.User{}).
+			Where("id = ?", user.ID).
+			Updates(map[string]any{
+				"password_hash": newPasswordHash,
+				"token_version": gorm.Expr("token_version + 1"),
+			})
+		if res.Error != nil {
+			return fmt.Errorf("update password_hash and token_version: %w", res.Error)
+		}
+
+		newVersion = user.TokenVersion + 1
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return newVersion, nil
+}
+
+// SetUserStatusAndBumpVersion atomically updates account status and increments
+// token_version so banned/frozen users are revoked immediately.
+func (r *UserRepository) SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (uint32, error) {
+	var newVersion uint32
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var user model.User
+		if err := tx.Where("public_id = ?", publicID).Take(&user).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return fmt.Errorf("load user for status update: %w", err)
+		}
+
+		res := tx.Model(&model.User{}).
+			Where("id = ?", user.ID).
+			Updates(map[string]any{
+				"status":        status,
+				"token_version": gorm.Expr("token_version + 1"),
+			})
+		if res.Error != nil {
+			return fmt.Errorf("update status and token_version: %w", res.Error)
+		}
+
+		newVersion = user.TokenVersion + 1
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return newVersion, nil
+}
+
+// SoftDeleteAndRewriteEmail transactionally sets deleted_at, bumps token_version,
+// and rewrites email within VARCHAR(128) so the original email can be re-registered
+// without violating uk_email (per docs/jiaoliu_agent.md).
+func (r *UserRepository) SoftDeleteAndRewriteEmail(ctx context.Context, publicID string, now time.Time) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var user model.User
+		if err := tx.Where("public_id = ?", publicID).Take(&user).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return fmt.Errorf("load user for soft delete: %w", err)
+		}
+
+		// Format: del.<unix>.<36-char-uuid>@deleted.invalid (~67 chars <= VARCHAR(128))
+		rewrittenEmail := fmt.Sprintf("del.%d.%s@deleted.invalid", now.Unix(), user.PublicID)
+		if len(rewrittenEmail) > 128 {
+			rewrittenEmail = rewrittenEmail[:128]
+		}
+
+		res := tx.Model(&model.User{}).
+			Where("id = ?", user.ID).
+			Updates(map[string]any{
+				"email":         rewrittenEmail,
+				"deleted_at":    now,
+				"token_version": gorm.Expr("token_version + 1"),
+			})
+		if res.Error != nil {
+			return fmt.Errorf("soft delete and rewrite email: %w", res.Error)
+		}
+		return nil
+	})
+}
