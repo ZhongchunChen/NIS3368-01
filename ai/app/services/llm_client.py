@@ -7,7 +7,7 @@ import re
 import time
 from typing import Any, Callable, Protocol, TypeVar
 
-from app.config import Settings
+from app.config import Settings, is_deepseek_base_url
 
 T = TypeVar("T")
 
@@ -50,37 +50,72 @@ def is_retryable_exception(exc: Exception) -> bool:
 
 
 class OpenAICompatibleLLMClient:
-    """Wrapper around OpenAI-compatible SDK with 30s timeout and max 2 backoff retries."""
+    """Wrapper around OpenAI-compatible SDKs supporting separate chat & embedding providers."""
 
     def __init__(
         self,
         settings: Settings,
         *,
         sdk_client: Any | None = None,
+        chat_sdk_client: Any | None = None,
+        embed_sdk_client: Any | None = None,
+        sdk_factory: Callable[..., Any] | None = None,
         max_retries: int = 2,
         base_backoff_seconds: float = 0.5,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self._settings = settings
-        self._sdk = sdk_client
+        self._chat_sdk = chat_sdk_client if chat_sdk_client is not None else sdk_client
+        self._embed_sdk = embed_sdk_client if embed_sdk_client is not None else sdk_client
+        self._sdk_factory = sdk_factory
         self._max_retries = max_retries
         self._base_backoff_seconds = base_backoff_seconds
         self._sleep = sleep_fn
 
-    def _get_sdk(self) -> Any:
-        if self._sdk is not None:
-            return self._sdk
-        if not self._settings.llm_api_key:
-            raise LLMUpstreamError("LLM_API_KEY is not configured")
-        from openai import OpenAI  # type: ignore
+    def _build_sdk(self, *, api_key: str, base_url: str) -> Any:
+        factory = self._sdk_factory
+        if factory is None:
+            from openai import OpenAI  # type: ignore
 
-        self._sdk = OpenAI(
-            api_key=self._settings.llm_api_key,
-            base_url=self._settings.llm_api_base_url,
+            factory = OpenAI
+        return factory(
+            api_key=api_key,
+            base_url=base_url,
             timeout=self._settings.llm_timeout_seconds,
             max_retries=0,
         )
-        return self._sdk
+
+    def _get_chat_sdk(self) -> Any:
+        if self._chat_sdk is not None:
+            return self._chat_sdk
+        if not self._settings.llm_api_key:
+            raise LLMUpstreamError("LLM_API_KEY is not configured")
+        self._chat_sdk = self._build_sdk(
+            api_key=self._settings.llm_api_key,
+            base_url=self._settings.llm_api_base_url,
+        )
+        return self._chat_sdk
+
+    def _get_embed_sdk(self) -> Any:
+        if self._embed_sdk is not None:
+            return self._embed_sdk
+        if not self._settings.embedding_api_base_url:
+            raise LLMUpstreamError(
+                "EMBEDDING_API_BASE_URL is not configured (DeepSeek does not provide embeddings; "
+                "configure an OpenAI-compatible embedding provider)"
+            )
+        if is_deepseek_base_url(self._settings.embedding_api_base_url):
+            raise LLMUpstreamError(
+                "EMBEDDING_API_BASE_URL cannot point to DeepSeek (no embeddings API); "
+                "configure an OpenAI-compatible embedding provider"
+            )
+        if not self._settings.embedding_api_key:
+            raise LLMUpstreamError("EMBEDDING_API_KEY is not configured")
+        self._embed_sdk = self._build_sdk(
+            api_key=self._settings.embedding_api_key,
+            base_url=self._settings.embedding_api_base_url,
+        )
+        return self._embed_sdk
 
     def _call_with_retry(self, fn: Callable[[], Any]) -> Any:
         last_exc: Exception | None = None
@@ -98,7 +133,7 @@ class OpenAICompatibleLLMClient:
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        sdk = self._get_sdk()
+        sdk = self._get_embed_sdk()
 
         def _invoke() -> Any:
             return sdk.embeddings.create(
@@ -115,7 +150,7 @@ class OpenAICompatibleLLMClient:
         return vectors
 
     def complete_json(self, system_prompt: str, user_prompt: str, validator: Callable[[str], T]) -> T:
-        sdk = self._get_sdk()
+        sdk = self._get_chat_sdk()
 
         def _invoke() -> Any:
             return sdk.chat.completions.create(

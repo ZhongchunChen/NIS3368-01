@@ -59,3 +59,15 @@ class DraftResponse(StrictModel):
     body: str = Field(..., min_length=1, max_length=10000)
     missing_fields: list[str] = Field(default_factory=list)
     mode: str = Field(default="ai-template")
+
+
+class SyncVectorsRequest(StrictModel):
+    snapshot_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class SyncVectorsResponse(StrictModel):
+    snapshot_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    total_faculty: int = Field(..., ge=0)
+    upserted: int = Field(..., ge=0)
+    skipped_unchanged: int = Field(..., ge=0)
+    deleted: int = Field(..., ge=0)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import threading
 from typing import Protocol
 
 
@@ -55,24 +56,27 @@ class ChromaVectorStore:
         self._collection_name = collection_name
         self._client = None
         self._collection = None
+        self._lock = threading.RLock()
 
     def _get_collection(self):
-        if self._collection is not None:
-            return self._collection
-        import chromadb  # type: ignore
+        with self._lock:
+            if self._collection is not None:
+                return self._collection
+            import chromadb  # type: ignore
 
-        self._client = chromadb.PersistentClient(path=self._persist_dir)
-        self._collection = self._client.get_or_create_collection(
-            name=self._collection_name,
-            metadata={"hnsw:space": "cosine"},
-        )
-        return self._collection
+            self._client = chromadb.PersistentClient(path=self._persist_dir)
+            self._collection = self._client.get_or_create_collection(
+                name=self._collection_name,
+                metadata={"hnsw:space": "cosine"},
+            )
+            return self._collection
 
     def get_existing_hashes(self, snapshot_date: str) -> dict[str, str]:
-        result = self._get_collection().get(
-            where={"snapshot_date": snapshot_date},
-            include=["metadatas"],
-        )
+        with self._lock:
+            result = self._get_collection().get(
+                where={"snapshot_date": snapshot_date},
+                include=["metadatas"],
+            )
         ids = result.get("ids") or []
         metas = result.get("metadatas") or []
         hashes: dict[str, str] = {}
@@ -86,26 +90,28 @@ class ChromaVectorStore:
     def upsert_records(self, records: list[VectorRecord]) -> None:
         if not records:
             return
-        self._get_collection().upsert(
-            ids=[r.doc_id for r in records],
-            embeddings=[r.embedding for r in records],
-            documents=[r.document for r in records],
-            metadatas=[
-                {
-                    "snapshot_date": r.snapshot_date,
-                    "faculty_id": r.faculty_id,
-                    "school_key": r.school_key,
-                    "role_group": r.role_group,
-                    "content_hash": r.content_hash,
-                }
-                for r in records
-            ],
-        )
+        with self._lock:
+            self._get_collection().upsert(
+                ids=[r.doc_id for r in records],
+                embeddings=[r.embedding for r in records],
+                documents=[r.document for r in records],
+                metadatas=[
+                    {
+                        "snapshot_date": r.snapshot_date,
+                        "faculty_id": r.faculty_id,
+                        "school_key": r.school_key,
+                        "role_group": r.role_group,
+                        "content_hash": r.content_hash,
+                    }
+                    for r in records
+                ],
+            )
 
     def delete_ids(self, doc_ids: list[str]) -> int:
         if not doc_ids:
             return 0
-        self._get_collection().delete(ids=doc_ids)
+        with self._lock:
+            self._get_collection().delete(ids=doc_ids)
         return len(doc_ids)
 
     def query(
@@ -119,12 +125,13 @@ class ChromaVectorStore:
         if school_key:
             where = {"$and": [{"snapshot_date": snapshot_date}, {"school_key": school_key}]}
 
-        res = self._get_collection().query(
-            query_embeddings=[embedding],
-            n_results=top_k,
-            where=where,
-            include=["metadatas", "distances"],
-        )
+        with self._lock:
+            res = self._get_collection().query(
+                query_embeddings=[embedding],
+                n_results=top_k,
+                where=where,
+                include=["metadatas", "distances"],
+            )
         metas_list = (res.get("metadatas") or [[]])[0]
         dists_list = (res.get("distances") or [[]])[0]
         hits: list[VectorHit] = []

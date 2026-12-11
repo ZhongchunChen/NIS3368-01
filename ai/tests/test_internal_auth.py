@@ -25,6 +25,7 @@ def test_healthz_is_accessible_and_propagates_request_id():
     app = create_app(settings)
     assert app.state.match_service is not None
     assert app.state.draft_service is not None
+    assert app.state.sync_service is not None
     client = TestClient(app)
     res = client.get("/healthz", headers={"X-Request-ID": "req-ai-001"})
     assert res.status_code == 200
@@ -193,5 +194,39 @@ def test_internal_drafts_and_stream_endpoints():
     assert stream_res.headers["X-Accel-Buffering"] == "no"
     assert "event: meta" in stream_res.text
     assert "event: done" in stream_res.text
+
+
+def test_internal_sync_vectors_endpoint():
+    from worker.sync_vectors import SyncSummary
+
+    class _StubSyncService:
+        def sync_once(self, snapshot_date=None):
+            return SyncSummary(
+                snapshot_date=snapshot_date or "2026-12-07",
+                total_faculty=3,
+                upserted=3,
+                skipped_unchanged=0,
+                deleted=0,
+            )
+
+        def status(self):
+            return {"last_snapshot_date": "2026-12-07"}
+
+    settings = load_settings({"APP_ENV": "test", "INTERNAL_API_TOKEN": "sync-secret"})
+    client = TestClient(create_app(settings, sync_service=_StubSyncService()))  # type: ignore[arg-type]
+
+    unauth = client.post("/internal/v1/sync-vectors")
+    assert unauth.status_code == 401
+
+    ok = client.post(
+        "/internal/v1/sync-vectors",
+        headers={"X-Internal-Token": "sync-secret", "X-Request-ID": "req-s1"},
+        json={"snapshot_date": "2026-12-07"},
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["request_id"] == "req-s1"
+    assert body["data"]["snapshot_date"] == "2026-12-07"
+    assert body["data"]["upserted"] == 3
 
 

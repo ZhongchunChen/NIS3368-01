@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import json
 import sys
+import urllib.error
+import urllib.request
 
 from app.config import load_settings
 from app.services.faculty_repo import (
@@ -103,13 +106,67 @@ def sync_snapshot_vectors(
     )
 
 
+def trigger_live_api_sync(
+    *,
+    api_url: str,
+    internal_token: str,
+    snapshot_date: str | None = None,
+    timeout_seconds: int = 300,
+) -> dict:
+    """Trigger immediate in-process vector sync on a running `ai` service container."""
+    endpoint = api_url.rstrip("/") + "/internal/v1/sync-vectors"
+    payload = {} if snapshot_date is None else {"snapshot_date": snapshot_date}
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "X-Internal-Token": internal_token,
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sync MySQL faculty snapshot vectors into ChromaDB.")
     parser.add_argument("--snapshot-date", default=None, help="Target YYYY-MM-DD snapshot date (defaults to latest).")
     parser.add_argument("--batch-size", type=int, default=64, help="Embedding batch size (default: 64).")
+    parser.add_argument(
+        "--trigger-api",
+        action="store_true",
+        help="Trigger sync inside the running AI service via POST /internal/v1/sync-vectors (recommended when AI server is running).",
+    )
+    parser.add_argument(
+        "--api-url",
+        default=None,
+        help="Internal AI base URL for --trigger-api (defaults to http://127.0.0.1:<AI_SERVICE_PORT>).",
+    )
     args = parser.parse_args(argv)
 
     settings = load_settings()
+    if args.trigger_api:
+        target_url = args.api_url or f"http://127.0.0.1:{settings.port}"
+        try:
+            body = trigger_live_api_sync(
+                api_url=target_url,
+                internal_token=settings.internal_api_token,
+                snapshot_date=args.snapshot_date,
+            )
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            print(f"Sync API failed with HTTP {exc.code}: {detail}", file=sys.stderr)
+            return 1
+        data = body.get("data", {})
+        print(
+            f"Synced snapshot {data.get('snapshot_date')}: total={data.get('total_faculty')} "
+            f"upserted={data.get('upserted')} skipped={data.get('skipped_unchanged')} "
+            f"deleted={data.get('deleted')}"
+        )
+        return 0
+
     repo = MySQLFacultyRepository(settings)
     llm_client = OpenAICompatibleLLMClient(settings)
     vector_store = ChromaVectorStore(settings.chroma_persist_dir)

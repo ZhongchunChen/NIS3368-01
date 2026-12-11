@@ -5,6 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from typing import Mapping
+from urllib.parse import urlparse
+
+
+def is_deepseek_base_url(url: str) -> bool:
+    """Return True if url targets DeepSeek's API (which serves chat models only, not embeddings)."""
+    if not url:
+        return False
+    host = (urlparse(url).hostname or "").lower()
+    return host == "deepseek.com" or host.endswith(".deepseek.com")
 
 
 @dataclass(frozen=True)
@@ -19,8 +28,13 @@ class Settings:
     llm_api_key: str
     llm_chat_model: str
     llm_embedding_model: str
+    embedding_api_base_url: str
+    embedding_api_key: str
     llm_timeout_seconds: int
     chroma_persist_dir: str
+    vector_sync_enabled: bool
+    vector_sync_interval_seconds: int
+    vector_sync_batch_size: int
     mysql_host: str
     mysql_port: int
     mysql_database: str
@@ -30,6 +44,14 @@ class Settings:
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def embedding_configured(self) -> bool:
+        return bool(
+            self.embedding_api_base_url
+            and self.embedding_api_key
+            and not is_deepseek_base_url(self.embedding_api_base_url)
+        )
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -51,6 +73,17 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         except ValueError as exc:
             raise ValueError(f"invalid integer for {key}: {raw!r}") from exc
 
+    def get_bool(key: str, default: bool) -> bool:
+        raw = src.get(key)
+        if raw is None or not raw.strip():
+            return default
+        lowered = raw.strip().lower()
+        if lowered in {"1", "true", "yes", "on"}:
+            return True
+        if lowered in {"0", "false", "no", "off"}:
+            return False
+        raise ValueError(f"invalid boolean for {key}: {raw!r}")
+
     app_env = get_str("APP_ENV", "development").lower()
     if app_env not in {"development", "test", "production"}:
         raise ValueError(f"invalid APP_ENV: {app_env!r}")
@@ -67,11 +100,40 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if not (1 <= llm_timeout <= 120):
         raise ValueError(f"invalid LLM_TIMEOUT_SECONDS: {llm_timeout}")
 
+    sync_interval = get_int("VECTOR_SYNC_INTERVAL_SECONDS", 300)
+    if not (10 <= sync_interval <= 86400):
+        raise ValueError(f"invalid VECTOR_SYNC_INTERVAL_SECONDS: {sync_interval}")
+
+    sync_batch_size = get_int("VECTOR_SYNC_BATCH_SIZE", 64)
+    if not (1 <= sync_batch_size <= 256):
+        raise ValueError(f"invalid VECTOR_SYNC_BATCH_SIZE: {sync_batch_size}")
+
     internal_token = get_str("INTERNAL_API_TOKEN", "")
     if not internal_token:
         if app_env == "production":
             raise ValueError("INTERNAL_API_TOKEN is required when APP_ENV=production")
         internal_token = "dev-insecure-internal-token-change-me"
+
+    llm_api_base_url = get_str("LLM_API_BASE_URL", "https://api.deepseek.com/v1")
+    llm_api_key = get_str("LLM_API_KEY", "")
+    llm_chat_model = get_str("LLM_CHAT_MODEL", "deepseek-chat")
+    embedding_model = get_str("EMBEDDING_MODEL", "") or get_str("LLM_EMBEDDING_MODEL", "text-embedding-3-small")
+
+    raw_embed_url = get_str("EMBEDDING_API_BASE_URL", "")
+    raw_embed_key = get_str("EMBEDDING_API_KEY", "")
+    if raw_embed_url:
+        embedding_api_base_url = raw_embed_url
+        embedding_api_key = raw_embed_key or (llm_api_key if raw_embed_url == llm_api_base_url else "")
+    elif is_deepseek_base_url(llm_api_base_url):
+        # DeepSeek does not expose an /embeddings endpoint; never route embedding calls there.
+        embedding_api_base_url = ""
+        embedding_api_key = raw_embed_key
+    else:
+        # Unified OpenAI-compatible provider (e.g., OpenAI, SiliconFlow, DashScope, LiteLLM).
+        embedding_api_base_url = llm_api_base_url
+        embedding_api_key = raw_embed_key or llm_api_key
+
+    vector_sync_enabled = get_bool("VECTOR_SYNC_ENABLED", app_env != "test")
 
     return Settings(
         app_env=app_env,
@@ -80,12 +142,17 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         port=port,
         internal_api_token=internal_token,
         max_upload_mb=max_upload_mb,
-        llm_api_base_url=get_str("LLM_API_BASE_URL", "https://api.deepseek.com/v1"),
-        llm_api_key=get_str("LLM_API_KEY", ""),
-        llm_chat_model=get_str("LLM_CHAT_MODEL", "deepseek-chat"),
-        llm_embedding_model=get_str("LLM_EMBEDDING_MODEL", "text-embedding-3-small"),
+        llm_api_base_url=llm_api_base_url,
+        llm_api_key=llm_api_key,
+        llm_chat_model=llm_chat_model,
+        llm_embedding_model=embedding_model,
+        embedding_api_base_url=embedding_api_base_url,
+        embedding_api_key=embedding_api_key,
         llm_timeout_seconds=llm_timeout,
         chroma_persist_dir=get_str("CHROMA_PERSIST_DIR", "./ai/.chroma_data"),
+        vector_sync_enabled=vector_sync_enabled,
+        vector_sync_interval_seconds=sync_interval,
+        vector_sync_batch_size=sync_batch_size,
         mysql_host=get_str("MYSQL_HOST", "127.0.0.1"),
         mysql_port=get_int("MYSQL_PORT", 3307),
         mysql_database=get_str("MYSQL_DATABASE", "jiaoliu"),

@@ -69,10 +69,18 @@ sudo docker compose exec -T mysql \
   < database/mock/seed.sql
 ```
 
-### Sync Faculty Vectors into ChromaDB (Optional, requires `LLM_API_KEY`)
+### Vector Synchronization (Automatic + On-Demand After Snapshot Import)
+The `ai` service runs an **in-process background vector sync scheduler** automatically on startup and every `VECTOR_SYNC_INTERVAL_SECONDS` (default `300s`) sharing the live `ChromaVectorStore` instance. Whenever a new snapshot is imported into MySQL (e.g., via `database/init_mysql.py` or `seed.sql`), the scheduler picks it up automatically with zero SQLite lock contention.
+
+To trigger an **immediate** sync right after loading a snapshot (without waiting for the next polling interval):
 ```bash
-sudo docker compose exec ai python -m worker.sync_vectors
+sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
 ```
+You can also verify sync status via the internal AI health endpoint:
+```bash
+sudo docker compose exec ai python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/healthz').read().decode())"
+```
+Confirm `"embedding_configured": true` and `"last_snapshot_date"` matches the latest MySQL snapshot. Once synced, `POST /api/v1/matches` returns `"mode": "ai-semantic"`.
 
 ---
 
