@@ -67,6 +67,9 @@ func run() error {
 	publicationRepo := repository.NewPublicationRepository(db)
 	userRepo := repository.NewUserRepository(db)
 	authStateStore := repository.NewRedisAuthStateStore(redisClient)
+	rateLimiter := repository.NewRedisRateLimiter(redisClient)
+	quotaStore := repository.NewRedisQuotaStore(redisClient)
+	queryCache := repository.NewRedisQueryCache(redisClient)
 
 	jwtMgr, err := service.NewJWTManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL)
 	if err != nil {
@@ -74,13 +77,14 @@ func run() error {
 	}
 
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
-	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo)
-	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo)
-	rankingSvc := service.NewRankingService(snapshotSvc, publicationRepo, facultyRepo)
+	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
+	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
+	rankingSvc := service.NewRankingService(snapshotSvc, publicationRepo, facultyRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
 	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
 	matchSvc := service.NewMatchService(snapshotSvc, publicationRepo, facultyRepo)
 	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo)
 	authSvc := service.NewAuthService(userRepo, authStateStore, jwtMgr, cfg.Location, log)
+	quotaSvc := service.NewQuotaService(quotaStore, cfg.Location, cfg.Quota.Tier1Daily, cfg.Quota.Tier2Daily)
 
 	router := newRouter(cfg, log, RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -89,13 +93,14 @@ func run() error {
 		},
 		SnapshotDateFn:     snapshotSvc.LatestSnapshotDate,
 		Authenticator:      authSvc,
+		RateLimiter:        rateLimiter,
 		FilterHandler:      handler.NewFilterHandler(schoolSvc),
 		SchoolHandler:      handler.NewSchoolHandler(snapshotSvc, schoolSvc),
 		AdvisorHandler:     handler.NewAdvisorHandler(facultySvc),
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 		GenerationHandler:  handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes),
-		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes),
+		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc),
 	})
 
 	srv := &http.Server{

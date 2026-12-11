@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -71,6 +72,8 @@ type FacultyService struct {
 	snapshots *SnapshotService
 	schools   SchoolStore
 	faculty   FacultyStore
+	cache     repository.QueryCache
+	cacheTTL  time.Duration
 }
 
 func NewFacultyService(snapshots *SnapshotService, schools SchoolStore, faculty FacultyStore) *FacultyService {
@@ -79,6 +82,13 @@ func NewFacultyService(snapshots *SnapshotService, schools SchoolStore, faculty 
 		schools:   schools,
 		faculty:   faculty,
 	}
+}
+
+// WithCache attaches an optional snapshot-aware Redis query cache.
+func (s *FacultyService) WithCache(cache repository.QueryCache, ttl time.Duration) *FacultyService {
+	s.cache = cache
+	s.cacheTTL = ttl
+	return s
 }
 
 // ListAdvisors resolves the active snapshot, enforces filter dictionary values,
@@ -148,13 +158,42 @@ func (s *FacultyService) ListAdvisors(ctx context.Context, input AdvisorListInpu
 		pageSize = 30
 	}
 
+	snapDateStr := model.FormatDate(snap.SnapshotDate)
+	dedupIDs := dedupeStrings(input.IDs)
+	queryTerms := strings.Fields(input.Query)
+	cacheKey := repository.BuildSnapshotCacheKey("advisors", snapDateStr, map[string]any{
+		"ids":          dedupIDs,
+		"school":       input.School,
+		"school_key":   input.SchoolKey,
+		"role_group":   input.RoleGroup,
+		"terms":        queryTerms,
+		"research_q":   input.ResearchQuery,
+		"ev_kind":      input.EvidenceKind,
+		"adm_degree":   input.AdmissionDegree,
+		"adm_year":     input.AdmissionYear,
+		"adm_basis":    input.AdmissionYearBasis,
+		"adm_status":   input.AdmissionStatus,
+		"venue_code":   input.VenueCode,
+		"sort":         sortBy,
+		"page":         page,
+		"page_size":    pageSize,
+	})
+	if s.cache != nil {
+		if raw, hit, err := s.cache.Get(ctx, cacheKey); err == nil && hit {
+			var cached AdvisorListDTO
+			if err := json.Unmarshal(raw, &cached); err == nil {
+				return cached, nil
+			}
+		}
+	}
+
 	rows, total, err := s.faculty.ListFaculty(ctx, repository.FacultyFilter{
 		SnapshotDate:       snap.SnapshotDate,
-		IDs:                dedupeStrings(input.IDs),
+		IDs:                dedupIDs,
 		SchoolNameEN:       input.School,
 		SchoolKey:          input.SchoolKey,
 		RoleGroup:          input.RoleGroup,
-		QueryTerms:         strings.Fields(input.Query),
+		QueryTerms:         queryTerms,
 		ResearchQuery:      input.ResearchQuery,
 		EvidenceKind:       input.EvidenceKind,
 		AdmissionDegree:    input.AdmissionDegree,
@@ -191,13 +230,19 @@ func (s *FacultyService) ListAdvisors(ctx context.Context, input AdvisorListInpu
 		))
 	}
 
-	return AdvisorListDTO{
+	res := AdvisorListDTO{
 		Items:        items,
 		Total:        total,
 		Page:         page,
 		PageSize:     pageSize,
-		SnapshotDate: model.FormatDate(snap.SnapshotDate),
-	}, nil
+		SnapshotDate: snapDateStr,
+	}
+	if s.cache != nil && s.cacheTTL > 0 {
+		if raw, err := json.Marshal(res); err == nil {
+			_ = s.cache.Set(ctx, cacheKey, raw, s.cacheTTL)
+		}
+	}
+	return res, nil
 }
 
 // GetAdvisorByID fetches a single whitelisted AdvisorDTO bound to the resolved snapshot.

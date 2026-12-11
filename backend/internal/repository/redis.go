@@ -24,11 +24,36 @@ const (
 )
 
 // CachedUserAuthState stores minimal auth enforcement state in Redis keyed by public_id.
+// Status == 0 represents a soft-deleted tombstone so stale cache fills can never revive
+// a deleted account's prior token_version.
 type CachedUserAuthState struct {
 	Status       uint8  `json:"status"`
 	TokenVersion uint32 `json:"token_version"`
 	Role         uint8  `json:"role"`
 }
+
+// monotonicUserStateScript atomically writes user auth state only when no newer
+// token_version is already cached, preventing a concurrent cache-miss fill from
+// overwriting a password-change, ban, or deletion revocation.
+var monotonicUserStateScript = redis.NewScript(`
+local key = KEYS[1]
+local incomingVer = tonumber(ARGV[1])
+local payload = ARGV[2]
+local ttlMs = tonumber(ARGV[3])
+
+local cur = redis.call("GET", key)
+if cur then
+  local ok, decoded = pcall(cjson.decode, cur)
+  if ok and decoded and decoded.token_version then
+    if tonumber(decoded.token_version) > incomingVer then
+      return 0
+    end
+  end
+end
+
+redis.call("SET", key, payload, "PX", ttlMs)
+return 1
+`)
 
 // OpenRedis initializes a go-redis/v9 client and verifies connectivity with Ping.
 func OpenRedis(ctx context.Context, cfg config.RedisConfig, log *zap.Logger) (*redis.Client, error) {
@@ -119,12 +144,22 @@ func (s *RedisAuthStateStore) GetUserAuthState(ctx context.Context, publicID str
 }
 
 func (s *RedisAuthStateStore) SetUserAuthState(ctx context.Context, publicID string, state CachedUserAuthState, ttl time.Duration) error {
+	if ttl <= 0 {
+		return nil
+	}
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return fmt.Errorf("marshal user auth state: %w", err)
 	}
-	if err := s.client.Set(ctx, authUserStateKeyPrefix+publicID, string(raw), ttl).Err(); err != nil {
-		return fmt.Errorf("set user auth state: %w", err)
+	if err := monotonicUserStateScript.Run(
+		ctx,
+		s.client,
+		[]string{authUserStateKeyPrefix + publicID},
+		state.TokenVersion,
+		string(raw),
+		ttl.Milliseconds(),
+	).Err(); err != nil {
+		return fmt.Errorf("set monotonic user auth state: %w", err)
 	}
 	return nil
 }

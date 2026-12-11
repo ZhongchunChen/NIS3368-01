@@ -57,29 +57,29 @@ func (s *stubUserStore) UpdateLastLogin(ctx context.Context, publicID string, lo
 	return nil
 }
 
-func (s *stubUserStore) UpdatePasswordAndBumpVersion(ctx context.Context, publicID, newPasswordHash string) (uint32, error) {
+func (s *stubUserStore) UpdatePasswordAndBumpVersion(ctx context.Context, publicID, newPasswordHash string) (repository.CachedUserAuthState, error) {
 	for _, u := range s.users {
 		if u.PublicID == publicID && !u.DeletedAt.Valid {
 			u.PasswordHash = newPasswordHash
 			u.TokenVersion++
-			return u.TokenVersion, nil
+			return repository.CachedUserAuthState{Status: u.Status, TokenVersion: u.TokenVersion, Role: u.Role}, nil
 		}
 	}
-	return 0, repository.ErrNotFound
+	return repository.CachedUserAuthState{}, repository.ErrNotFound
 }
 
-func (s *stubUserStore) SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (uint32, error) {
+func (s *stubUserStore) SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (repository.CachedUserAuthState, error) {
 	for _, u := range s.users {
 		if u.PublicID == publicID && !u.DeletedAt.Valid {
 			u.Status = status
 			u.TokenVersion++
-			return u.TokenVersion, nil
+			return repository.CachedUserAuthState{Status: u.Status, TokenVersion: u.TokenVersion, Role: u.Role}, nil
 		}
 	}
-	return 0, repository.ErrNotFound
+	return repository.CachedUserAuthState{}, repository.ErrNotFound
 }
 
-func (s *stubUserStore) SoftDeleteAndRewriteEmail(ctx context.Context, publicID string, now time.Time) error {
+func (s *stubUserStore) SoftDeleteAndRewriteEmail(ctx context.Context, publicID string, now time.Time) (uint32, error) {
 	for email, u := range s.users {
 		if u.PublicID == publicID && !u.DeletedAt.Valid {
 			delete(s.users, email)
@@ -87,10 +87,10 @@ func (s *stubUserStore) SoftDeleteAndRewriteEmail(ctx context.Context, publicID 
 			u.DeletedAt = gorm.DeletedAt{Time: now, Valid: true}
 			u.TokenVersion++
 			s.users[u.Email] = u
-			return nil
+			return u.TokenVersion, nil
 		}
 	}
-	return repository.ErrNotFound
+	return 0, repository.ErrNotFound
 }
 
 type stubAuthStateStore struct {

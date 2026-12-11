@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -61,6 +62,8 @@ type RankingService struct {
 	snapshots *SnapshotService
 	rankings  RankingStore
 	faculty   FacultyStore
+	cache     repository.QueryCache
+	cacheTTL  time.Duration
 }
 
 func NewRankingService(snapshots *SnapshotService, rankings RankingStore, faculty FacultyStore) *RankingService {
@@ -69,6 +72,13 @@ func NewRankingService(snapshots *SnapshotService, rankings RankingStore, facult
 		rankings:  rankings,
 		faculty:   faculty,
 	}
+}
+
+// WithCache attaches an optional snapshot-aware Redis query cache.
+func (s *RankingService) WithCache(cache repository.QueryCache, ttl time.Duration) *RankingService {
+	s.cache = cache
+	s.cacheTTL = ttl
+	return s
 }
 
 // GetRankings resolves the snapshot, computes DBLP period rankings with NULLs
@@ -128,6 +138,25 @@ func (s *RankingService) GetRankings(ctx context.Context, input RankingInput) (R
 	periodTo := snap.PublicationYearTo
 	if period == "recent" && snap.PublicationYearTo > snap.PublicationYearFrom {
 		periodFrom = snap.PublicationYearTo - 1
+	}
+
+	snapDateStr := model.FormatDate(snap.SnapshotDate)
+	cacheKey := repository.BuildSnapshotCacheKey("rankings", snapDateStr, map[string]any{
+		"field":     field,
+		"region":    input.Region,
+		"period":    period,
+		"sort":      sortBy,
+		"order":     order,
+		"page":      page,
+		"page_size": pageSize,
+	})
+	if s.cache != nil {
+		if raw, hit, err := s.cache.Get(ctx, cacheKey); err == nil && hit {
+			var cached RankingsDTO
+			if err := json.Unmarshal(raw, &cached); err == nil {
+				return cached, nil
+			}
+		}
 	}
 
 	rows, evByFaculty, err := s.rankings.ListFacultyForRanking(ctx, snap.SnapshotDate, periodFrom, periodTo)
@@ -275,15 +304,21 @@ func (s *RankingService) GetRankings(ctx context.Context, input RankingInput) (R
 		})
 	}
 
-	return RankingsDTO{
+	res := RankingsDTO{
 		Items:        items,
 		Total:        total,
 		Page:         page,
 		PageSize:     pageSize,
 		Period:       period,
 		Dataset:      DatasetModeSnapshot,
-		SnapshotDate: model.FormatDate(snap.SnapshotDate),
-	}, nil
+		SnapshotDate: snapDateStr,
+	}
+	if s.cache != nil && s.cacheTTL > 0 {
+		if raw, err := json.Marshal(res); err == nil {
+			_ = s.cache.Set(ctx, cacheKey, raw, s.cacheTTL)
+		}
+	}
+	return res, nil
 }
 
 func isAllowedAcademicField(field string) bool {

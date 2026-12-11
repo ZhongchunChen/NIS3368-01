@@ -22,16 +22,33 @@ const (
 
 // Config holds all runtime configuration for the backend service.
 type Config struct {
-	AppEnv   string
-	Timezone string
-	Location *time.Location
-	Server   ServerConfig
-	Security SecurityConfig
-	Log      LogConfig
-	MySQL    MySQLConfig
-	Redis    RedisConfig
-	JWT      JWTConfig
-	AI       AIConfig
+	AppEnv    string
+	Timezone  string
+	Location  *time.Location
+	Server    ServerConfig
+	Security  SecurityConfig
+	RateLimit RateLimitConfig
+	Quota     QuotaConfig
+	Cache     CacheConfig
+	Log       LogConfig
+	MySQL     MySQLConfig
+	Redis     RedisConfig
+	JWT       JWTConfig
+	AI        AIConfig
+}
+
+type RateLimitConfig struct {
+	GenerationPerMin int
+	AuthPerMin       int
+}
+
+type QuotaConfig struct {
+	Tier1Daily int
+	Tier2Daily int
+}
+
+type CacheConfig struct {
+	QueryTTL time.Duration
 }
 
 type ServerConfig struct {
@@ -202,6 +219,46 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("invalid AI_MAX_UPLOAD_MB %d: must be between 1 and 50", maxUploadMB)
 	}
 
+	genRateLimit, err := getInt("RATE_LIMIT_GENERATION_PER_MIN", 25)
+	if err != nil {
+		return Config{}, err
+	}
+	if genRateLimit < 1 {
+		return Config{}, fmt.Errorf("invalid RATE_LIMIT_GENERATION_PER_MIN %d: must be >= 1", genRateLimit)
+	}
+
+	authRateLimit, err := getInt("RATE_LIMIT_AUTH_PER_MIN", 30)
+	if err != nil {
+		return Config{}, err
+	}
+	if authRateLimit < 1 {
+		return Config{}, fmt.Errorf("invalid RATE_LIMIT_AUTH_PER_MIN %d: must be >= 1", authRateLimit)
+	}
+
+	quotaTier1, err := getInt("AI_QUOTA_TIER1_DAILY", 3)
+	if err != nil {
+		return Config{}, err
+	}
+	if quotaTier1 < 1 {
+		return Config{}, fmt.Errorf("invalid AI_QUOTA_TIER1_DAILY %d: must be >= 1", quotaTier1)
+	}
+
+	quotaTier2, err := getInt("AI_QUOTA_TIER2_DAILY", 10)
+	if err != nil {
+		return Config{}, err
+	}
+	if quotaTier2 < 1 {
+		return Config{}, fmt.Errorf("invalid AI_QUOTA_TIER2_DAILY %d: must be >= 1", quotaTier2)
+	}
+
+	queryCacheTTLSec, err := getInt("QUERY_CACHE_TTL_SECONDS", 60)
+	if err != nil {
+		return Config{}, err
+	}
+	if queryCacheTTLSec < 1 {
+		return Config{}, fmt.Errorf("invalid QUERY_CACHE_TTL_SECONDS %d: must be >= 1", queryCacheTTLSec)
+	}
+
 	jwtSecret := getStr("JWT_SECRET", "")
 	if jwtSecret == "" && appEnv != "production" {
 		jwtSecret = "dev-insecure-jwt-secret-change-me"
@@ -224,6 +281,17 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 			AllowedHosts:     allowedHosts,
 			AllowedOrigins:   allowedOrigins,
 			MaxJSONBodyBytes: DefaultMaxJSONBodyBytes,
+		},
+		RateLimit: RateLimitConfig{
+			GenerationPerMin: genRateLimit,
+			AuthPerMin:       authRateLimit,
+		},
+		Quota: QuotaConfig{
+			Tier1Daily: quotaTier1,
+			Tier2Daily: quotaTier2,
+		},
+		Cache: CacheConfig{
+			QueryTTL: time.Duration(queryCacheTTLSec) * time.Second,
 		},
 		Log: LogConfig{
 			Level: logLevel,

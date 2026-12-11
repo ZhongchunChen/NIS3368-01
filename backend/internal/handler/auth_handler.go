@@ -13,10 +13,11 @@ import (
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// AuthHandler serves account registration, login, logout, profile, password
-// change, soft-deletion, and admin status controls.
+// AuthHandler serves account registration, login, logout, profile, quota,
+// password change, soft-deletion, and admin status controls.
 type AuthHandler struct {
 	auth             *service.AuthService
+	quotas           *service.QuotaService
 	maxJSONBodyBytes int64
 }
 
@@ -25,6 +26,12 @@ func NewAuthHandler(auth *service.AuthService, maxJSONBodyBytes int64) *AuthHand
 		auth:             auth,
 		maxJSONBodyBytes: maxJSONBodyBytes,
 	}
+}
+
+// WithQuotaService attaches an optional QuotaService for GET /api/v1/users/me/quota.
+func (h *AuthHandler) WithQuotaService(quotas *service.QuotaService) *AuthHandler {
+	h.quotas = quotas
+	return h
 }
 
 type registerRequest struct {
@@ -171,6 +178,33 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		return
 	}
 	response.OK(c, profile)
+}
+
+// MeQuota serves GET /api/v1/users/me/quota.
+func (h *AuthHandler) MeQuota(c *gin.Context) {
+	if !ValidateAllowedParams(c) {
+		return
+	}
+	caller, ok := middleware.GetAuthUser(c)
+	if !ok {
+		response.Unauthorized(c, "authentication required")
+		return
+	}
+	if h.quotas == nil {
+		response.ServiceUnavailable(c, "quota service unavailable")
+		return
+	}
+	profile, err := h.auth.GetProfile(c.Request.Context(), caller.PublicID)
+	if err != nil {
+		handleAuthError(c, err)
+		return
+	}
+	status, err := h.quotas.Status(c.Request.Context(), caller.PublicID, profile.AIQuotaTier)
+	if err != nil {
+		response.ServiceUnavailable(c, "quota service unavailable")
+		return
+	}
+	response.OK(c, status)
 }
 
 // GetUser serves GET /api/v1/users/:public_id (protected by RequireSelfOrRole).

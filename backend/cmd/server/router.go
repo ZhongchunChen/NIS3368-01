@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
@@ -16,6 +18,7 @@ type RouterDeps struct {
 	ReadyChecks        map[string]handler.CheckFunc
 	SnapshotDateFn     handler.SnapshotDateFunc
 	Authenticator      middleware.TokenAuthenticator
+	RateLimiter        middleware.RateLimitStore
 	FilterHandler      *handler.FilterHandler
 	SchoolHandler      *handler.SchoolHandler
 	AdvisorHandler     *handler.AdvisorHandler
@@ -67,28 +70,32 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 		apiV1.GET("/publications", deps.PublicationHandler.ListPublications)
 		apiV1.GET("/stats/venues", deps.PublicationHandler.GetVenueStats)
 	}
+	sameOrigin := middleware.SameOrigin(cfg.Security.AllowedOrigins)
+
 	if deps.GenerationHandler != nil {
-		sameOrigin := middleware.SameOrigin(cfg.Security.AllowedOrigins)
-		apiV1.POST("/matches", sameOrigin, deps.GenerationHandler.Match)
-		apiV1.POST("/drafts", sameOrigin, deps.GenerationHandler.CreateDraft)
+		genRateLimit := middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute)
+		apiV1.POST("/matches", sameOrigin, genRateLimit, deps.GenerationHandler.Match)
+		apiV1.POST("/drafts", sameOrigin, genRateLimit, deps.GenerationHandler.CreateDraft)
 	}
 	if deps.AuthHandler != nil {
+		authRateLimit := middleware.RateLimit(deps.RateLimiter, "auth", cfg.RateLimit.AuthPerMin, time.Minute)
 		authGroup := apiV1.Group("/auth")
-		authGroup.POST("/register", deps.AuthHandler.Register)
-		authGroup.POST("/login", deps.AuthHandler.Login)
+		authGroup.POST("/register", sameOrigin, authRateLimit, deps.AuthHandler.Register)
+		authGroup.POST("/login", sameOrigin, authRateLimit, deps.AuthHandler.Login)
 
 		if deps.Authenticator != nil {
 			requireAuth := middleware.Authenticate(deps.Authenticator)
-			authGroup.POST("/logout", requireAuth, deps.AuthHandler.Logout)
-			authGroup.POST("/change-password", requireAuth, deps.AuthHandler.ChangePassword)
+			authGroup.POST("/logout", sameOrigin, requireAuth, deps.AuthHandler.Logout)
+			authGroup.POST("/change-password", sameOrigin, requireAuth, deps.AuthHandler.ChangePassword)
 
 			usersGroup := apiV1.Group("/users", requireAuth)
 			usersGroup.GET("/me", deps.AuthHandler.Me)
-			usersGroup.DELETE("/me", deps.AuthHandler.DeleteMe)
+			usersGroup.GET("/me/quota", deps.AuthHandler.MeQuota)
+			usersGroup.DELETE("/me", sameOrigin, deps.AuthHandler.DeleteMe)
 			usersGroup.GET("/:public_id", middleware.RequireSelfOrRole("public_id", model.UserRoleAdmin), deps.AuthHandler.GetUser)
 
 			adminGroup := apiV1.Group("/admin", requireAuth, middleware.RequireRole(model.UserRoleAdmin))
-			adminGroup.POST("/users/:public_id/status", deps.AuthHandler.AdminUpdateUserStatus)
+			adminGroup.POST("/users/:public_id/status", sameOrigin, deps.AuthHandler.AdminUpdateUserStatus)
 		}
 	}
 

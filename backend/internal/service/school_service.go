@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -87,6 +88,8 @@ type SchoolListInput struct {
 type SchoolService struct {
 	snapshots *SnapshotService
 	schools   SchoolStore
+	cache     repository.QueryCache
+	cacheTTL  time.Duration
 }
 
 func NewSchoolService(snapshots *SnapshotService, schools SchoolStore) *SchoolService {
@@ -96,11 +99,29 @@ func NewSchoolService(snapshots *SnapshotService, schools SchoolStore) *SchoolSe
 	}
 }
 
+// WithCache attaches an optional snapshot-aware Redis query cache.
+func (s *SchoolService) WithCache(cache repository.QueryCache, ttl time.Duration) *SchoolService {
+	s.cache = cache
+	s.cacheTTL = ttl
+	return s
+}
+
 // GetFilters builds the frontend filter dictionary for the resolved snapshot.
 func (s *SchoolService) GetFilters(ctx context.Context, rawSnapshotDate string) (FiltersDTO, error) {
 	snap, err := s.snapshots.ResolveSnapshot(ctx, rawSnapshotDate)
 	if err != nil {
 		return FiltersDTO{}, err
+	}
+
+	snapDateStr := model.FormatDate(snap.SnapshotDate)
+	cacheKey := repository.BuildSnapshotCacheKey("filters", snapDateStr, nil)
+	if s.cache != nil {
+		if raw, hit, err := s.cache.Get(ctx, cacheKey); err == nil && hit {
+			var cached FiltersDTO
+			if err := json.Unmarshal(raw, &cached); err == nil {
+				return cached, nil
+			}
+		}
 	}
 
 	rawNames, err := s.schools.ListAllSchoolNames(ctx, snap.SnapshotDate)
@@ -132,7 +153,7 @@ func (s *SchoolService) GetFilters(ctx context.Context, rawSnapshotDate string) 
 		recentFrom = firstYear
 	}
 
-	return FiltersDTO{
+	dto := FiltersDTO{
 		Schools:  schoolNames,
 		Colleges: []string{},
 		Majors:   []string{model.DefaultSnapshotMajor},
@@ -143,8 +164,14 @@ func (s *SchoolService) GetFilters(ctx context.Context, rawSnapshotDate string) 
 			{ID: "recent", Label: fmt.Sprintf("%d–%d", recentFrom, lastYear)},
 		},
 		Dataset:      DatasetModeSnapshot,
-		SnapshotDate: model.FormatDate(snap.SnapshotDate),
-	}, nil
+		SnapshotDate: snapDateStr,
+	}
+	if s.cache != nil && s.cacheTTL > 0 {
+		if raw, err := json.Marshal(dto); err == nil {
+			_ = s.cache.Set(ctx, cacheKey, raw, s.cacheTTL)
+		}
+	}
+	return dto, nil
 }
 
 // ListSchools queries schools bound to the resolved snapshot.

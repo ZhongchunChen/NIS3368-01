@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -82,18 +83,22 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	publicationRepo := repository.NewPublicationRepository(db)
 	userRepo := repository.NewUserRepository(db)
 	authStateStore := repository.NewRedisAuthStateStore(redisClient)
+	rateLimiter := repository.NewRedisRateLimiter(redisClient)
+	quotaStore := repository.NewRedisQuotaStore(redisClient)
+	queryCache := repository.NewRedisQueryCache(redisClient)
 	jwtMgr, err := service.NewJWTManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL)
 	if err != nil {
 		t.Fatalf("NewJWTManager: %v", err)
 	}
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
-	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo)
-	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo)
-	rankingSvc := service.NewRankingService(snapshotSvc, publicationRepo, facultyRepo)
+	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
+	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
+	rankingSvc := service.NewRankingService(snapshotSvc, publicationRepo, facultyRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
 	publicationSvc := service.NewPublicationService(snapshotSvc, publicationRepo)
 	matchSvc := service.NewMatchService(snapshotSvc, publicationRepo, facultyRepo)
 	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo)
 	authSvc := service.NewAuthService(userRepo, authStateStore, jwtMgr, cfg.Location, zap.NewNop())
+	quotaSvc := service.NewQuotaService(quotaStore, cfg.Location, cfg.Quota.Tier1Daily, cfg.Quota.Tier2Daily)
 
 	r := newRouter(cfg, zap.NewNop(), RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -102,13 +107,14 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		},
 		SnapshotDateFn:     snapshotSvc.LatestSnapshotDate,
 		Authenticator:      authSvc,
+		RateLimiter:        rateLimiter,
 		FilterHandler:      handler.NewFilterHandler(schoolSvc),
 		SchoolHandler:      handler.NewSchoolHandler(snapshotSvc, schoolSvc),
 		AdvisorHandler:     handler.NewAdvisorHandler(facultySvc),
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 		GenerationHandler:  handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes),
-		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes),
+		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc),
 	})
 
 	doGet := func(target string) *httptest.ResponseRecorder {
@@ -541,24 +547,43 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		}
 	})
 
-	t.Run("POST /api/v1/auth/register and /login against mock MySQL with cleanup", func(t *testing.T) {
-		testEmail := "test-commit8-user@example.test"
+	t.Run("POST /api/v1/auth/register and /login enforce SameOrigin and clean up only created users", func(t *testing.T) {
+		testEmail := fmt.Sprintf("test-commit8-%d@example.test", time.Now().UnixNano())
+		var createdPublicIDs []string
 		defer func() {
-			_ = db.Unscoped().Where("email = ?", testEmail).Delete(&model.User{}).Error
+			for _, id := range createdPublicIDs {
+				_ = authStateStore.DeleteUserAuthState(context.Background(), id)
+			}
+			if len(createdPublicIDs) > 0 {
+				_ = db.Unscoped().Where("public_id IN ?", createdPublicIDs).Delete(&model.User{}).Error
+			} else {
+				_ = db.Unscoped().Where("email = ?", testEmail).Delete(&model.User{}).Error
+			}
 		}()
-		_ = db.Unscoped().Where("email = ?", testEmail).Delete(&model.User{}).Error
 
-		doAuthPost := func(path, body string) *httptest.ResponseRecorder {
+		doAuthPost := func(path, body, origin string) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 			req.Host = "127.0.0.1:8080"
+			req.RemoteAddr = "127.0.0.1:41001"
+			if origin != "" {
+				req.Header.Set("Origin", origin)
+			}
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 			return rec
 		}
 
-		// Register succeeds (201) and hides internal ID/password_hash
-		rec := doAuthPost("/api/v1/auth/register", `{"email":"`+testEmail+`","password":"TestPassword123!","nickname":"Commit8 Tester"}`)
+		// Cross-origin / missing Origin on auth write routes must be rejected with 403 invalid_origin
+		if got := doAuthPost("/api/v1/auth/register", `{"email":"`+testEmail+`","password":"TestPassword123!"}`, "https://evil.example").Code; got != http.StatusForbidden {
+			t.Fatalf("cross-origin register status = %d, want 403", got)
+		}
+		if got := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`, "").Code; got != http.StatusForbidden {
+			t.Fatalf("missing-origin login status = %d, want 403", got)
+		}
+
+		// Register succeeds (201) with same-origin header
+		rec := doAuthPost("/api/v1/auth/register", `{"email":"`+testEmail+`","password":"TestPassword123!","nickname":"Commit8 Tester"}`, "http://127.0.0.1:8080")
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("register status = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
 		}
@@ -568,18 +593,19 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &regRes); err != nil {
 			t.Fatalf("unmarshal register: %v", err)
 		}
+		createdPublicIDs = append(createdPublicIDs, regRes.Data.User.PublicID)
 		if len(regRes.Data.User.PublicID) != 36 || regRes.Data.AccessToken == "" {
 			t.Fatalf("unexpected register payload: %+v", regRes.Data)
 		}
 
 		// Duplicate registration returns 409
-		recDup := doAuthPost("/api/v1/auth/register", `{"email":"`+testEmail+`","password":"TestPassword123!"}`)
+		recDup := doAuthPost("/api/v1/auth/register", `{"email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
 		if recDup.Code != http.StatusConflict {
 			t.Errorf("duplicate register status = %d, want 409", recDup.Code)
 		}
 
 		// Login succeeds (200), verifies JWT claims, and updates last_login_at
-		recLogin := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`)
+		recLogin := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
 		if recLogin.Code != http.StatusOK {
 			t.Fatalf("login status = %d, want 200 (body=%s)", recLogin.Code, recLogin.Body.String())
 		}
@@ -598,41 +624,45 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		}
 
 		// Blocking account causes login to return 403 forbidden
-		if err := db.Model(&model.User{}).Where("email = ?", testEmail).Update("status", model.UserStatusBlocked).Error; err != nil {
+		if err := db.Model(&model.User{}).Where("public_id = ?", regRes.Data.User.PublicID).Update("status", model.UserStatusBlocked).Error; err != nil {
 			t.Fatalf("block test user: %v", err)
 		}
-		recBlocked := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`)
+		recBlocked := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
 		if recBlocked.Code != http.StatusForbidden {
 			t.Errorf("blocked user login status = %d, want 403", recBlocked.Code)
 		}
 
 		// Soft-deleting account causes login to return 401 unauthorized
-		if err := db.Where("email = ?", testEmail).Delete(&model.User{}).Error; err != nil {
+		if err := db.Where("public_id = ?", regRes.Data.User.PublicID).Delete(&model.User{}).Error; err != nil {
 			t.Fatalf("soft delete test user: %v", err)
 		}
-		recDeleted := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`)
+		recDeleted := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
 		if recDeleted.Code != http.StatusUnauthorized {
 			t.Errorf("soft-deleted user login status = %d, want 401", recDeleted.Code)
 		}
 	})
 
-	t.Run("Redis JWT blacklist, token_version change-password, RBAC, and transactional soft-delete", func(t *testing.T) {
-		emailA := "test-commit9-a@example.test"
-		emailB := "test-commit9-b@example.test"
-		cleanup := func() {
-			var pubIDs []string
-			_ = db.Unscoped().Model(&model.User{}).Where("email IN ? OR email LIKE ?", []string{emailA, emailB}, "del.%@deleted.invalid").Pluck("public_id", &pubIDs).Error
-			for _, id := range pubIDs {
+	t.Run("Redis monotonic revocation, RBAC, transactional soft-delete, quota, and rate limit", func(t *testing.T) {
+		nonce := time.Now().UnixNano()
+		emailA := fmt.Sprintf("test-commit9-a-%d@example.test", nonce)
+		emailB := fmt.Sprintf("test-commit9-b-%d@example.test", nonce)
+		var createdPublicIDs []string
+		defer func() {
+			for _, id := range createdPublicIDs {
 				_ = authStateStore.DeleteUserAuthState(context.Background(), id)
 			}
-			_ = db.Unscoped().Where("email IN ? OR email LIKE ?", []string{emailA, emailB}, "del.%@deleted.invalid").Delete(&model.User{}).Error
-		}
-		cleanup()
-		defer cleanup()
+			if len(createdPublicIDs) > 0 {
+				_ = db.Unscoped().Where("public_id IN ?", createdPublicIDs).Delete(&model.User{}).Error
+			}
+		}()
 
 		doReq := func(method, path, body, token string) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(method, path, strings.NewReader(body))
 			req.Host = "127.0.0.1:8080"
+			req.RemoteAddr = "127.0.0.1:41002"
+			if method != http.MethodGet {
+				req.Header.Set("Origin", "http://127.0.0.1:8080")
+			}
 			if body != "" {
 				req.Header.Set("Content-Type", "application/json")
 			}
@@ -661,11 +691,17 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		}
 		_ = json.Unmarshal(recA.Body.Bytes(), &authA)
 		_ = json.Unmarshal(recB.Body.Bytes(), &authB)
+		createdPublicIDs = append(createdPublicIDs, authA.Data.User.PublicID, authB.Data.User.PublicID)
 
-		// /users/me succeeds for A
+		// /users/me and /users/me/quota succeed for A
 		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusOK {
 			t.Fatalf("/users/me status = %d, want 200", got)
 		}
+		recQuota := doReq(http.MethodGet, "/api/v1/users/me/quota", "", authA.Data.AccessToken)
+		if recQuota.Code != http.StatusOK || !strings.Contains(recQuota.Body.String(), `"limit":3`) {
+			t.Fatalf("/users/me/quota unexpected: status=%d body=%s", recQuota.Code, recQuota.Body.String())
+		}
+
 		// Horizontal & vertical escalation blocked (403)
 		if got := doReq(http.MethodGet, "/api/v1/users/"+authB.Data.User.PublicID, "", authA.Data.AccessToken).Code; got != http.StatusForbidden {
 			t.Errorf("horizontal escalation status = %d, want 403", got)
@@ -682,12 +718,18 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 			t.Errorf("logged-out token status = %d, want 401", got)
 		}
 
-		// Change password increments token_version + invalidates Redis cache -> prior token returns 401
+		// Change password increments token_version + writes monotonically to Redis
 		if got := doReq(http.MethodPost, "/api/v1/auth/change-password", `{"currentPassword":"PasswordB123!","newPassword":"NewPasswordB456!"}`, authB.Data.AccessToken).Code; got != http.StatusOK {
 			t.Fatalf("change-password status = %d, want 200", got)
 		}
+		// Attempt a stale cache fill with tv=1 against live Redis -> monotonic Lua script rejects it
+		_ = authStateStore.SetUserAuthState(context.Background(), authB.Data.User.PublicID, repository.CachedUserAuthState{
+			Status:       model.UserStatusActive,
+			TokenVersion: 1,
+			Role:         model.UserRoleStudent,
+		}, 5*time.Minute)
 		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authB.Data.AccessToken).Code; got != http.StatusUnauthorized {
-			t.Errorf("pre-change-password token status = %d, want 401", got)
+			t.Errorf("pre-change-password token after stale Redis fill status = %d, want 401", got)
 		}
 
 		// Login with new password -> DELETE /users/me -> re-register same email succeeds
@@ -706,8 +748,39 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		if got := doReq(http.MethodGet, "/api/v1/users/me", "", loginB.Data.AccessToken).Code; got != http.StatusUnauthorized {
 			t.Errorf("deleted user token status = %d, want 401", got)
 		}
-		if got := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"`+emailB+`","password":"ReRegistered123!"}`, "").Code; got != http.StatusCreated {
-			t.Errorf("re-registering soft-deleted email status = %d, want 201", got)
+		recReReg := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"`+emailB+`","password":"ReRegistered123!"}`, "")
+		if recReReg.Code != http.StatusCreated {
+			t.Fatalf("re-registering soft-deleted email status = %d, want 201", recReReg.Code)
+		}
+		var reRegRes struct {
+			Data service.AuthResultDTO `json:"data"`
+		}
+		_ = json.Unmarshal(recReReg.Body.Bytes(), &reRegRes)
+		createdPublicIDs = append(createdPublicIDs, reRegRes.Data.User.PublicID)
+
+		// Live Redis rate limiter verification (isolated test key)
+		rlKey := fmt.Sprintf("test-rl-%d", nonce)
+		defer func() {
+			_ = redisClient.Del(context.Background(), "jiaoliu:ratelimit:"+rlKey).Err()
+		}()
+		ok1, _, _, err := rateLimiter.Allow(context.Background(), rlKey, 2, 10*time.Second)
+		ok2, _, _, _ := rateLimiter.Allow(context.Background(), rlKey, 2, 10*time.Second)
+		ok3, _, _, _ := rateLimiter.Allow(context.Background(), rlKey, 2, 10*time.Second)
+		if err != nil || !ok1 || !ok2 || ok3 {
+			t.Errorf("RedisRateLimiter Allow sequence = (%v, %v, %v, err=%v), want (true, true, false, nil)", ok1, ok2, ok3, err)
+		}
+
+		// Live Redis daily quota Consume + Refund verification
+		stConsume, err := quotaSvc.Consume(context.Background(), authA.Data.User.PublicID, model.AIQuotaTierBasic)
+		if err != nil || stConsume.Used != 1 || stConsume.Remaining != 2 {
+			t.Errorf("live quota Consume = (%+v, %v), want used=1 remaining=2", stConsume, err)
+		}
+		if err := quotaSvc.Refund(context.Background(), authA.Data.User.PublicID); err != nil {
+			t.Errorf("live quota Refund err = %v", err)
+		}
+		stAfter, err := quotaSvc.Status(context.Background(), authA.Data.User.PublicID, model.AIQuotaTierBasic)
+		if err != nil || stAfter.Used != 0 || stAfter.Remaining != 3 {
+			t.Errorf("live quota after Refund = (%+v, %v), want used=0 remaining=3", stAfter, err)
 		}
 	})
 }

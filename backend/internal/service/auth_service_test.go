@@ -73,37 +73,37 @@ func (f *fakeUserStore) UpdateLastLogin(ctx context.Context, publicID string, lo
 	return nil
 }
 
-func (f *fakeUserStore) UpdatePasswordAndBumpVersion(ctx context.Context, publicID, newPasswordHash string) (uint32, error) {
+func (f *fakeUserStore) UpdatePasswordAndBumpVersion(ctx context.Context, publicID, newPasswordHash string) (repository.CachedUserAuthState, error) {
 	u, ok := f.byPublicID[publicID]
 	if !ok || u.DeletedAt.Valid {
-		return 0, repository.ErrNotFound
+		return repository.CachedUserAuthState{}, repository.ErrNotFound
 	}
 	u.PasswordHash = newPasswordHash
 	u.TokenVersion++
-	return u.TokenVersion, nil
+	return repository.CachedUserAuthState{Status: u.Status, TokenVersion: u.TokenVersion, Role: u.Role}, nil
 }
 
-func (f *fakeUserStore) SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (uint32, error) {
+func (f *fakeUserStore) SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (repository.CachedUserAuthState, error) {
 	u, ok := f.byPublicID[publicID]
 	if !ok || u.DeletedAt.Valid {
-		return 0, repository.ErrNotFound
+		return repository.CachedUserAuthState{}, repository.ErrNotFound
 	}
 	u.Status = status
 	u.TokenVersion++
-	return u.TokenVersion, nil
+	return repository.CachedUserAuthState{Status: u.Status, TokenVersion: u.TokenVersion, Role: u.Role}, nil
 }
 
-func (f *fakeUserStore) SoftDeleteAndRewriteEmail(ctx context.Context, publicID string, now time.Time) error {
+func (f *fakeUserStore) SoftDeleteAndRewriteEmail(ctx context.Context, publicID string, now time.Time) (uint32, error) {
 	u, ok := f.byPublicID[publicID]
 	if !ok || u.DeletedAt.Valid {
-		return repository.ErrNotFound
+		return 0, repository.ErrNotFound
 	}
 	delete(f.byEmail, u.Email)
 	u.Email = fmt.Sprintf("del.%d.%s@deleted.invalid", now.Unix(), u.PublicID)
 	u.DeletedAt = gorm.DeletedAt{Time: now, Valid: true}
 	u.TokenVersion++
 	f.byEmail[u.Email] = u
-	return nil
+	return u.TokenVersion, nil
 }
 
 type fakeAuthStateStore struct {
@@ -133,6 +133,10 @@ func (f *fakeAuthStateStore) GetUserAuthState(ctx context.Context, publicID stri
 }
 
 func (f *fakeAuthStateStore) SetUserAuthState(ctx context.Context, publicID string, state repository.CachedUserAuthState, ttl time.Duration) error {
+	// Mirror Redis monotonic Lua script: never overwrite a newer token_version with a stale one.
+	if cur, ok := f.userState[publicID]; ok && cur.TokenVersion > state.TokenVersion {
+		return nil
+	}
 	f.userState[publicID] = state
 	return nil
 }
@@ -295,5 +299,58 @@ func TestAuthService_LifecycleRevocationAndAuditLogs(t *testing.T) {
 				t.Fatalf("sensitive credential leaked in audit log field %s: %s", field.Key, field.String)
 			}
 		}
+	}
+}
+
+func TestAuthService_StaleCacheFillCannotOverwriteRevocation(t *testing.T) {
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	store := newFakeUserStore()
+	state := newFakeAuthStateStore()
+	mgr, _ := NewJWTManager("test-secret-key", "jiaoliu-test", 2*time.Hour)
+	svc := NewAuthService(store, state, mgr, loc, nil)
+	svc.bcryptCost = bcrypt.MinCost
+	ctx := context.Background()
+
+	reg, err := svc.Register(ctx, RegisterInput{Email: "race@example.test", Password: "InitialPassword1!"})
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	pubID := reg.User.PublicID
+
+	// Password change bumps token_version 1 -> 2 and writes monotonically to Redis.
+	if err := svc.ChangePassword(ctx, pubID, "InitialPassword1!", "UpdatedPassword2!"); err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+
+	// Simulate a concurrent cache-miss fill trying to write stale version 1 back.
+	_ = state.SetUserAuthState(ctx, pubID, repository.CachedUserAuthState{
+		Status:       model.UserStatusActive,
+		TokenVersion: 1,
+		Role:         model.UserRoleStudent,
+	}, 5*time.Minute)
+
+	// Old token (tv=1) MUST still be rejected immediately.
+	if _, err := svc.AuthenticateToken(ctx, reg.AccessToken); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("stale cache fill bypassed password revocation! err = %v, want ErrTokenRevoked", err)
+	}
+
+	// Admin ban bumps token_version 2 -> 3 with Status=Blocked.
+	login2, err := svc.Login(ctx, LoginInput{Email: "race@example.test", Password: "UpdatedPassword2!"})
+	if err != nil {
+		t.Fatalf("Login after password change: %v", err)
+	}
+	if err := svc.SetUserStatus(ctx, "admin-id", pubID, model.UserStatusBlocked); err != nil {
+		t.Fatalf("SetUserStatus(blocked): %v", err)
+	}
+
+	// Simulate a concurrent cache-miss fill trying to write stale active version 2 back.
+	_ = state.SetUserAuthState(ctx, pubID, repository.CachedUserAuthState{
+		Status:       model.UserStatusActive,
+		TokenVersion: 2,
+		Role:         model.UserRoleStudent,
+	}, 5*time.Minute)
+
+	if _, err := svc.AuthenticateToken(ctx, login2.AccessToken); !errors.Is(err, ErrAccountBlocked) {
+		t.Fatalf("stale cache fill bypassed account ban! err = %v, want ErrAccountBlocked", err)
 	}
 }
