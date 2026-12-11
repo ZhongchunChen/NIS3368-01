@@ -21,7 +21,10 @@ type QuotaStore interface {
 }
 
 // QuotaStatus reports a user's daily AI usage and reset window in Asia/Shanghai.
+// Key records the exact Redis key consumed so Refund targets the same day even
+// if an upstream failure occurs after Shanghai midnight.
 type QuotaStatus struct {
+	Key       string `json:"-"`
 	Date      string `json:"date"`
 	Tier      uint8  `json:"tier"`
 	Limit     int    `json:"limit"`
@@ -85,6 +88,7 @@ func (s *QuotaService) Consume(ctx context.Context, publicID string, tier uint8)
 		remaining = 0
 	}
 	status := QuotaStatus{
+		Key:       key,
 		Date:      dateStr,
 		Tier:      tier,
 		Limit:     limit,
@@ -98,11 +102,13 @@ func (s *QuotaService) Consume(ctx context.Context, publicID string, tier uint8)
 	return status, nil
 }
 
-// Refund returns 1 consumed quota unit on immediate upstream AI failure.
-func (s *QuotaService) Refund(ctx context.Context, publicID string) error {
-	now := s.nowFn().In(s.loc)
-	dateStr, _, _ := s.dayWindow(now)
-	return s.store.RefundQuota(ctx, quotaKey(dateStr, publicID))
+// Refund returns 1 consumed quota unit using the exact key recorded by Consume,
+// ensuring refunds across Asia/Shanghai midnight still credit the consumed day.
+func (s *QuotaService) Refund(ctx context.Context, consumed QuotaStatus) error {
+	if consumed.Key == "" {
+		return ErrInvalidParameter
+	}
+	return s.store.RefundQuota(ctx, consumed.Key)
 }
 
 // Status returns the caller's current daily AI quota usage without consuming a unit.
@@ -119,6 +125,7 @@ func (s *QuotaService) Status(ctx context.Context, publicID string, tier uint8) 
 		remaining = 0
 	}
 	return QuotaStatus{
+		Key:       quotaKey(dateStr, publicID),
 		Date:      dateStr,
 		Tier:      tier,
 		Limit:     limit,

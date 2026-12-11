@@ -775,7 +775,7 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		if err != nil || stConsume.Used != 1 || stConsume.Remaining != 2 {
 			t.Errorf("live quota Consume = (%+v, %v), want used=1 remaining=2", stConsume, err)
 		}
-		if err := quotaSvc.Refund(context.Background(), authA.Data.User.PublicID); err != nil {
+		if err := quotaSvc.Refund(context.Background(), stConsume); err != nil {
 			t.Errorf("live quota Refund err = %v", err)
 		}
 		stAfter, err := quotaSvc.Status(context.Background(), authA.Data.User.PublicID, model.AIQuotaTierBasic)

@@ -64,6 +64,7 @@ type ServerConfig struct {
 type SecurityConfig struct {
 	AllowedHosts     []string
 	AllowedOrigins   []string
+	TrustedProxies   []string
 	MaxJSONBodyBytes int64
 }
 
@@ -164,6 +165,15 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		allowedOrigins = []string{
 			"http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
 			"http://" + net.JoinHostPort("localhost", strconv.Itoa(port)),
+		}
+	}
+
+	trustedProxies := parseCSVLower(getStr("TRUSTED_PROXIES", ""))
+	for _, entry := range trustedProxies {
+		if net.ParseIP(entry) == nil {
+			if _, _, err := net.ParseCIDR(entry); err != nil {
+				return Config{}, fmt.Errorf("invalid TRUSTED_PROXIES entry %q: must be an IP or CIDR", entry)
+			}
 		}
 	}
 
@@ -280,6 +290,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		Security: SecurityConfig{
 			AllowedHosts:     allowedHosts,
 			AllowedOrigins:   allowedOrigins,
+			TrustedProxies:   trustedProxies,
 			MaxJSONBodyBytes: DefaultMaxJSONBodyBytes,
 		},
 		RateLimit: RateLimitConfig{

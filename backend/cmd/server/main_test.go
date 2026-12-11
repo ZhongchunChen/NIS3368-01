@@ -1,16 +1,32 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
 )
+
+type countingRateLimitStore struct {
+	counts map[string]int
+}
+
+func (c *countingRateLimitStore) Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, int, time.Duration, error) {
+	c.counts[key]++
+	if c.counts[key] > limit {
+		return false, 0, window, nil
+	}
+	return true, limit - c.counts[key], window, nil
+}
 
 func TestRouter_HealthSecurityAndErrors(t *testing.T) {
 	cfg, err := config.LoadFromEnv(func(key string) (string, bool) {
@@ -126,4 +142,47 @@ func TestRouter_HealthSecurityAndErrors(t *testing.T) {
 			t.Errorf("request_id mismatch between header and body")
 		}
 	})
+}
+
+func TestRouter_SpoofedXForwardedForCannotBypassRateLimit(t *testing.T) {
+	cfg, err := config.LoadFromEnv(func(key string) (string, bool) {
+		switch key {
+		case "APP_ENV":
+			return "test", true
+		case "RATE_LIMIT_GENERATION_PER_MIN":
+			return "2", true
+		default:
+			return "", false
+		}
+	})
+	if err != nil {
+		t.Fatalf("LoadFromEnv: %v", err)
+	}
+
+	rlStore := &countingRateLimitStore{counts: make(map[string]int)}
+	genH := handler.NewGenerationHandler(nil, nil, cfg.Security.MaxJSONBodyBytes)
+	r := newRouter(cfg, zap.NewNop(), RouterDeps{
+		RateLimiter:       rlStore,
+		GenerationHandler: genH,
+	})
+
+	spoofedIPs := []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"}
+	for i, xff := range spoofedIPs {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/matches", strings.NewReader(`{}`))
+		req.Host = "127.0.0.1:8080"
+		req.RemoteAddr = "203.0.113.55:44321"
+		req.Header.Set("Origin", "http://127.0.0.1:8080")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", xff)
+
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		if i < 2 && rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("request %d unexpectedly rate-limited", i+1)
+		}
+		if i == 2 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("request 3 with rotated X-Forwarded-For=%s bypassed rate limit: status=%d, want 429", xff, rec.Code)
+		}
+	}
 }

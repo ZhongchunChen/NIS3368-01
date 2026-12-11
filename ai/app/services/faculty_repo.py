@@ -1,0 +1,253 @@
+"""Read-only MySQL repository for loading faculty profiles, evidence, and DBLP papers."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+from typing import Protocol
+
+from app.config import Settings
+
+
+@dataclass(frozen=True)
+class PaperRef:
+    dblp_key: str
+    title: str
+    year: int
+    venue: str
+
+
+@dataclass(frozen=True)
+class FacultyDocument:
+    snapshot_date: str
+    faculty_id: str
+    school_key: str
+    school_name_en: str
+    name: str
+    title: str
+    role_group: str
+    topics: tuple[str, ...] = ()
+    statements: tuple[str, ...] = ()
+    papers: tuple[PaperRef, ...] = ()
+
+
+class FacultyReadRepository(Protocol):
+    def resolve_snapshot_date(self, raw_date: str | None = None) -> str: ...
+    def load_snapshot_documents(self, snapshot_date: str) -> list[FacultyDocument]: ...
+    def load_faculty_documents(self, snapshot_date: str, faculty_ids: list[str]) -> dict[str, FacultyDocument]: ...
+
+
+def build_embedding_text(doc: FacultyDocument) -> str:
+    """Build deterministic, bounded text used to embed a faculty profile."""
+    parts = [
+        f"Advisor: {doc.name}",
+        f"School: {doc.school_name_en}",
+        f"Title: {doc.title}",
+    ]
+    if doc.topics:
+        parts.append("Research topics: " + "; ".join(doc.topics[:20]))
+    if doc.statements:
+        parts.append("Research summary: " + " ".join(doc.statements[:3])[:1500])
+    if doc.papers:
+        paper_lines = [f"{p.title} ({p.venue} {p.year})" for p in doc.papers[:10]]
+        parts.append("Recent DBLP papers: " + "; ".join(paper_lines))
+    return "\n".join(parts)[:4000]
+
+
+def compute_content_hash(text: str) -> str:
+    """Compute SHA-256 fingerprint in memory (no MySQL content_hash column required)."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class MySQLFacultyRepository:
+    """Read-only PyMySQL loader strictly aligned with database/schema.sql."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    def _connect(self):
+        import pymysql  # type: ignore
+        import pymysql.cursors  # type: ignore
+
+        conn = pymysql.connect(
+            host=self._settings.mysql_host,
+            port=self._settings.mysql_port,
+            user=self._settings.mysql_user,
+            password=self._settings.mysql_password,
+            database=self._settings.mysql_database,
+            charset="utf8mb4",
+            cursorclass=pymysql.cursors.DictCursor,
+            connect_timeout=5,
+            read_timeout=15,
+            autocommit=True,
+        )
+        with conn.cursor() as cur:
+            cur.execute("SET SESSION time_zone = '+08:00'")
+        return conn
+
+    def resolve_snapshot_date(self, raw_date: str | None = None) -> str:
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                if raw_date:
+                    cur.execute(
+                        "SELECT DATE_FORMAT(snapshot_date, '%%Y-%%m-%%d') AS d "
+                        "FROM faculty_snapshots WHERE snapshot_date = %s",
+                        (raw_date,),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT DATE_FORMAT(snapshot_date, '%%Y-%%m-%%d') AS d "
+                        "FROM faculty_snapshots ORDER BY snapshot_date DESC LIMIT 1"
+                    )
+                row = cur.fetchone()
+                if not row or not row["d"]:
+                    raise LookupError(f"snapshot not found: {raw_date or 'latest'}")
+                return str(row["d"])
+        finally:
+            conn.close()
+
+    def load_snapshot_documents(self, snapshot_date: str) -> list[FacultyDocument]:
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT f.faculty_id, f.school_key, s.name_en AS school_name_en, "
+                    "f.name, f.title, f.role_group "
+                    "FROM faculty AS f "
+                    "JOIN schools AS s ON s.snapshot_date = f.snapshot_date AND s.school_key = f.school_key "
+                    "WHERE f.snapshot_date = %s "
+                    "ORDER BY f.faculty_id ASC",
+                    (snapshot_date,),
+                )
+                faculty_rows = cur.fetchall()
+                if not faculty_rows:
+                    return []
+
+                cur.execute(
+                    "SELECT faculty_id, evidence_kind, evidence_text "
+                    "FROM faculty_research_evidence "
+                    "WHERE snapshot_date = %s "
+                    "ORDER BY faculty_id ASC, evidence_kind ASC, source_position ASC",
+                    (snapshot_date,),
+                )
+                evidence_rows = cur.fetchall()
+
+                cur.execute(
+                    "SELECT fp.faculty_id, p.dblp_key, p.title, p.publication_year, p.venue "
+                    "FROM faculty_publications AS fp "
+                    "JOIN publications AS p ON p.snapshot_date = fp.snapshot_date AND p.dblp_key = fp.dblp_key "
+                    "WHERE fp.snapshot_date = %s "
+                    "ORDER BY fp.faculty_id ASC, p.publication_year DESC, p.dblp_key ASC",
+                    (snapshot_date,),
+                )
+                pub_rows = cur.fetchall()
+
+            return _assemble_documents(snapshot_date, faculty_rows, evidence_rows, pub_rows)
+        finally:
+            conn.close()
+
+    def load_faculty_documents(self, snapshot_date: str, faculty_ids: list[str]) -> dict[str, FacultyDocument]:
+        deduped = list(dict.fromkeys(fid for fid in faculty_ids if fid))
+        if not deduped:
+            return {}
+        placeholders = ", ".join(["%s"] * len(deduped))
+        params = (snapshot_date, *deduped)
+
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT f.faculty_id, f.school_key, s.name_en AS school_name_en, "
+                    "f.name, f.title, f.role_group "
+                    "FROM faculty AS f "
+                    "JOIN schools AS s ON s.snapshot_date = f.snapshot_date AND s.school_key = f.school_key "
+                    f"WHERE f.snapshot_date = %s AND f.faculty_id IN ({placeholders})",
+                    params,
+                )
+                faculty_rows = cur.fetchall()
+                if not faculty_rows:
+                    return {}
+
+                cur.execute(
+                    "SELECT faculty_id, evidence_kind, evidence_text "
+                    "FROM faculty_research_evidence "
+                    f"WHERE snapshot_date = %s AND faculty_id IN ({placeholders}) "
+                    "ORDER BY faculty_id ASC, evidence_kind ASC, source_position ASC",
+                    params,
+                )
+                evidence_rows = cur.fetchall()
+
+                cur.execute(
+                    "SELECT fp.faculty_id, p.dblp_key, p.title, p.publication_year, p.venue "
+                    "FROM faculty_publications AS fp "
+                    "JOIN publications AS p ON p.snapshot_date = fp.snapshot_date AND p.dblp_key = fp.dblp_key "
+                    f"WHERE fp.snapshot_date = %s AND fp.faculty_id IN ({placeholders}) "
+                    "ORDER BY fp.faculty_id ASC, p.publication_year DESC, p.dblp_key ASC",
+                    params,
+                )
+                pub_rows = cur.fetchall()
+
+            docs = _assemble_documents(snapshot_date, faculty_rows, evidence_rows, pub_rows)
+            return {doc.faculty_id: doc for doc in docs}
+        finally:
+            conn.close()
+
+
+def _assemble_documents(
+    snapshot_date: str,
+    faculty_rows: list[dict],
+    evidence_rows: list[dict],
+    pub_rows: list[dict],
+) -> list[FacultyDocument]:
+    topics_by_id: dict[str, list[str]] = {}
+    statements_by_id: dict[str, list[str]] = {}
+    for ev in evidence_rows:
+        fid = ev["faculty_id"]
+        kind = ev["evidence_kind"]
+        text = " ".join(str(ev["evidence_text"] or "").split())
+        if not text:
+            continue
+        if kind in {"official_topic", "paper_topic", "csrankings_area"}:
+            topics_by_id.setdefault(fid, [])
+            if text not in topics_by_id[fid]:
+                topics_by_id[fid].append(text)
+        else:
+            statements_by_id.setdefault(fid, []).append(text)
+
+    papers_by_id: dict[str, list[PaperRef]] = {}
+    seen_keys: dict[str, set[str]] = {}
+    for row in pub_rows:
+        fid = row["faculty_id"]
+        key = row["dblp_key"]
+        seen = seen_keys.setdefault(fid, set())
+        if key in seen:
+            continue
+        seen.add(key)
+        papers_by_id.setdefault(fid, []).append(
+            PaperRef(
+                dblp_key=key,
+                title=" ".join(str(row["title"] or "").split()),
+                year=int(row["publication_year"]),
+                venue=" ".join(str(row["venue"] or "").split()),
+            )
+        )
+
+    docs: list[FacultyDocument] = []
+    for row in faculty_rows:
+        fid = row["faculty_id"]
+        docs.append(
+            FacultyDocument(
+                snapshot_date=snapshot_date,
+                faculty_id=fid,
+                school_key=row["school_key"],
+                school_name_en=row["school_name_en"],
+                name=row["name"],
+                title=row["title"] or "",
+                role_group=row["role_group"] or "",
+                topics=tuple(topics_by_id.get(fid, ())),
+                statements=tuple(statements_by_id.get(fid, ())),
+                papers=tuple(papers_by_id.get(fid, ())),
+            )
+        )
+    return docs

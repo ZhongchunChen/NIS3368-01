@@ -11,9 +11,15 @@ from fastapi.responses import JSONResponse
 
 from app.config import Settings, load_settings
 from app.middleware.internal_auth import InternalAuthMiddleware, REQUEST_ID_HEADER
+from app.routers.match import router as match_router
+from app.services.match_pipeline import TwoStageMatchService
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    match_service: TwoStageMatchService | None = None,
+) -> FastAPI:
     cfg = settings or load_settings()
     tz = ZoneInfo(cfg.timezone)
 
@@ -24,8 +30,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
     )
     app.state.settings = cfg
+    app.state.match_service = match_service
 
     app.add_middleware(InternalAuthMiddleware, internal_token=cfg.internal_api_token)
+    app.include_router(match_router)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:

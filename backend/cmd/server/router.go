@@ -37,6 +37,13 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 
 	r := gin.New()
 	r.HandleMethodNotAllowed = true
+	// Explicitly configure trusted proxies (nil by default so spoofed X-Forwarded-For
+	// headers from untrusted peers cannot bypass IP rate limiting).
+	if len(cfg.Security.TrustedProxies) > 0 {
+		_ = r.SetTrustedProxies(cfg.Security.TrustedProxies)
+	} else {
+		_ = r.SetTrustedProxies(nil)
+	}
 
 	r.Use(middleware.RequestID())
 	r.Use(middleware.SecurityHeaders())

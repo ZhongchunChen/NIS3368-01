@@ -67,3 +67,47 @@ def test_strict_pydantic_schemas_forbid_extra_fields():
 
     with pytest.raises(ValidationError):
         DraftRequest(snapshot_date="2026-12-07", advisor_id="stanford-alice-chen", extra_field="bad")  # type: ignore[call-arg]
+
+
+def test_internal_match_endpoint_enforces_token_and_returns_validated_response():
+    class _StubMatchService:
+        def match_dict(self, **kwargs):
+            return {
+                "items": [
+                    {
+                        "advisor_id": "stanford-alice-chen",
+                        "level": "related",
+                        "reason": "Matches NLP research.",
+                        "evidence": [{"title": "Mock Language Models", "year": 2025}],
+                    }
+                ],
+                "mode": "ai-semantic",
+            }
+
+    settings = load_settings({"APP_ENV": "test", "INTERNAL_API_TOKEN": "match-secret"})
+    client = TestClient(create_app(settings, match_service=_StubMatchService()))  # type: ignore[arg-type]
+
+    unauth = client.post(
+        "/internal/v1/match",
+        json={"snapshot_date": "2026-12-07", "direction": "NLP"},
+    )
+    assert unauth.status_code == 401
+
+    ok = client.post(
+        "/internal/v1/match",
+        headers={"X-Internal-Token": "match-secret", "X-Request-ID": "req-m1"},
+        json={"snapshot_date": "2026-12-07", "direction": "NLP", "top_k": 5},
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["request_id"] == "req-m1"
+    assert body["data"]["items"][0]["advisor_id"] == "stanford-alice-chen"
+
+    extra = client.post(
+        "/internal/v1/match",
+        headers={"X-Internal-Token": "match-secret"},
+        json={"snapshot_date": "2026-12-07", "direction": "NLP", "contact": "leaked"},
+    )
+    assert extra.status_code == 400
+    assert extra.json()["error"]["code"] == "invalid_body"
+

@@ -89,8 +89,8 @@ func TestQuotaService_DailyLimitRefundAndShanghaiRollover(t *testing.T) {
 		t.Fatalf("consume 3 err = %v, want ErrQuotaExceeded", err)
 	}
 
-	// Refund on upstream failure restores 1 slot
-	if err := svc.Refund(ctx, pubID); err != nil {
+	// Refund on upstream failure restores 1 slot using the consumed receipt
+	if err := svc.Refund(ctx, st1); err != nil {
 		t.Fatalf("Refund: %v", err)
 	}
 	stAfterRefund, err := svc.Status(ctx, pubID, model.AIQuotaTierBasic)
@@ -98,11 +98,28 @@ func TestQuotaService_DailyLimitRefundAndShanghaiRollover(t *testing.T) {
 		t.Fatalf("after refund status = (%+v, %v)", stAfterRefund, err)
 	}
 
-	// Crossing midnight in Asia/Shanghai (00:01 +08:00) rolls over to new date key
+	// Crossing midnight in Asia/Shanghai (00:01 +08:00): refunding a pre-midnight
+	// consumption must credit 2026-12-11 and NEVER touch 2026-12-12's counter.
+	preMidnight, err := svc.Consume(ctx, pubID, model.AIQuotaTierBasic)
+	if err != nil || preMidnight.Date != "2026-12-11" || preMidnight.Used != 2 {
+		t.Fatalf("preMidnight consume = (%+v, %v)", preMidnight, err)
+	}
+
 	current = time.Date(2026, 12, 12, 0, 1, 0, 0, loc)
-	stNextDay, err := svc.Status(ctx, pubID, model.AIQuotaTierEduVerified)
-	if err != nil || stNextDay.Date != "2026-12-12" || stNextDay.Used != 0 || stNextDay.Limit != 5 {
-		t.Fatalf("next day status = (%+v, %v)", stNextDay, err)
+	stNextConsume, err := svc.Consume(ctx, pubID, model.AIQuotaTierEduVerified)
+	if err != nil || stNextConsume.Date != "2026-12-12" || stNextConsume.Used != 1 || stNextConsume.Limit != 5 {
+		t.Fatalf("next day consume = (%+v, %v)", stNextConsume, err)
+	}
+
+	if err := svc.Refund(ctx, preMidnight); err != nil {
+		t.Fatalf("midnight-crossing refund failed: %v", err)
+	}
+	if store.counts[preMidnight.Key] != 1 {
+		t.Errorf("2026-12-11 count after refund = %d, want 1", store.counts[preMidnight.Key])
+	}
+	stNextCheck, err := svc.Status(ctx, pubID, model.AIQuotaTierEduVerified)
+	if err != nil || stNextCheck.Used != 1 {
+		t.Errorf("2026-12-12 count must stay untouched at 1, got %+v (err=%v)", stNextCheck, err)
 	}
 }
 
