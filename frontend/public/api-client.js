@@ -2,8 +2,65 @@
   "use strict";
 
   const base = (document.documentElement.dataset.apiBase || "/api/v1").replace(/\/$/, "");
+  const tokenStorageKey = "jiaoliu-access-token";
+  const defaultTimeoutMs = 10_000;
+  const aiTimeoutMs = 30_000;
 
-  async function request(route, { params, body } = {}) {
+  let memoryToken = "";
+  let latestQuota = null;
+
+  function readStoredToken() {
+    if (memoryToken) return memoryToken;
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        const stored = sessionStorage.getItem(tokenStorageKey);
+        if (typeof stored === "string" && stored.trim()) {
+          memoryToken = stored.trim();
+          return memoryToken;
+        }
+      }
+    } catch {
+      // Fall back to in-memory token when sessionStorage is unavailable.
+    }
+    return "";
+  }
+
+  function setToken(token) {
+    memoryToken = typeof token === "string" ? token.trim() : "";
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        if (memoryToken) sessionStorage.setItem(tokenStorageKey, memoryToken);
+        else sessionStorage.removeItem(tokenStorageKey);
+      }
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }
+
+  function clearToken() {
+    setToken("");
+    latestQuota = null;
+  }
+
+  function captureQuotaHeaders(response) {
+    const getHeader = response?.headers?.get?.bind(response.headers);
+    if (!getHeader) return;
+    const rawLimit = getHeader("X-Quota-Limit");
+    const rawRemaining = getHeader("X-Quota-Remaining");
+    if (rawLimit == null || rawRemaining == null) return;
+    const limit = Number.parseInt(rawLimit, 10);
+    const remaining = Number.parseInt(rawRemaining, 10);
+    if (!Number.isFinite(limit) || !Number.isFinite(remaining)) return;
+    const resetAt = getHeader("X-Quota-Reset") || "";
+    latestQuota = {
+      limit,
+      remaining: Math.max(0, remaining),
+      used: Math.max(0, limit - remaining),
+      resetAt
+    };
+  }
+
+  async function request(route, { method, params, body, auth = true, timeoutMs = defaultTimeoutMs } = {}) {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params || {})) {
       const values = Array.isArray(value) ? value : [value];
@@ -13,18 +70,29 @@
     }
     const url = `${base}${route}${query.size ? "?" + query.toString() : ""}`;
     const headers = { Accept: "application/json" };
+    const token = auth ? readStoredToken() : "";
+    if (token) headers.Authorization = `Bearer ${token}`;
+
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10_000);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const options = { headers, credentials: "same-origin", redirect: "error", signal: controller.signal };
+    if (method) options.method = method;
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
-      options.method = "POST";
+      options.method = method || "POST";
       options.body = JSON.stringify(body);
     }
     try {
       const response = await fetch(url, options);
+      captureQuotaHeaders(response);
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error?.message || "服务暂时不可用。");
+      if (!response.ok) {
+        if (response.status === 401 && token) clearToken();
+        const err = new Error(payload.error?.message || "服务暂时不可用。");
+        err.status = response.status;
+        err.code = payload.error?.code || "";
+        throw err;
+      }
       if (!payload.data || typeof payload.data !== "object") throw new Error("服务返回的数据格式异常。");
       return payload.data;
     } catch (error) {
@@ -43,7 +111,35 @@
     rankings: ({ field, region, period, sort, ascending, page }) => request("/rankings", {
       params: { field, region, period, sort, order: ascending === false ? "desc" : "asc", page }
     }),
-    match: ({ direction, summary }) => request("/matches", { body: { direction, summary } }),
-    draft: ({ advisorId, experience, variant }) => request("/drafts", { body: { advisorId, experience, variant } })
+    match: ({ direction, summary }) => request("/matches", { body: { direction, summary }, timeoutMs: aiTimeoutMs }),
+    draft: ({ advisorId, experience, variant }) => request("/drafts", { body: { advisorId, experience, variant }, timeoutMs: aiTimeoutMs }),
+    register: async ({ email, password, nickname }) => {
+      const payload = { email, password };
+      if (nickname) payload.nickname = nickname;
+      const data = await request("/auth/register", { method: "POST", body: payload, auth: false });
+      if (data.accessToken) setToken(data.accessToken);
+      return data;
+    },
+    login: async ({ email, password }) => {
+      const data = await request("/auth/login", { method: "POST", body: { email, password }, auth: false });
+      if (data.accessToken) setToken(data.accessToken);
+      return data;
+    },
+    logout: async () => {
+      try {
+        if (readStoredToken()) await request("/auth/logout", { method: "POST" });
+      } finally {
+        clearToken();
+      }
+    },
+    me: () => request("/users/me"),
+    quota: async () => {
+      const data = await request("/users/me/quota");
+      latestQuota = data;
+      return data;
+    },
+    hasToken: () => Boolean(readStoredToken()),
+    clearToken,
+    lastQuota: () => latestQuota
   });
 })();

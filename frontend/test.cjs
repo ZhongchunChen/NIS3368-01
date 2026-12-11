@@ -186,3 +186,148 @@ test("I02 界面从后端绘制匹配结果和低匹配草稿，并转义纯文�
   assert.match(main.innerHTML, /Dear Professor Park/);
   assert.match(main.innerHTML, /A &lt; B &amp; C &gt; D/);
 });
+
+test("I03 适配器支持注册、登录、携带 Bearer 令牌、配额头与登出清理", async () => {
+  const storage = new Map();
+  const seenAuth = [];
+  const seenTimeouts = [];
+  const sessionStorage = {
+    getItem: key => (storage.has(key) ? storage.get(key) : null),
+    setItem: (key, val) => storage.set(key, String(val)),
+    removeItem: key => storage.delete(key)
+  };
+  const context = {
+    document: { documentElement: { dataset: { apiBase: core } } },
+    window: {},
+    URLSearchParams,
+    AbortController,
+    sessionStorage,
+    setTimeout: (fn, ms) => { seenTimeouts.push(ms); return setTimeout(fn, ms); },
+    clearTimeout,
+    fetch: async (url, options) => {
+      seenAuth.push({ url, auth: options.headers?.Authorization || "" });
+      const makeHeaders = map => ({ get: name => map[name] ?? null });
+      if (url.endsWith("/auth/register")) {
+        return {
+          ok: true, status: 201, headers: makeHeaders({}),
+          json: async () => ({
+            data: {
+              accessToken: "jwt-demo-token",
+              tokenType: "Bearer",
+              expiresIn: 7200,
+              user: { publicId: "u-1", email: "alice@example.edu", nickname: "Alice", aiQuotaTier: 1 }
+            }
+          })
+        };
+      }
+      if (url.endsWith("/users/me/quota")) {
+        return {
+          ok: true, status: 200, headers: makeHeaders({}),
+          json: async () => ({ data: { date: "2026-12-11", tier: 1, limit: 3, used: 1, remaining: 2, resetAt: "2026-12-12T00:00:00+08:00" } })
+        };
+      }
+      if (url.endsWith("/matches")) {
+        return {
+          ok: true, status: 200,
+          headers: makeHeaders({ "X-Quota-Limit": "3", "X-Quota-Remaining": "1", "X-Quota-Reset": "2026-12-12T00:00:00+08:00" }),
+          json: async () => ({ data: { items: [], mode: "ai-semantic" } })
+        };
+      }
+      if (url.endsWith("/auth/logout")) {
+        return { ok: true, status: 200, headers: makeHeaders({}), json: async () => ({ data: { loggedOut: true } }) };
+      }
+      return { ok: false, status: 404, headers: makeHeaders({}), json: async () => ({ error: { code: "not_found", message: "not found" } }) };
+    }
+  };
+  vm.runInNewContext(fs.readFileSync(__dirname + "/public/api-client.js", "utf8"), context);
+  const adapter = context.window.jiaoliuApi;
+  assert.equal(adapter.hasToken(), false);
+  await adapter.register({ email: "alice@example.edu", password: "Password123!", nickname: "Alice" });
+  assert.equal(adapter.hasToken(), true);
+  assert.equal(storage.get("jiaoliu-access-token"), "jwt-demo-token");
+  const quota = await adapter.quota();
+  assert.equal(quota.remaining, 2);
+  await adapter.match({ direction: "NLP", summary: "LLM systems" });
+  assert.equal(adapter.lastQuota().remaining, 1);
+  assert.equal(seenAuth.find(item => item.url.endsWith("/matches")).auth, "Bearer jwt-demo-token");
+  assert.ok(seenTimeouts.includes(30_000));
+  assert.ok(seenTimeouts.includes(10_000));
+  await adapter.logout();
+  assert.equal(adapter.hasToken(), false);
+  assert.equal(storage.has("jiaoliu-access-token"), false);
+});
+
+test("I04 账号弹窗支持登录、配额展示、HTML 转义与登出", async () => {
+  const handler = createHandler();
+  const elements = new Map();
+  const element = () => ({
+    innerHTML: "", textContent: "", value: "", open: false,
+    events: new Map(),
+    addEventListener(name, fn) { this.events.set(name, fn); },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    focus() {},
+    querySelectorAll() { return []; },
+    querySelector(sel) { return elements.get(sel) || null; }
+  });
+  const querySelector = selector => {
+    if (!elements.has(selector)) elements.set(selector, element());
+    return elements.get(selector);
+  };
+  const document = Object.assign(element(), { querySelector, documentElement: { dataset: { apiBase: core } } });
+  const window = element();
+  const location = { hash: "" };
+  const context = {
+    document, window, location, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
+    localStorage: { getItem: () => "[]" },
+    fetch: async (url, options) => {
+      if (url.endsWith("/auth/login")) {
+        return {
+          ok: true, status: 200, headers: { get: () => null },
+          json: async () => ({
+            data: {
+              accessToken: "jwt-ui-token",
+              tokenType: "Bearer",
+              expiresIn: 7200,
+              user: { publicId: "u-2", email: "user@example.edu", nickname: "<Bob & Co>", aiQuotaTier: 1 }
+            }
+          })
+        };
+      }
+      if (url.endsWith("/users/me/quota")) {
+        return {
+          ok: true, status: 200, headers: { get: () => null },
+          json: async () => ({ data: { date: "2026-12-11", tier: 1, limit: 3, used: 0, remaining: 3, resetAt: "2026-12-12T00:00:00+08:00" } })
+        };
+      }
+      if (url.endsWith("/auth/logout")) {
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ data: { loggedOut: true } }) };
+      }
+      const body = options.body ? JSON.parse(options.body) : undefined;
+      const result = await request(url, { method: options.method, body, handler });
+      return { ok: result.status < 400, status: result.status, headers: { get: () => null }, json: async () => result.json };
+    }
+  };
+  for (const name of ["api-client.js", "app.js"]) {
+    vm.runInNewContext(fs.readFileSync(__dirname + "/public/" + name, "utf8"), context);
+  }
+  const flush = async () => {
+    for (let step = 0; step < 4; step += 1) await new Promise(resolve => setImmediate(resolve));
+  };
+  await flush();
+  const account = querySelector("#account");
+  assert.match(account.innerHTML, /登录 \/ 注册/);
+  document.events.get("click")({ target: { closest: () => ({ dataset: { action: "open-auth" } }) } });
+  const dialog = querySelector("#information");
+  assert.equal(dialog.open, true);
+  querySelector("#auth-email").value = "user@example.edu";
+  querySelector("#auth-password").value = "Password123!";
+  dialog.events.get("submit")({ target: { id: "auth-form" }, preventDefault() {} });
+  await flush();
+  assert.equal(dialog.open, false);
+  assert.match(account.innerHTML, /&lt;Bob &amp; Co&gt;/);
+  assert.match(account.innerHTML, /AI 3\/3/);
+  document.events.get("click")({ target: { closest: () => ({ dataset: { action: "logout" } }) } });
+  await flush();
+  assert.match(account.innerHTML, /登录 \/ 注册/);
+});

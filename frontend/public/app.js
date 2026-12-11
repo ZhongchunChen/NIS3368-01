@@ -24,6 +24,7 @@
   };
   const main = document.querySelector("#main");
   const nav = document.querySelector("#navigation");
+  const accountBar = document.querySelector("#account");
   const dialog = document.querySelector("#information");
   const announce = document.querySelector("#announcement");
   const initialProfile = {
@@ -38,6 +39,7 @@
     directory: { items: [], total: 0, pageSize: 30, error: "", sequence: 0 },
     rank: { field: "大语言模型", region: "", period: "all", sort: "rank", ascending: true, page: 1, items: [], total: 0, pageSize: 30, error: "", sequence: 0 },
     match: { ...initialProfile, fileName: "", results: [], profile: null, note: "", pending: false },
+    account: { user: null, quota: null, mode: "login", emailDraft: "", pending: false, error: "", dialogView: "" },
     drafts: new Map(), favorites: readFavorites()
   };
 
@@ -108,15 +110,19 @@
     if (renderForm) render();
     try {
       const { items } = await api.match({ direction, summary });
+      syncQuotaFromHeaders();
       matching.profile = { direction, summary };
       matching.results = items;
       remember(items.map(result => result.advisor));
       notify(`找到 ${items.length} 位相关导师。`);
     } catch (error) {
-      matching.note = error.message;
+      syncQuotaFromHeaders();
+      handleAuthOrQuotaError(error);
+      matching.note = formatGenerationError(error);
     } finally {
       matching.pending = false;
       if (renderForm && state.page === "match") render();
+      else renderAccountBar();
     }
   }
 
@@ -125,7 +131,9 @@
       state.choices = await api.filters();
       if (state.choices.dataset === "faculty-snapshot") state.rank.field = state.choices.fields[0] || "";
       if (!state.choices.fields.includes(state.rank.field)) state.rank.field = state.choices.fields[0] || "";
-      await Promise.all([refreshDirectory(), refreshRank()]);
+      const tasks = [refreshDirectory(), refreshRank()];
+      if (api.hasToken?.()) tasks.push(restoreSession());
+      await Promise.all(tasks);
       openPage(getRoute());
     } catch (error) {
       main.innerHTML = `<p class="empty" role="alert">${escapeHTML(error.message)} <button class="text-button" type="button" data-action="retry">重试</button></p>`;
@@ -195,9 +203,199 @@
       const active = key === state.page;
       return `<a class="nav-link${active ? " active" : ""}" href="#${key}"${active ? ' aria-current="page"' : ""}>${title}</a>`;
     }).join("");
+    renderAccountBar();
     const page = state.page === "rank" ? renderRank() : state.page === "match" ? renderMatch() : renderDirectory();
     const drawerClass = state.panel?.type === "composer" ? " has-composer" : state.panel ? " has-drawer" : "";
     main.innerHTML = `<div class="workspace${drawerClass}"><div class="page">${page}</div>${state.panel ? renderPanel() : ""}</div>`;
+  }
+
+  function accountDisplayName(user) {
+    return (user?.nickname || user?.email || "").trim();
+  }
+
+  function formatQuotaSummary(quota) {
+    if (!quota || !Number.isFinite(quota.limit)) return "";
+    return `今日 AI 配额 ${quota.remaining}/${quota.limit}`;
+  }
+
+  function syncQuotaFromHeaders() {
+    const headerQuota = api.lastQuota?.();
+    if (!headerQuota) return;
+    state.account.quota = { ...(state.account.quota || {}), ...headerQuota };
+  }
+
+  function handleAuthOrQuotaError(error) {
+    if (error?.status === 401 && state.account.user) {
+      state.account.user = null;
+      state.account.quota = null;
+      api.clearToken?.();
+    }
+  }
+
+  function formatGenerationError(error) {
+    if (error?.status === 429 && !state.account.user) {
+      return `${error.message} 登录账号后可获得独立每日 AI 配额。`;
+    }
+    return error?.message || "服务暂时不可用。";
+  }
+
+  function renderAccountBar() {
+    if (!accountBar) return;
+    const { user, quota, pending } = state.account;
+    if (user) {
+      const label = accountDisplayName(user);
+      const badge = quota && Number.isFinite(quota.limit) ? `AI ${quota.remaining}/${quota.limit}` : "";
+      accountBar.innerHTML = `<button class="account-chip" type="button" data-action="open-account" aria-label="查看账号与 AI 配额">
+        <span class="account-name">${escapeHTML(label)}</span>${badge ? `<span class="quota-badge">${escapeHTML(badge)}</span>` : ""}
+      </button><button class="outline account-action" type="button" data-action="logout"${pending ? " disabled" : ""}>退出</button>`;
+      return;
+    }
+    const anonBadge = quota && Number.isFinite(quota.limit) ? `匿名 AI ${quota.remaining}/${quota.limit}` : "";
+    accountBar.innerHTML = `${anonBadge ? `<span class="quota-badge muted">${escapeHTML(anonBadge)}</span>` : ""}<button class="outline account-action" type="button" data-action="open-auth">登录 / 注册</button>`;
+  }
+
+  function renderQuotaHint() {
+    const { user, quota } = state.account;
+    if (user) {
+      const name = accountDisplayName(user);
+      const summary = formatQuotaSummary(quota);
+      return `<p class="supporting muted quota-hint">当前账号：${escapeHTML(name)}${summary ? ` · ${escapeHTML(summary)}` : ""} · <button class="text-button" type="button" data-action="open-account">账号与配额</button></p>`;
+    }
+    const prefix = quota && Number.isFinite(quota.limit) ? `当前匿名 IP ${escapeHTML(formatQuotaSummary(quota))}；` : "未登录时按 IP 共享每日 AI 配额；";
+    return `<p class="supporting muted quota-hint">${prefix}<button class="text-button" type="button" data-action="open-auth">登录 / 注册</button>获取个人配额</p>`;
+  }
+
+  async function restoreSession() {
+    try {
+      const user = await api.me();
+      state.account.user = user;
+      state.account.quota = await api.quota().catch(() => state.account.quota);
+    } catch {
+      state.account.user = null;
+      state.account.quota = null;
+      api.clearToken?.();
+    }
+  }
+
+  function renderAuthDialog() {
+    const isRegister = state.account.mode === "register";
+    const { pending, error, emailDraft } = state.account;
+    showDialog(isRegister ? "注册账号" : "登录交留", `<div class="auth-tabs" role="tablist" aria-label="账号操作">
+      <button class="auth-tab${!isRegister ? " active" : ""}" type="button" role="tab" aria-selected="${!isRegister}" data-action="auth-mode" data-value="login">登录</button>
+      <button class="auth-tab${isRegister ? " active" : ""}" type="button" role="tab" aria-selected="${isRegister}" data-action="auth-mode" data-value="register">注册</button>
+    </div>
+    <p class="supporting muted">登录后可按个人账号独立计算每日 AI 匹配与套磁信配额，不与其他同网络用户共享。</p>
+    <form class="auth-form" id="auth-form">
+      <div><label class="input-label" for="auth-email">邮箱</label><input class="field" id="auth-email" type="email" autocomplete="email" maxlength="128" required value="${escapeHTML(emailDraft)}" placeholder="name@example.edu"></div>
+      <div><label class="input-label" for="auth-password">密码</label><input class="field" id="auth-password" type="password" autocomplete="${isRegister ? "new-password" : "current-password"}" minlength="8" maxlength="72" required placeholder="8 至 72 位字符"></div>
+      ${isRegister ? '<div><label class="input-label" for="auth-nickname">昵称（选填）</label><input class="field" id="auth-nickname" type="text" autocomplete="nickname" maxlength="64" placeholder="用于页面展示"></div>' : ""}
+      ${error ? `<p class="auth-error" role="alert">${escapeHTML(error)}</p>` : ""}
+      <button class="primary" type="submit"${pending ? " disabled" : ""}>${pending ? "正在提交…" : isRegister ? "注册并登录" : "登录"}</button>
+    </form>`);
+  }
+
+  function renderAccountDialog() {
+    const { user, quota, pending } = state.account;
+    if (!user) {
+      openAuthDialog("login");
+      return;
+    }
+    const tierLabel = user.aiQuotaTier >= 2 || user.isEduVerified ? "校园认证版" : "基础版";
+    const quotaBlock = quota && Number.isFinite(quota.limit)
+      ? `<dl class="account-meta">
+          <div><dt>配额等级</dt><dd>${escapeHTML(tierLabel)}</dd></div>
+          <div><dt>今日剩余</dt><dd>${escapeHTML(`${quota.remaining} / ${quota.limit}`)}</dd></div>
+          <div><dt>已使用</dt><dd>${escapeHTML(String(quota.used ?? Math.max(0, quota.limit - quota.remaining)))}</dd></div>
+          ${quota.resetAt ? `<div><dt>下次重置</dt><dd>${escapeHTML(quota.resetAt)}</dd></div>` : ""}
+        </dl>`
+      : '<p class="supporting muted">配额状态将在下次 AI 调用或刷新后更新（本地演示服务不包含配额统计）。</p>';
+    showDialog("账号与 AI 配额", `<div class="account-summary">
+      <p><strong>${escapeHTML(accountDisplayName(user))}</strong></p>
+      <p class="supporting muted">${escapeHTML(user.email)}</p>
+      ${quotaBlock}
+      <div class="editor-actions">
+        <button class="outline" type="button" data-action="refresh-quota"${pending ? " disabled" : ""}>刷新配额</button>
+        <button class="outline" type="button" data-action="logout"${pending ? " disabled" : ""}>退出登录</button>
+      </div>
+    </div>`);
+  }
+
+  function openAuthDialog(mode = "login") {
+    state.account.mode = mode === "register" ? "register" : "login";
+    state.account.error = "";
+    state.account.dialogView = "auth";
+    renderAuthDialog();
+  }
+
+  function openAccountDialog() {
+    state.account.dialogView = "account";
+    renderAccountDialog();
+    if (state.account.user && api.quota) {
+      void api.quota().then(quota => {
+        state.account.quota = quota;
+        renderAccountBar();
+        if (state.account.dialogView === "account" && dialog.open) renderAccountDialog();
+      }).catch(() => {});
+    }
+  }
+
+  async function submitAuthForm() {
+    if (state.account.pending) return;
+    const emailInput = dialog.querySelector?.("#auth-email") || document.querySelector("#auth-email");
+    const passwordInput = dialog.querySelector?.("#auth-password") || document.querySelector("#auth-password");
+    const nicknameInput = dialog.querySelector?.("#auth-nickname") || document.querySelector("#auth-nickname");
+    const email = (emailInput?.value || "").trim();
+    const password = passwordInput?.value || "";
+    const nickname = (nicknameInput?.value || "").trim();
+    state.account.emailDraft = email;
+    if (!email || !password) {
+      state.account.error = "请填写邮箱和密码。";
+      renderAuthDialog();
+      return;
+    }
+    state.account.pending = true;
+    state.account.error = "";
+    renderAuthDialog();
+    try {
+      const result = state.account.mode === "register"
+        ? await api.register({ email, password, nickname })
+        : await api.login({ email, password });
+      state.account.user = result.user;
+      state.account.emailDraft = "";
+      state.account.quota = await api.quota().catch(() => null);
+      state.account.dialogView = "";
+      if (typeof dialog.close === "function" && dialog.open) dialog.close();
+      render();
+      notify(`已登录账号 ${accountDisplayName(result.user)}。`);
+    } catch (error) {
+      state.account.error = error.status === 404
+        ? "当前连接的是本地演示服务，暂不支持账号登录。"
+        : (error.message || "登录失败，请稍后重试。");
+      renderAuthDialog();
+    } finally {
+      state.account.pending = false;
+      if (state.account.dialogView === "auth" && dialog.open) renderAuthDialog();
+      renderAccountBar();
+    }
+  }
+
+  async function performLogout() {
+    if (state.account.pending) return;
+    state.account.pending = true;
+    renderAccountBar();
+    try {
+      await api.logout();
+    } catch {
+      api.clearToken?.();
+    } finally {
+      state.account.pending = false;
+      state.account.user = null;
+      state.account.quota = null;
+      state.account.dialogView = "";
+      if (typeof dialog.close === "function" && dialog.open) dialog.close();
+      render();
+      notify("已退出登录。");
+    }
   }
 
   function availableColleges() {
@@ -347,6 +545,7 @@
             </div>
             <button class="primary" type="submit"${matching.pending ? " disabled" : ""}>${matching.pending ? "正在匹配…" : "开始匹配"}</button>
             <p><button class="text-button" type="button" data-action="privacy">查看将提交的内容</button></p>
+            ${renderQuotaHint()}
             ${matching.note ? `<p class="supporting muted" role="status">${escapeHTML(matching.note)}</p>` : ""}
           </div>
         </form>
@@ -502,7 +701,7 @@
       <button class="primary" type="submit"${draft.pending ? " disabled" : ""}>${draft.pending ? "正在生成…" : "生成草稿"}</button>`;
     return `<div class="drawer-person"><h3>${escapeHTML(advisor.name)}</h3>
       <p class="affiliation">${escapeHTML(advisor.school)} ${advisor.hasProfile ? ` · ${profileLink(advisor)}` : ""}</p>
-    </div>${warning}<form class="editor" id="draft-form">${content}<p class="editor-status supporting" id="draft-status" role="status">${escapeHTML(draft.status)}</p></form>`;
+    </div>${warning}<form class="editor" id="draft-form">${content}<p class="editor-status supporting" id="draft-status" role="status">${escapeHTML(draft.status)}</p>${renderQuotaHint()}</form>`;
   }
 
   async function createDraft(advisorId) {
@@ -513,17 +712,22 @@
     render();
     try {
       const result = await api.draft({ advisorId, experience: draft.experience, variant: draft.version % 2 + 1 });
+      syncQuotaFromHeaders();
       draft.subject = result.subject;
       draft.body = result.body;
       draft.version += 1;
       draft.status = draft.version > 1 ? "草稿已重新生成。" : "草稿已生成，可编辑主题和正文。";
     } catch (error) {
-      draft.status = error.message;
+      syncQuotaFromHeaders();
+      handleAuthOrQuotaError(error);
+      draft.status = formatGenerationError(error);
     } finally {
       draft.pending = false;
       if (state.panel?.id === advisorId && state.panel.type === "composer") {
         render();
         document.querySelector("#draft-subject")?.focus({ preventScroll: true });
+      } else {
+        renderAccountBar();
       }
     }
   }
@@ -553,7 +757,7 @@
 
   function showDialog(title, html) {
     dialog.innerHTML = `<header><h2 id="information-title">${title}</h2>${iconButton("close-dialog", "close", "关闭")}</header>${html}`;
-    if (!dialog.open) dialog.showModal();
+    if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
   }
 
   function infoAction(action, id) {
@@ -628,7 +832,26 @@
       case "write": void showPanel("composer", id, button); break;
       case "save": toggleSaved(id); break;
       case "close-panel": closePanel(); break;
-      case "close-dialog": dialog.close(); break;
+      case "close-dialog":
+        state.account.dialogView = "";
+        if (typeof dialog.close === "function") dialog.close();
+        break;
+      case "open-auth": openAuthDialog("login"); break;
+      case "open-account": openAccountDialog(); break;
+      case "auth-mode": openAuthDialog(value); break;
+      case "refresh-quota":
+        if (state.account.user && api.quota) {
+          void api.quota().then(quota => {
+            state.account.quota = quota;
+            renderAccountBar();
+            if (state.account.dialogView === "account") renderAccountDialog();
+          }).catch(error => {
+            handleAuthOrQuotaError(error);
+            renderAccountBar();
+          });
+        }
+        break;
+      case "logout": void performLogout(); break;
       case "college-toggle": toggleCollege(); break;
       case "college-option":
         state.filters.college = value;
@@ -660,6 +883,13 @@
         break;
       case "copy-draft": void copyDraft(); break;
       default: infoAction(action, id);
+    }
+  });
+
+  dialog.addEventListener("submit", event => {
+    if (event.target?.id === "auth-form") {
+      event.preventDefault();
+      void submitAuthForm();
     }
   });
 

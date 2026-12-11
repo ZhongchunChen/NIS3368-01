@@ -51,6 +51,45 @@ h3 { font-size: 1.16rem; }
   letter-spacing: .025em; white-space: nowrap;
 }
 .header nav { display: flex; align-self: stretch; gap: clamp(4px, 1.6vw, 24px); overflow-x: auto; }
+.account-bar {
+  margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none;
+}
+.account-chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 36px;
+  padding: 5px 10px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--input); max-width: 240px;
+}
+.account-chip:hover { background: var(--selected); border-color: var(--line-dark); }
+.account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.account-action { min-height: 36px; padding: 5px 12px; white-space: nowrap; font-size: .92rem; }
+.quota-badge {
+  display: inline-block; padding: 2px 7px; border-radius: 999px;
+  background: var(--selected); color: var(--blue-dark);
+  font-size: .8rem; font-weight: 650; white-space: nowrap;
+}
+.quota-badge.muted { background: #eef2f5; color: var(--muted); }
+.quota-hint { line-height: 1.45; }
+.auth-tabs {
+  display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 14px;
+}
+.auth-tab {
+  padding: 8px 14px; font-weight: 650; color: var(--muted);
+  border-bottom: 3px solid transparent; margin-bottom: -1px;
+}
+.auth-tab.active { color: var(--ink); border-bottom-color: var(--blue); }
+.auth-form { display: grid; gap: 14px; margin-top: 14px; }
+.auth-error {
+  padding: 8px 11px; border-radius: 5px;
+  background: #fdecec; color: #8c1d18; font-size: .92rem;
+}
+.account-summary { display: grid; gap: 12px; }
+.account-meta {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px; margin: 4px 0; padding: 12px;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--input);
+}
+.account-meta dt { color: var(--muted); font-size: .85rem; }
+.account-meta dd { margin: 2px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
 .nav-link {
   display: grid; align-items: center; padding: 0 .72em; min-height: 70px;
   font-size: 1.28rem; white-space: nowrap; text-decoration: none; color: var(--ink);
@@ -229,9 +268,10 @@ dialog ul { padding-left: 23px; }
 }
 @media (max-width: 650px) {
   :root { font-size: 15px; }
-  .header { gap: 8px; padding-inline: 14px; min-height: 52px; }
+  .header { gap: 8px; padding-inline: 14px; min-height: 52px; flex-wrap: wrap; }
   .wordmark { font-size: 1.45rem; }
   .nav-link { min-height: 53px; font-size: 1rem; padding-inline: .5em; }
+  .account-bar { width: 100%; justify-content: flex-end; padding-bottom: 8px; }
   .page-intro, .ranking, .match-page { padding: 22px 14px; }
   .search > .primary { min-width: 62px; min-height: 44px; padding-inline: 10px; }
   .search-box input { min-height: 44px; padding-left: 37px; }
