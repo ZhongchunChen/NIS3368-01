@@ -1,0 +1,34 @@
+@startuml
+title 实现基线 · 单机 Compose 应用组件
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+left to right direction
+skinparam componentStyle rectangle
+actor "浏览器" as Browser
+component "Nginx\n静态资源白名单／路由" as NG
+component "原生 HTML / CSS / JS\nfrontend/public" as FE
+component "Gin handlers 与 middleware\nbackend/internal" as API
+component "业务服务与 Repository\nbackend/internal" as SVC
+component "FastAPI 内部 AI\n匹配／套磁／索引同步" as AI
+component "采集与导入\ndata_update + init_mysql" as ETL
+database "MySQL" as DB
+database "Redis" as Redis
+database "Chroma" as Vec
+cloud "模型服务" as Model
+cloud "公开来源" as Source
+Browser --> NG : HTTP
+NG --> FE : 静态资源
+NG --> API : /api/v1
+API --> SVC
+SVC --> DB
+SVC --> Redis
+SVC --> AI : /internal/v1
+AI --> DB : 快照与证据
+AI --> Vec
+AI --> Model : HTTPS
+ETL --> Source : 拉取
+ETL --> DB : 事务合并
+@enduml

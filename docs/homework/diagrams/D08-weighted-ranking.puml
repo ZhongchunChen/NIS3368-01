@@ -1,0 +1,26 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+title 规划 · 召回与用户加权排序
+actor "用户" as User
+participant "匹配 API v2" as API
+participant "候选召回服务" as Recall
+participant "统一索引" as Index
+participant "加权排序器" as Rank
+User -> API : 学科／硬筛选／偏好／权重
+API -> API : 严格校验与有效权重归一化
+API -> Recall : 版本化筛选与候选预算
+Recall -> Index : 按条件召回向量、关键词和结构化候选
+Index --> Recall : 候选＋快照证据
+Recall -> Rank : 去重后的候选与可用特征
+Rank -> Rank : 计算加权分数与稳定排序
+Rank --> API : 排序结果、分项分值、缺失标记
+API --> User : 结果与可核验解释
+note over Recall,Rank
+  Embedding 不可用时使用关键词相似度，
+  其余偏好规则保持生效。
+end note
+@enduml
