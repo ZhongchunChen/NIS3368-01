@@ -1,0 +1,57 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+title 规划 · 学科与导师的统一数据模型
+left to right direction
+hide empty members
+class Discipline {
+  discipline_id
+  parent_id
+}
+class Faculty {
+  faculty_id
+}
+class Institution {
+  institution_id
+}
+class Campus {
+  campus_id
+  country_code
+  region_code
+}
+class Appointment {
+  appointment_id
+  faculty_id
+  campus_id
+}
+class AppointmentDiscipline {
+  appointment_id
+  discipline_id
+}
+class Observation {
+  source_id
+  observed_at
+  snapshot_id
+  metric_key
+  value
+}
+class DataRelease {
+  snapshot_id
+  index_version
+}
+Discipline "0..1" -- "0..*" Discipline : 上级
+Institution "1" -- "1..*" Campus
+Faculty "1" -- "0..*" Appointment
+Campus "1" -- "0..*" Appointment
+Appointment "1" -- "0..*" AppointmentDiscipline
+Discipline "1" -- "0..*" AppointmentDiscipline
+Appointment "1" -- "0..*" Observation
+DataRelease "1" -- "0..*" Observation
+note bottom of Discipline
+  CS 与新增学科使用同一分类表，
+  配置相同的接入与检索规则。
+end note
+@enduml

@@ -1,0 +1,34 @@
+@startuml
+title 实现基线 · 本机部署
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+left to right direction
+node "本机浏览器" as B
+node "Docker Compose 主机" {
+  node "jiaoliu_net 容器网络" {
+    node "nginx :80" as NG
+    node "backend :8080" as GO
+    node "ai :8000" as AI
+    node "data-update" as ETL
+    database "mysql :3306\nmysql_data" as DB
+    database "redis :6379\nredis_data" as RED
+    database "Chroma\nchroma_data" as V
+    folder "faculty_data\n归档、缓存、调度日志" as F
+  }
+}
+cloud "外部公开来源／模型端点" as X
+B --> NG : 127.0.0.1:8080 → 80
+NG --> GO : HTTP
+GO --> AI : 内部 HTTP
+GO --> DB : MySQL
+GO --> RED : Redis
+AI --> DB : 快照查询
+AI --> V : 进程内
+AI --> X : HTTPS 模型请求
+ETL --> X : 公开来源
+ETL --> F : 校验发布
+ETL --> DB : TLS MySQL
+@enduml

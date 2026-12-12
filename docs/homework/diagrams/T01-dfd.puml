@@ -1,0 +1,37 @@
+@startuml
+title 实现基线 · 数据流
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+left to right direction
+actor "E1 浏览器\n访客／用户／管理员" as E1
+actor "E2 公开学术来源" as E2
+actor "E3 模型供应商" as E3
+rectangle "TB-1 网关入口" {
+ rectangle "P1 Nginx" as P1
+}
+rectangle "TB-2 应用容器网络" {
+ rectangle "P2 Gin API" as P2
+ rectangle "P3 FastAPI" as P3
+ rectangle "P4 数据更新任务" as P4
+ database "DS1 MySQL" as DS1
+ database "DS2 Redis" as DS2
+ database "DS3 Chroma" as DS3
+ database "DS4 发布目录" as DS4
+}
+E1 --> P1 : F1 认证／查询／生成请求
+P1 --> E1 : F2 DTO／静态资源／响应头
+P1 --> P2 : F3 反向代理
+P2 --> DS1 : F4 账户与快照
+P2 --> DS2 : F5 会话状态、配额、缓存
+P2 --> P3 : F6 内部令牌、生成输入
+P3 --> DS1 : F7 核验的导师资料
+P3 --> DS3 : F8 向量读写
+P3 --> E3 : F9 脱敏输入／模型请求
+E3 --> P3 : F10 模型回复
+E2 --> P4 : F11 公开源数据
+P4 --> DS4 : F12 验证后的归档
+P4 --> DS1 : F13 事务入库
+@enduml
