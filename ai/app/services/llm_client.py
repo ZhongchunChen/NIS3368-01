@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from functools import partial
 from typing import Any, Callable, Protocol, TypeVar
 
 from app.config import Settings, is_deepseek_base_url
@@ -12,6 +13,9 @@ from app.config import Settings, is_deepseek_base_url
 T = TypeVar("T")
 
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+# Keep requests within the deployed Qwen endpoint's 25-input limit.
+# Vector sync can group more records into one Chroma write.
+_EMBEDDING_REQUEST_BATCH_SIZE = 24
 
 
 class LLMError(RuntimeError):
@@ -134,19 +138,19 @@ class OpenAICompatibleLLMClient:
         if not texts:
             return []
         sdk = self._get_embed_sdk()
-
-        def _invoke() -> Any:
-            return sdk.embeddings.create(
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), _EMBEDDING_REQUEST_BATCH_SIZE):
+            batch = texts[start : start + _EMBEDDING_REQUEST_BATCH_SIZE]
+            request = partial(
+                sdk.embeddings.create,
                 model=self._settings.llm_embedding_model,
-                input=texts,
+                input=batch,
                 timeout=self._settings.llm_timeout_seconds,
             )
-
-        resp = self._call_with_retry(_invoke)
-        items = sorted(resp.data, key=lambda item: item.index)
-        vectors = [list(item.embedding) for item in items]
-        if len(vectors) != len(texts):
-            raise LLMOutputValidationError("embedding count mismatch from LLM provider")
+            items = self._call_with_retry(request).data
+            if len(items) != len(batch):
+                raise LLMOutputValidationError("embedding count mismatch from LLM provider")
+            vectors.extend(list(item.embedding) for item in sorted(items, key=lambda item: item.index))
         return vectors
 
     def complete_json(self, system_prompt: str, user_prompt: str, validator: Callable[[str], T]) -> T:

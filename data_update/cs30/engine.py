@@ -6,6 +6,7 @@ import re
 import zipfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
 from pathlib import Path
 
 from .bibliography import bibliography
@@ -37,14 +38,20 @@ def dataset(root):
 
 def read_state(root):
     persisted = root.resolve().parent / "核验状态.json.gz"
-    for path in (persisted, CODE / "初始核验.json.gz", CODE / "基线" / "核验状态.json.gz"):
+    for path in (
+        persisted,
+        CODE / "initial-audit.json.gz",
+        CODE / "baseline" / "核验状态.json.gz",
+        CODE / "初始核验.json.gz",
+        CODE / "基线" / "核验状态.json.gz",
+    ):
         if path.is_file():
             return json.loads(gzip.decompress(path.read_bytes()))
-    raise ValueError("缺少与资料包配套的任职核验。请先执行 init --from-bundle 导入已有的单文件脚本。")
+    raise ValueError("No appointment audit accompanies this snapshot. Import its matching bundle with init --from-bundle.")
 
 
 def scan(schools, people, rosters, pages, refs, state, client, workers, day):
-    jobs = []
+    jobs_by_school = []
     owner_count = Counter()
     result = {k: {} for k in schools}
     events = []
@@ -55,6 +62,7 @@ def scan(schools, people, rosters, pages, refs, state, client, workers, day):
         for p in records.values():
             owner_count.update(urls_for(p).keys())
     for k, school in schools.items():
+        school_jobs = []
         images = defaultdict(set)
         for row in rosters[k]:
             if row.get("portrait"):
@@ -72,9 +80,12 @@ def scan(schools, people, rosters, pages, refs, state, client, workers, day):
             directory_page_errors=sum(bool(x.get("error")) for x in pages[k]),
         )
         for rid, p in {**people[k], **candidates}.items():
-            jobs.append(
+            school_jobs.append(
                 (p, grouped[rid], rid in candidates, school, state[k], owner_count, client, day, int(day[:4]))
             )
+        jobs_by_school.append(school_jobs)
+    # Interleave schools so per-domain request limits do not stall the whole pool.
+    jobs = [job for group in zip_longest(*jobs_by_school) for job in group if job is not None]
     completed = 0
     with ThreadPoolExecutor(workers) as pool:
         for job, (record, changes, flags, counts, pid) in zip(jobs, pool.map(query_person, jobs)):
@@ -94,7 +105,7 @@ def scan(schools, people, rosters, pages, refs, state, client, workers, day):
                     metrics[k]["people_observed_in_directory"] += 1
             completed += 1
             if completed % 600 == 0:
-                print("已处理具名档案", completed, "/", len(jobs), flush=True)
+                print("Verified named faculty profiles", completed, "/", len(jobs), flush=True)
     return result, events, review, pids, metrics
 
 

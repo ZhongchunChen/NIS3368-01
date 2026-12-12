@@ -48,6 +48,18 @@ TABLE_COLUMNS = {
     ),
     "faculty_publications": ("snapshot_date", "faculty_id", "dblp_key", "source_metadata"),
 }
+UPSERT_KEYS = {
+    "schools": ("snapshot_date", "school_key"),
+    "faculty": ("snapshot_date", "faculty_id"),
+    "faculty_venue_counts": ("snapshot_date", "faculty_id", "venue_code"),
+    "publications": ("snapshot_date", "dblp_key"),
+    "faculty_publications": ("snapshot_date", "faculty_id", "dblp_key"),
+}
+# Positions are presentation order, not identities. A published list can be reordered.
+POSITIONED_ROWS = {
+    "faculty_research_evidence": ("evidence_kind", "evidence"),
+    "faculty_admission_notices": (None, "notice"),
+}
 
 
 def json_text(value):
@@ -232,27 +244,74 @@ def sql_row(values):
     return "(" + ", ".join(map(sql_value, values)) + ")"
 
 
-def write_inserts(output, table, columns, rows):
+def write_inserts(output, table, columns, rows, *, keys=None):
     identifiers = ", ".join(f"`{column}`" for column in columns)
     prefix = f"INSERT INTO `{table}` ({identifiers}) VALUES\n".encode("ascii")
+    suffix = b";\n"
+    if keys is not None:
+        updates = ", ".join(
+            f"`{column}` = COALESCE(incoming.`{column}`, `{table}`.`{column}`)"
+            for column in columns if column not in keys
+        )
+        suffix = f" AS incoming\nON DUPLICATE KEY UPDATE {updates};\n".encode("ascii")
     batch = []
-    batch_bytes = len(prefix)
+    base_bytes = len(prefix) + len(suffix)
+    batch_bytes = base_bytes
     for values in rows:
         row = sql_row(values).encode("ascii")
         if batch and batch_bytes + len(row) + 2 > MAX_BATCH_BYTES:
-            output.write(prefix + b",\n".join(batch) + b";\n")
+            output.write(prefix + b",\n".join(batch) + suffix)
             batch.clear()
-            batch_bytes = len(prefix)
+            batch_bytes = base_bytes
         batch.append(row)
         batch_bytes += len(row) + 2
     if batch:
-        output.write(prefix + b",\n".join(batch) + b";\n")
+        output.write(prefix + b",\n".join(batch) + suffix)
+
+
+def write_positioned_rows(output, table, columns, rows):
+    if not rows:
+        return
+    group, content = POSITIONED_ROWS[table]
+    grouping = ["snapshot_date", "faculty_id"]
+    if group:
+        grouping.append(group)
+    joined = " AND ".join(f"persisted.`{key}` = incoming.`{key}`" for key in grouping)
+    partition = ", ".join(f"incoming.`{key}`" for key in grouping)
+    stage = f"stage_{table}"
+    identifiers = ", ".join(f"`{column}`" for column in columns)
+    next_position = (
+        f"ROW_NUMBER() OVER (PARTITION BY {partition} ORDER BY incoming.source_position)"
+        f" + COALESCE((SELECT MAX(persisted.source_position) FROM `{table}` persisted WHERE {joined}), 0)"
+    )
+    selected = ", ".join(
+        next_position if column == "source_position" else f"incoming.`{column}`"
+        for column in columns
+    )
+    output.write(f"CREATE TEMPORARY TABLE `{stage}` LIKE `{table}`;\n".encode("ascii"))
+    write_inserts(output, stage, columns, rows)
+    output.write(f"""
+INSERT INTO `{table}` ({identifiers})
+SELECT {selected}
+FROM (
+  SELECT staged.*,
+         ROW_NUMBER() OVER (
+           PARTITION BY {", ".join(grouping)}, CAST(`{content}` AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin
+           ORDER BY source_position
+         ) AS occurrence
+  FROM `{stage}` staged
+) AS incoming
+WHERE incoming.occurrence = 1 AND NOT EXISTS (
+  SELECT 1 FROM `{table}` persisted
+  WHERE {joined} AND BINARY CAST(persisted.`{content}` AS CHAR) = BINARY CAST(incoming.`{content}` AS CHAR)
+);
+DROP TEMPORARY TABLE `{stage}`;
+""".encode("ascii"))
 
 
 def write_snapshot(output, snapshot_date, paper_years, manifest, rows):
     values = sql_row((snapshot_date, *paper_years, json_text(manifest)))
-    date_sql = sql_value(snapshot_date)
-    # Updating the snapshot row serializes replacements for this date.
+    # The snapshot row serializes concurrent merges for the same date.
     output.write(f"""
 SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION';
 START TRANSACTION;
@@ -261,12 +320,28 @@ VALUES {values} AS incoming
 ON DUPLICATE KEY UPDATE `manifest` = incoming.`manifest`,
   `publication_year_from` = incoming.`publication_year_from`,
   `publication_year_to` = incoming.`publication_year_to`;
-DELETE FROM `schools` WHERE `snapshot_date` = {date_sql};
-DELETE FROM `publications` WHERE `snapshot_date` = {date_sql};
 """.encode("ascii"))
     for table, columns in TABLE_COLUMNS.items():
-        write_inserts(output, table, columns, rows[table])
+        if table in POSITIONED_ROWS:
+            write_positioned_rows(output, table, columns, rows[table])
+        else:
+            write_inserts(output, table, columns, rows[table], keys=UPSERT_KEYS[table])
     output.write(b"COMMIT;\n")
+
+
+def import_to_mysql(command, database, snapshot=None, *, initialize_schema=True, env=None):
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,63}", database):
+        raise ValueError("Invalid MySQL database name")
+    with TemporaryFile(mode="w+b") as sql:
+        if initialize_schema:
+            schema = (SCRIPT_DIR / "schema.sql").read_text(encoding="utf-8")
+            sql.write((schema.replace("`jiaoliu`", f"`{database}`") + "\n").encode())
+        else:
+            sql.write(f"USE `{database}`;\n".encode("ascii"))
+        if snapshot:
+            write_snapshot(sql, *snapshot)
+        sql.seek(0)
+        subprocess.run(command, stdin=sql, env=env, check=True)
 
 
 def mysql_command(args):
@@ -316,14 +391,7 @@ def main():
         if args.dry_run:
             return 0
 
-        schema = (SCRIPT_DIR / "schema.sql").read_text(encoding="utf-8")
-        schema = schema.replace("`jiaoliu`", f"`{args.database}`")
-        with TemporaryFile(mode="w+b") as sql:
-            sql.write((schema + "\n").encode("utf-8"))
-            if snapshot:
-                write_snapshot(sql, *snapshot)
-            sql.seek(0)
-            subprocess.run(mysql_command(args), stdin=sql, check=True)
+        import_to_mysql(mysql_command(args), args.database, snapshot)
         print(f"数据库 {args.database} 已就绪。" if args.schema_only else f"快照已导入 {args.database}。")
     except subprocess.CalledProcessError as error:
         print(f"MySQL 执行失败，退出码 {error.returncode}。请查看上方 MySQL 错误。", file=sys.stderr)

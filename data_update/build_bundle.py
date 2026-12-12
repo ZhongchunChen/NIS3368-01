@@ -1,4 +1,4 @@
-"""将可读源码、配置和首次运行基线打包为可直接执行的 Python zipapp。"""
+"""Package the crawler, configuration and verified baseline into a portable zipapp."""
 
 import os
 import tempfile
@@ -14,29 +14,29 @@ def build():
     paths = [
         ROOT / n
         for n in (
-            "导师更新.py",
-            "更新导师",
+            "refresh_faculty.py",
+            "refresh-faculty",
             "README.md",
             "settings.json",
             "requirements.txt",
-            "初始核验.json.gz",
-            "学校来源.json",
-            "检索页模板.html",
-            "独立脚本入口.py",
-            "构建单文件.py",
+            "initial-audit.json.gz",
+            "school_sources.json",
+            "search_template.html",
+            "bundle_entrypoint.py",
+            "build_bundle.py",
         )
     ]
     paths.extend(sorted((ROOT / "cs30").glob("*.py")))
     paths.extend(sorted((ROOT / "tests").glob("test_*.py")))
     seed = ROOT.parent / TITLE
     if not seed.is_dir():
-        seed = ROOT / "基线" / TITLE
+        seed = ROOT / "baseline" / TITLE
     if len(list((seed / "分校压缩包").glob("*.zip"))) != 30:
-        raise ValueError("打包需要可验证的 30 校旧版基线")
+        raise ValueError("A verified 30-school baseline is required to build the bundle")
     stamp = sha256()
     sources = {p.relative_to(ROOT).as_posix(): p for p in paths}
-    if not sources["初始核验.json.gz"].is_file():
-        sources["初始核验.json.gz"] = ROOT / "基线" / "核验状态.json.gz"
+    if not sources["initial-audit.json.gz"].is_file():
+        sources["initial-audit.json.gz"] = seed.parent / "核验状态.json.gz"
     for name, p in sorted(sources.items()):
         stamp.update(name.encode() + b"\0" + sha256(p.read_bytes()).digest())
     seed_files = [
@@ -47,27 +47,27 @@ def build():
     for p in seed_files:
         stamp.update(p.relative_to(seed).as_posix().encode() + b"\0" + sha256(p.read_bytes()).digest())
     version = stamp.hexdigest()
-    target = ROOT.parent / "导师自动更新.pyz"
+    target = ROOT.parent / "faculty-refresh.pyz"
     with tempfile.TemporaryDirectory(dir=target.parent) as d:
         temp = Path(d) / "watch.pyz"
         temp.write_bytes(b"#!/usr/bin/env python3\n")
         with ZipFile(temp, "a", ZIP_DEFLATED, compresslevel=6) as archive:
             archive.writestr("VERSION", version + "\n")
-            archive.write(ROOT / "独立脚本入口.py", "__main__.py")
+            archive.write(ROOT / "bundle_entrypoint.py", "__main__.py")
             for name, p in sources.items():
-                archive.write(p, "自动更新/" + name)
+                archive.write(p, "data_update/" + name)
             for p in seed_files:
                 archive.write(
                     p,
-                    "基线/" + TITLE + "/" + p.relative_to(seed).as_posix(),
+                    "baseline/" + TITLE + "/" + p.relative_to(seed).as_posix(),
                     compress_type=ZIP_STORED if p.suffix == ".zip" else ZIP_DEFLATED,
                 )
         with ZipFile(temp) as archive:
             if archive.testzip():
-                raise OSError("生成的 zipapp 校验失败")
+                raise OSError("The zipapp failed its integrity check")
         temp.chmod(0o755)
         os.replace(temp, target)
-    (ROOT / "包版本.txt").write_text(version + "\n")
+    (ROOT / "bundle-version.txt").write_text(version + "\n")
     print(str(target), target.stat().st_size)
 
 

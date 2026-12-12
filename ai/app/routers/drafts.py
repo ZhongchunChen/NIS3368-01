@@ -81,7 +81,9 @@ async def stream_draft(payload: DraftRequest, request: Request):
             },
         )
 
-    prepare_fn = getattr(draft_service, "prepare_draft_stream", draft_service.stream_draft_sse)
+    prepare_fn = getattr(draft_service, "prepare_draft_stream", None)
+    if prepare_fn is None:
+        prepare_fn = draft_service.stream_draft_sse
     try:
         stream_iter = prepare_fn(
             snapshot_date=payload.snapshot_date,

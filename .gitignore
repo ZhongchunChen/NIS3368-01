@@ -14,3 +14,9 @@ __pycache__/
 .导师脚本安装锁
 # secrets
 .env
+
+# Faculty crawler runtime
+faculty_data/
+bundle-version.txt
+.bundle-install.lock
+baseline/

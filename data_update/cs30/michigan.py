@@ -16,7 +16,7 @@ CSE = re.compile(
 )
 
 
-def supplement(client, people, references, state, date, workers):
+def supplement(client, people, references, state, date, workers, *, scan_unseen=True):
     page = client.get(SITEMAP, retry=True)
     summary = {
         "url": SITEMAP,
@@ -56,7 +56,10 @@ def supplement(client, people, references, state, date, workers):
         if (m := re.match(r"https://experts\.umich\.edu/(?:api/users/)?(\d+)", u))
         for i in [m[1]]
     }
-    selected = {i for i, (_, n) in profiles.items() if weak(n) in matches or i in prior_ids or i not in known}
+    selected = {
+        i for i, (_, n) in profiles.items()
+        if weak(n) in matches or i in prior_ids or (scan_unseen and i not in known)
+    }
 
     def check(i):
         url = API + i
