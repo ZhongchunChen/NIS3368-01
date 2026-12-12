@@ -15,6 +15,10 @@ from .alumni import key
 from .net import clean, writejson
 
 
+def valid_profile_id(value):
+    return bool(value and value.upper() != "NOSCHOLARPAGE" and re.fullmatch(r"[a-zA-Z0-9_-]{10,16}", value))
+
+
 def profile_id(url):
     u = urlsplit(url or "")
     if (
@@ -31,7 +35,7 @@ def profile_id(url):
     ):
         return None
     ids = parse_qs(u.query).get("user", [])
-    return ids[0] if len(ids) == 1 and re.fullmatch(r"[a-zA-Z0-9_-]{10,16}", ids[0]) else None
+    return ids[0] if len(ids) == 1 and valid_profile_id(ids[0]) else None
 
 
 def address(uid):
@@ -106,13 +110,15 @@ class ScholarReader:
             return reply, "read"
 
 
-def update(p, candidates, reader, day, events):
+def update(p, candidates, reader, day, events, *, reference=None):
     gs = p["google_scholar"]
     old = profile_id(gs.get("url"))
     proposed = set(candidates)
-    ids = proposed | ({old} if old else set())
+    ids = proposed | ({old} if old and (not proposed or gs.get("total_citations") is not None) else set())
     check = {"checked_at": day, "status": "no_identified_profile", "source": gs.get("url")}
     gs["check"] = check
+    if not ids and reference:
+        ids.add(reference["id"])
     if len(ids) != 1:
         if ids:
             check.update(status="conflicting_profile_ids", ids=sorted(ids))
@@ -120,7 +126,7 @@ def update(p, candidates, reader, day, events):
     uid = next(iter(ids))
     url = address(uid)
     check["source"] = url
-    if not old and candidates.get(uid):
+    if uid != old and candidates.get(uid):
         gs.update(url=url, identity_source=candidates[uid])
     reply, status = reader.fetch(uid)
     if reply is None:
@@ -136,9 +142,10 @@ def update(p, candidates, reader, day, events):
     if observation:
         check["response_checked_at_utc"] = observation.isoformat()
     before = gs.get("total_citations")
+    reference_source = reference["source"] if reference and uid == reference["id"] else None
     gs.update(
         url=gs.get("url") or url,
-        identity_source=gs.get("identity_source") or candidates.get(uid),
+        identity_source=gs.get("identity_source") or candidates.get(uid) or reference_source,
         total_citations=number,
         observed_at=observation.date().isoformat() if observation else day,
     )

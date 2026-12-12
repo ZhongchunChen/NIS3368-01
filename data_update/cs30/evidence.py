@@ -9,7 +9,9 @@ from urllib.parse import urlsplit
 
 from lxml import html as lh
 
-from .net import clean, weburl
+from .alumni import headings_match
+from .net import clean, image_url, weburl
+from .scholar import profile_id
 
 YEAR = r"20\d{2}"
 TERM = re.compile(
@@ -97,9 +99,12 @@ def role(t, sec=""):
 @dataclass
 class Profile:
     named: bool = False
+    identity_confirmed: bool = False
     passages: list = field(default_factory=list)
     headings: list = field(default_factory=list)
     topics: list = field(default_factory=list)
+    portrait: str | None = None
+    scholar_ids: list[str] = field(default_factory=list)
     join_links: list = field(default_factory=list)
     home_links: list = field(default_factory=list)
     pids: list = field(default_factory=list)
@@ -107,6 +112,40 @@ class Profile:
     end: str = ""
     end_reason: str = ""
     pending: str = ""
+
+
+def research_topics(node):
+    topics = []
+    for header in node.xpath(".//h2|.//h3|.//h4|.//dt"):
+        if not re.fullmatch(
+            r"research (?:areas|interests|topics|specialties)[: ]*", clean(" ".join(header.itertext())), re.I
+        ):
+            continue
+        following = header.getnext()
+        if following is None or following.tag not in ("ul", "ol", "dd", "p", "div", "section"):
+            continue
+        if following.xpath(".//h1|.//h2|.//h3|.//h4|.//dt"):
+            continue
+        for element in following.xpath(".//li|.//p[not(ancestor::li)]") or [following]:
+            value = clean(" ".join(element.itertext()))
+            if (
+                2 <= len(value) <= 95
+                and not re.search(r"https?://|[.!?]\s|view all|learn more", value, re.I)
+                and value not in topics
+            ):
+                topics.append(value)
+    return topics
+
+
+def profile_portrait(node, url, names):
+    keys = {normname(name) for name in names if name}
+    for img in node.xpath(".//img[@alt]"):
+        label = re.sub(r"^(?:headshot|portrait|photo(?:graph)?|image)\s+of\s+", "", clean(img.get("alt")), flags=re.I)
+        if normname(label) in keys:
+            portrait = image_url(img, url)
+            if portrait and urlsplit(portrait).scheme == "https":
+                return portrait
+    return None
 
 
 def inspect_page(body, url, names, school, linked=False):
@@ -147,29 +186,20 @@ def inspect_page(body, url, names, school, linked=False):
         paragraphs.extend(x.strip() for x in re.split(r"(?<=[.!?])\s+(?=[A-Z])", intro) if 10 < len(x) < 650)
     result.passages = paragraphs
     if result.named:
-        for header in node.xpath(".//h2|.//h3|.//h4|.//dt"):
-            if not re.fullmatch(
-                r"research (?:areas|interests|topics|specialties)[: ]*", clean(" ".join(header.itertext())), re.I
-            ):
-                continue
-            following = header.getnext()
-            if following is None or following.tag not in ("ul", "ol", "dd", "p"):
-                continue
-            elements = following.xpath("./li") or [following]
-            for e in elements:
-                value = clean(" ".join(e.itertext()))
-                if (
-                    2 <= len(value) <= 95
-                    and not re.search(r"https?://|[.!?]\s|view all|learn more", value, re.I)
-                    and value not in result.topics
-                ):
-                    result.topics.append(value)
+        result.topics = research_topics(node)
+    result.identity_confirmed = result.named and any(headings_match(doc, name) for name in names if name)
+    if result.identity_confirmed:
+        result.portrait = profile_portrait(node, url, names)
 
     for a in node.xpath(".//a[@href]"):
         href = weburl(url, a.get("href"))
         label = clean(" ".join(a.itertext()))
         if not href:
             continue
+        if result.identity_confirmed and (uid := profile_id(href)):
+            label_parts = [label, a.get("title", ""), a.get("aria-label", ""), *a.xpath(".//img/@alt")]
+            if a.get("itemprop") == "sameAs" or re.search(r"\bscholar\b", " ".join(label_parts), re.I):
+                result.scholar_ids.append(uid)
         m = re.fullmatch(r"/(?:pers/hd/[^/]+/|pid/)([\w./-]+?)(?:\.html|\.xml|\.bib)?/?", urlsplit(href).path)
         if (
             urlsplit(href).hostname in ("dblp.org", "dblp.uni-trier.de")
@@ -183,7 +213,7 @@ def inspect_page(body, url, names, school, linked=False):
             r"(?:personal (?:home ?page|website|webpage)|my (?:website|homepage)|homepage|personal site)",
             label,
             re.I,
-        ):
+        ) or (result.identity_confirmed and own_domain(url, school) and label.casefold() == "website"):
             result.home_links.append(href)
         if re.fullmatch(
             r"(?:join (?:us|my (?:lab|group)|our (?:lab|group))|prospective (?:Ph\.?D\.? |graduate |research )?students?|(?:research |PhD )?(?:openings|positions|opportunities)|recruiting|work with (?:us|me))",
@@ -192,6 +222,7 @@ def inspect_page(body, url, names, school, linked=False):
         ):
             result.join_links.append(href)
     result.pids = list(dict.fromkeys(result.pids))
+    result.scholar_ids = list(dict.fromkeys(result.scholar_ids))
     result.join_links = list(dict.fromkeys(result.join_links))
     result.home_links = list(dict.fromkeys(result.home_links))
     if not result.named:

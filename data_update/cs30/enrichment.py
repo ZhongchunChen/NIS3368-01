@@ -32,7 +32,7 @@ from .alumni import (
 )
 from .group_stats import apply_stats, group_stats
 from .net import clean, weburl
-from .scholar import ScholarReader, profile_id
+from .scholar import ScholarReader
 from .scholar import update as update_scholar
 
 
@@ -175,7 +175,6 @@ def enrich_one(p, directory, client, reader, day):
             sources[group["links"][k]] = "linked_lab"
     queue = [(u, typ, 0, None) for u, typ in sources.items()]
     attempts = {}
-    scholar_ids = {}
     found = list(initial)
     statistics = []
     events = []
@@ -197,10 +196,6 @@ def enrich_one(p, directory, client, reader, day):
             if not any(headings_match(doc, n) for n in [p["name"], *p["also_listed_as"]]) and not rosters.get(u):
                 attempts[u]["status"] = "no_exact_heading_for_group_lookup"
                 continue
-            for a in doc.xpath("//a[@href]"):
-                uid = profile_id(weburl(reply.url, a.get("href")))
-                if uid and re.search(r"scholar", text(a) + " " + str(a.get("title", "")), re.I):
-                    scholar_ids[uid] = reply.url
         scoped = kind != "linked_group_page"
         if not scoped:
             claim = leader_evidence(doc, [p["name"], *p["also_listed_as"]])
@@ -231,7 +226,10 @@ def enrich_one(p, directory, client, reader, day):
                         basis = {"source": reply.url, "quote": claim} if claim else None
                     if depth == 0 or scoped or within_site(reply.url, link):
                         queue.append((link, "linked_group_page", depth + 1, basis))
-    update_scholar(p, scholar_ids, reader, day, events)
+    update_scholar(
+        p, p["refresh"].get("scholar_profiles", {}), reader, day, events,
+        reference=p["refresh"].get("scholar_reference"),
+    )
     # Keep distinct published evidence per person, including group membership vs advisor relationship.
     grouped = group_by_identity(found)
     seen_names = set()
