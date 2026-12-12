@@ -62,19 +62,25 @@ def alltxt(node, sel):
     return [txt(e) for e in node.select(sel) if txt(e)]
 
 
+def image_url(img, base):
+    for attr in ("data-src", "data-lazy-src", "data-original", "data-srcset", "src", "srcset"):
+        value = (img.get(attr) or "").strip()
+        if attr.endswith("srcset"):
+            value = next(iter(value.split(",", 1)[0].split()), "")
+        url = weburl(base, value)
+        if url and not re.search(
+            r"placeholder|default[_.-]?(?:profile|person|avatar)|no[-_]?(?:image|photo|profile)"
+            r"|blank\.(?:gif|svg)|/logo|silhouette|fallback|unknown[-_]?person",
+            url,
+            re.I,
+        ):
+            return url
+    return None
+
+
 def thumb(card, base):
     img = card.select_one("img") if card else None
-    if img:
-        for key in ("data-src", "data-lazy-src", "src", "srcset"):
-            val = img.get(key, "").split(",")[0].split(" ")[0]
-            url = weburl(base, val)
-            if url and not re.search(
-                r"placeholder|default[_.-]?(?:profile|person|avatar)|no[-_]?photo|blank\.(gif|svg)|/logo",
-                url,
-                re.I,
-            ):
-                return url
-    return None
+    return image_url(img, base) if img is not None else None
 
 
 def atomic(path, data):

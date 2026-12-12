@@ -96,6 +96,19 @@ class Scholar(unittest.TestCase):
         self.assertEqual(citation_cell(self.body("林风"), ["林风"])[0], 1240)
         self.assertIsNone(citation_cell(self.body().replace(b">All<", b">Since 2019<"), [NAME])[0])
 
+    def test_reference_is_saved_only_after_the_scholar_name_matches(self):
+        p = {"id": "1", "school_key": "s", "name": NAME, "google_scholar": {}}
+        reader = Mock()
+        reference = {"id": UID, "source": "https://csrankings.org/"}
+        reader.fetch.return_value = (Reply(address(UID), 200, self.body("Someone Else")), "read")
+        update(p, {}, reader, DAY, [], reference=reference)
+        self.assertEqual(p["google_scholar"]["check"]["status"], "name_mismatch")
+        self.assertNotIn("url", p["google_scholar"])
+        reader.fetch.return_value = (Reply(address(UID), 200, self.body()), "read")
+        update(p, {}, reader, DAY, [], reference=reference)
+        self.assertEqual(p["google_scholar"]["total_citations"], 1240)
+        self.assertEqual(p["google_scholar"]["identity_source"], reference["source"])
+
     def test_limited_previous_observation_and_time(self):
         gs = {"url": address(UID), "total_citations": 7, "observed_at": "2024-01-15"}
         p = {"id": "1", "school_key": "s", "name": NAME, "google_scholar": gs}

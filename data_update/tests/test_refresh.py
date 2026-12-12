@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from cs30.bibliography import parse_pids
+from cs30.directories import CSR
 from cs30.engine import CODE, TITLE, update_papers
 from cs30.evidence import Profile, inspect_page, parse_notices
 from cs30.faculty import blank, directory_plan, query_person
@@ -57,6 +58,39 @@ class Decisions(unittest.TestCase):
         record, events, *_ = check(self.person, [], Pages(profile("I left Example University in December 2026.")))
         self.assertIsNone(record)
         self.assertEqual(events[-1]["reason"], "departed")
+
+    def test_profile_completes_roster_photo_topics_and_scholar(self):
+        page = f"""
+        <main><article><h1>{NAME}</h1>
+        <img alt="Mentor Name" src="/other.jpg">
+        <img alt="Portrait of {NAME}" src="/placeholder.png" data-src="/faculty/river.png">
+        <a aria-label="Google Scholar profile" href="https://scholar.google.com/citations?user=example00001"></a>
+        <h2>Research Interests</h2><div><div><span><p>Cryptography</p></span></div></div>
+        <h2>Office</h2><div>101</div>
+        </article></main>
+        """
+        card = directory("Assistant Professor")
+        record, events, *_ = check(self.seed, [card], Pages(page), True)
+        self.assertEqual(record["portrait"], {"url": "https://cs.example.edu/faculty/river.png", "source": HOME})
+        self.assertEqual(record["official_topics"], [{"value": "Cryptography", "source": HOME}])
+        self.assertEqual(record["refresh"]["scholar_profiles"], {"example00001": HOME})
+        self.assertIn("photo_changed", {event["type"] for event in events})
+
+    def test_scholar_reference_requires_a_unique_named_match(self):
+        card = directory("Assistant Professor")
+        def reference(name, uid):
+            return dict(
+                card, name=name, roster=CSR, profile=None,
+                csr=dict(name=name, affiliation=SCHOOL["name"], scholarid=uid),
+            )
+
+        other = reference("Unrelated Person", "example00002")
+        verified_name = reference(NAME, "example00001")
+        missing = reference(NAME, "NOSCHOLARPAGE")
+        record, *_ = check(self.seed, [card, verified_name, other, missing], Pages(), True)
+        self.assertEqual(record["refresh"]["scholar_reference"], {"id": "example00001", "source": CSR})
+        record, *_ = check(self.seed, [card, verified_name, reference(NAME, "example00003")], Pages(), True)
+        self.assertIsNone(record["refresh"]["scholar_reference"])
 
     def test_timeout_and_unrelated_departure_keep_previous(self):
         record, events, *_ = check(self.person, [], Pages())

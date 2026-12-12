@@ -17,6 +17,7 @@ from .evidence import (
     role,
 )
 from .net import clean, weburl
+from .scholar import valid_profile_id
 from .watch import urls_for
 
 
@@ -239,6 +240,8 @@ def query_person(job):
     leads = []
     encountered = {}
     named_profiles = set()
+    profile_portraits = {}
+    scholar_profiles = {}
     source_terms = {}
     discovered = []
     if is_new and ref and ref.get("profile"):
@@ -304,7 +307,7 @@ def query_person(job):
             ):
                 p["official_profile"] = key
                 event("profile_link_changed", verified_card["roster"], before=known_url, after=key)
-            if doc.topics and "profile" in kinds and own_domain(reply.url, school):
+            if doc.topics and "profile" in kinds and (own_domain(reply.url, school) or doc.identity_confirmed):
                 prior = [t["value"] for t in p["official_topics"] if urlkey(t["source"]) == urlkey(reply.url)]
                 if set(prior) != set(doc.topics):
                     p["official_topics"] = [
@@ -318,6 +321,10 @@ def query_person(job):
                     )
             if "profile" in kinds or "appointment" in kinds:
                 named_profiles.add(reply.url)
+                for uid in doc.scholar_ids:
+                    scholar_profiles.setdefault(uid, reply.url)
+            if "profile" in kinds and doc.portrait:
+                profile_portraits[reply.url] = doc.portrait
             if "profile" in kinds and from_page and not p.get("personal_homepage"):
                 p["personal_homepage"] = reply.url
             if key not in p["person_pages_read"] and "profile" in kinds:
@@ -333,7 +340,10 @@ def query_person(job):
             if from_page is None:
                 for v in doc.join_links[:3]:
                     discovered.append((v, "recruitment", key))
-                if is_new or not p.get("personal_homepage"):
+                if "profile" in kinds and (
+                    not p.get("personal_homepage")
+                    or (doc.identity_confirmed and urlkey(key) == urlkey(p.get("official_profile")))
+                ):
                     for v in doc.home_links[:1]:
                         discovered.append((v, "profile", key))
         if "profile" in kinds or "recruitment" in kinds or "appointment" in kinds:
@@ -501,6 +511,8 @@ def query_person(job):
                 flag("conflicting_title", best["roster"], before=prior_t, after=best["title"])
         if not ranked and not claims:
             flag("current_role_not_reconfirmed", old["source"])
+    prior_portrait = p.get("portrait")
+    portrait = prior_portrait
     for r in official:
         if r["roster"] not in p["roster_sources"]:
             p["roster_sources"].append(r["roster"])
@@ -524,10 +536,18 @@ def query_person(job):
             r["portrait"],
             re.I,
         ):
-            prev = p.get("portrait")
-            if not prev or (prev["source"] == r["roster"] and prev["url"] != r["portrait"]):
-                p["portrait"] = {"url": r["portrait"], "source": r["roster"]}
-                event("photo_changed", r["roster"], before=prev, after=p["portrait"])
+            if not portrait or portrait["source"] == r["roster"]:
+                portrait = {"url": r["portrait"], "source": r["roster"]}
+    if profile_portraits:
+        primary = max(
+            profile_portraits,
+            key=lambda url: (urlkey(url) == urlkey(p.get("official_profile")), own_domain(url, school)),
+        )
+        if own_domain(primary, school) or not portrait or portrait["source"] == primary:
+            portrait = {"url": profile_portraits[primary], "source": primary}
+    if portrait != prior_portrait:
+        p["portrait"] = portrait
+        event("photo_changed", portrait["source"], before=prior_portrait, after=portrait)
     records = p["admissions"]
     oldnotices = records["verified_notices"]
     years(p, year)
@@ -650,11 +670,20 @@ def query_person(job):
             records["dated_evidence_for_review"].append(n)
             flag("recruitment_statement_to_review", n["source"], quote=n["quote"])
     # Known values retain their own provenance. A directory sighting does not renew a manual quota.
+    name_keys = {normname(name) for name in names}
+    reference_ids = {
+        row["csr"]["scholarid"]
+        for row in rows
+        if row["roster"] == CSR and normname(row["name"]) in name_keys
+        and valid_profile_id(row["csr"].get("scholarid"))
+    }
     p["refresh"] = {
         "attempted_on": date,
         "official_directory_seen": bool(official),
         "named_pages_read": sorted(set(encountered.values())),
         "named_profile_pages": sorted(named_profiles),
+        "scholar_profiles": scholar_profiles,
+        "scholar_reference": {"id": next(iter(reference_ids)), "source": CSR} if len(reference_ids) == 1 else None,
         "current_role_reconfirmed": bool(ranked or claims),
         "source_attempts": source_status,
     }
