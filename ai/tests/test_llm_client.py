@@ -91,6 +91,27 @@ def test_complete_json_raises_validation_error_on_dirty_output():
         client.complete_json("sys", "usr", json.loads)
 
 
+def test_embed_texts_splits_large_batches_and_preserves_input_order():
+    batch_sizes = []
+
+    def create(*, input, **kwargs):
+        batch_sizes.append(len(input))
+        if len(input) > 25:
+            raise _HTTPStatusError(400, "embedding batch limit exceeded")
+        return SimpleNamespace(data=[
+            SimpleNamespace(index=index, embedding=[float(value)])
+            for index, value in reversed(list(enumerate(input)))
+        ])
+
+    sdk = SimpleNamespace(embeddings=SimpleNamespace(create=create))
+    client = OpenAICompatibleLLMClient(_settings(), embed_sdk_client=sdk)
+
+    assert client.embed_texts([str(index) for index in range(64)]) == [
+        [float(index)] for index in range(64)
+    ]
+    assert batch_sizes == [24, 24, 16]
+
+
 def test_separate_chat_and_embedding_providers_use_distinct_urls_keys_and_models():
     created_clients: list[dict] = []
     chat_models_used: list[str] = []
