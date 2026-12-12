@@ -29,11 +29,11 @@ mysql --default-character-set=utf8mb4 --host=127.0.0.1 --user=root -p < ./databa
 
 ## 导入自动更新产物
 
-仓库的 `自动更新/` 可手动运行，也可用 macOS launchd 定时运行，校验通过的产物发布到 `导师更新记录/最新/`。在仓库根目录将 `--data-dir` 指向其中包含 `覆盖与来源.json` 的资料目录。
+仓库的 `data_update/` 可手动运行，也可用 macOS launchd 定时运行，校验通过的产物发布到 `faculty_data/history/latest/`。在仓库根目录将 `--data-dir` 指向其中包含 `覆盖与来源.json` 的资料目录。
 
 ```powershell
-python .\database\init_mysql.py --data-dir '.\导师更新记录\最新\美国CS研究生Top30' --dry-run
-python .\database\init_mysql.py --data-dir '.\导师更新记录\最新\美国CS研究生Top30' --host 127.0.0.1 --user root --password
+python .\database\init_mysql.py --data-dir '.\faculty_data\history\latest\美国CS研究生Top30' --dry-run
+python .\database\init_mysql.py --data-dir '.\faculty_data\history\latest\美国CS研究生Top30' --host 127.0.0.1 --user root --password
 ```
 
 导入使用总清单的快照年份读取向前五个自然年的论文文件，例如快照年份为 2027 时读取 `publications_2023_2027.jsonl`。会议计数仅从同年份区间的来源字段提取，其他区间的历史值保存在原始导师 JSON 中。

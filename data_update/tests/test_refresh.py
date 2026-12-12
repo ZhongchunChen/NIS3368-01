@@ -191,14 +191,14 @@ class Infrastructure(unittest.TestCase):
             root = Path(d)
             s = settings(CODE / "settings.json")
             s.update(history_dir=root / "history", cache_dir=root / "cache")
-            previous = s["history_dir"] / "版本" / "previous"
+            previous = s["history_dir"] / "versions" / "previous"
             name = "美国CS研究生Top30"
             (previous / name).mkdir(parents=True)
             (previous / name / "覆盖与来源.json").write_text("{}")
-            latest = s["history_dir"] / "最新"
+            latest = s["history_dir"] / "latest"
             latest.symlink_to(previous, target_is_directory=True)
             with patch("cs30.engine.dataset", side_effect=ValueError("unreadable input")):
                 with self.assertRaises(ValueError):
                     run(s)
             self.assertEqual(latest.resolve(), previous.resolve())
-            self.assertEqual(list((s["history_dir"] / "版本").iterdir()), [previous])
+            self.assertEqual(list((s["history_dir"] / "versions").iterdir()), [previous])

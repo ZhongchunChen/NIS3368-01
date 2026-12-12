@@ -29,7 +29,7 @@ def settings(path):
         or float(s["per_host_interval_seconds"]) < 0
         or float(s["http_timeout_seconds"]) <= 0
     ):
-        raise ValueError("请检查并发数、请求间隔和超时配置")
+        raise ValueError("Check worker count, request interval and timeout settings")
     return s
 
 
@@ -40,7 +40,7 @@ def locked(path):
         try:
             fcntl.flock(out, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise RuntimeError(f"已有更新任务运行中，锁文件位于 {path}") from None
+            raise RuntimeError(f"A refresh job already holds the lock at {path}") from None
         try:
             yield
         finally:
@@ -57,39 +57,38 @@ def run(s, *, http_run_id=None):
     history = s["history_dir"]
     cache = s["cache_dir"]
     with ExitStack() as stack:
-        for p in sorted({history / ".更新锁", cache / ".缓存锁"}):
+        for p in sorted({history / ".refresh.lock", cache / ".cache.lock"}):
             stack.enter_context(locked(p))
         now = datetime.now(ZoneInfo(s["timezone"]))
         day = now.date().isoformat()
         tag = now.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
-        latest = history / "最新"
-        versions = history / "版本"
+        latest = history / "latest"
+        versions = history / "versions"
         versions.mkdir(exist_ok=True)
         if latest.exists() or latest.is_symlink():
             if not latest.is_symlink() or not (latest / TITLE / "覆盖与来源.json").is_file():
-                raise RuntimeError("最新指针异常，请核对 " + str(latest))
+                raise RuntimeError("Invalid latest release pointer: " + str(latest))
             baseline = (latest / TITLE).resolve()
         else:
             baseline = s["data_parent"] / TITLE
-            bundled = engine.CODE / "基线" / TITLE
-            if not baseline.exists() and bundled.is_dir() and s["data_parent"] == engine.CODE.parent:
-                baseline = bundled
-            if not (baseline / "覆盖与来源.json").is_file():
-                raise ValueError(
-                    "首次运行需要旧版 30 校基线，可直接使用附带基线的导师自动更新.pyz，或在 settings.json 的 data_parent 指向原资料库所在目录。"
-                )
-        stage = versions / (".准备-" + tag)
+            bundled = engine.CODE / "baseline" / TITLE
+            legacy = engine.CODE.parent / "导师更新记录" / "最新" / TITLE
+            candidates = (baseline, legacy, engine.CODE.parent / TITLE, bundled, engine.CODE / "基线" / TITLE)
+            baseline = next((path for path in candidates if (path / "覆盖与来源.json").is_file()), None)
+            if baseline is None:
+                raise ValueError("Import the verified 30-school baseline before the first refresh.")
+        stage = versions / (".staging-" + tag)
         ready = versions / tag
         stage.mkdir()
-        pending = history / (".最新-" + tag)
-        progress = "读取上次版本"
+        pending = history / (".latest-" + tag)
+        progress = "Load the previous release"
         try:
+            schools = json.loads((engine.CODE / "school_sources.json").read_bytes())
             reg, pp, prior_works = engine.dataset(baseline)
             state = engine.read_state(baseline)
-            schools = json.loads((engine.CODE / "学校来源.json").read_bytes())
             workers = s["workers"]
             if set(schools) != set(pp):
-                raise ValueError("校源表与基线的 30 所学校不一致")
+                raise ValueError("The configured schools differ from the previous release")
             client = Client(
                 cache,
                 http_run_id or tag,
@@ -98,7 +97,7 @@ def run(s, *, http_run_id=None):
                 max_age_seconds=60 * s.get("http_cache_minutes", 0),
             )
             stack.callback(client.db.close)
-            progress = "复查 30 校的官方名录和 CSRankings"
+            progress = "Read official faculty directories and CSRankings for 30 schools"
             log(progress)
             rosters, pages = directories.collect(schools, client, workers)
             refs, csr_error = directories.csrankings(schools, client)
@@ -114,7 +113,7 @@ def run(s, *, http_run_id=None):
                 if row.get("error") or row.get("warning")
             ]
             if not any(rosters.values()):
-                raise RuntimeError("本轮未读到任何校方名录，保留上一版本")
+                raise RuntimeError("No official faculty directory was readable")
             if csr_error:
                 failures.append(dict(kind="csrankings", source=directories.CSR, reason=csr_error))
             else:
@@ -128,7 +127,7 @@ def run(s, *, http_run_id=None):
                                 reason="no_matching_affiliation",
                             )
                         )
-            progress = "核对具名个人页及招生说明"
+            progress = "Verify named faculty pages and admissions notices"
             log(progress)
             people, events, review, linked, metrics = engine.scan(
                 schools, pp, rosters, pages, refs, state, client, workers, day
@@ -136,10 +135,10 @@ def run(s, *, http_run_id=None):
             feeds, errors, files = programs.named_lists(client)
             failures.extend(dict(kind="program_list", **e) for e in errors)
             programs.apply_lists(people, feeds, day, events)
-            progress = "核对课题组、毕业生经历、公开组级统计及 Scholar 引用"
+            progress = "Verify research groups, alumni history and Scholar citations"
             log(progress)
             events.extend(enrichment.enrich(people, client, day, workers))
-            progress = "核对 DBLP 官方快照及作者变更"
+            progress = "Verify the DBLP snapshot and author records"
             log(progress)
             works, paper_source, paper_error = engine.update_papers(
                 people, prior_works, linked, cache, day, events, review, metrics
@@ -150,7 +149,7 @@ def run(s, *, http_run_id=None):
             }
             if paper_error:
                 failures.append(dict(kind="dblp", source="https://dblp.org/xml/dblp.xml.gz", reason=paper_error))
-                log("DBLP 本轮不可用，保留原有论文证据")
+                log("DBLP is unavailable. Keeping previously verified publication records.")
             if not csr_error:
                 source["csrankings"] = {
                     "url": directories.CSR,
@@ -172,7 +171,7 @@ def run(s, *, http_run_id=None):
                                 )
                             )
             cycle = s.get("admissions_year") or (now.year + int(now.month >= 7))
-            progress = "生成 30 个分校包、离线网页与完整资料包"
+            progress = "Build 30 school archives, the offline search page and the full archive"
             log(progress)
             summary = release.build(
                 stage,
@@ -194,7 +193,7 @@ def run(s, *, http_run_id=None):
                 cycle,
                 files,
             )
-            progress = "校验所有压缩包、个人档案及网页数据"
+            progress = "Verify archives, faculty dossiers and the offline search index"
             log(progress)
             receipt = verify(stage)
             receipt["format_compatibility"] = compatibility(stage, baseline)
@@ -221,7 +220,7 @@ def run(s, *, http_run_id=None):
             }
         except Exception as e:
             writejson(
-                history / "日志" / (tag + "-失败.json"),
+                history / "logs" / (tag + "-failed.json"),
                 dict(version=tag, stage=progress, error=type(e).__name__, message=str(e)),
             )
             raise

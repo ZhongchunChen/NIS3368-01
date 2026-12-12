@@ -1,0 +1,16 @@
+{
+  "data_parent": "../faculty_data",
+  "history_dir": "../faculty_data/history",
+  "cache_dir": "../faculty_data/cache",
+  "timezone": "Asia/Shanghai",
+  "schedule": {
+    "days": [
+      "sat"
+    ],
+    "time": "09:00"
+  },
+  "workers": 24,
+  "http_timeout_seconds": 12,
+  "per_host_interval_seconds": 0.25,
+  "admissions_year": null
+}

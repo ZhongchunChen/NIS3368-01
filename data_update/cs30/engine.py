@@ -37,10 +37,16 @@ def dataset(root):
 
 def read_state(root):
     persisted = root.resolve().parent / "核验状态.json.gz"
-    for path in (persisted, CODE / "初始核验.json.gz", CODE / "基线" / "核验状态.json.gz"):
+    for path in (
+        persisted,
+        CODE / "initial-audit.json.gz",
+        CODE / "baseline" / "核验状态.json.gz",
+        CODE / "初始核验.json.gz",
+        CODE / "基线" / "核验状态.json.gz",
+    ):
         if path.is_file():
             return json.loads(gzip.decompress(path.read_bytes()))
-    raise ValueError("缺少与资料包配套的任职核验。请先执行 init --from-bundle 导入已有的单文件脚本。")
+    raise ValueError("No appointment audit accompanies this snapshot. Import its matching bundle with init --from-bundle.")
 
 
 def scan(schools, people, rosters, pages, refs, state, client, workers, day):
@@ -94,7 +100,7 @@ def scan(schools, people, rosters, pages, refs, state, client, workers, day):
                     metrics[k]["people_observed_in_directory"] += 1
             completed += 1
             if completed % 600 == 0:
-                print("已处理具名档案", completed, "/", len(jobs), flush=True)
+                print("Verified named faculty profiles", completed, "/", len(jobs), flush=True)
     return result, events, review, pids, metrics
 
 

@@ -40,7 +40,7 @@ Invoke-RestMethod http://127.0.0.1:4173/api/v1/health
 
 ## 接入小组导师快照
 
-小组仓库提供 `自动更新/` 的资料导出和 `database/` 的 MySQL 导入。交留本地服务可读取同一份发布快照，再通过 API 给页面提供数据。下面在 `frontend` 目录执行，转换需要 Python 3.9 或更新版本。
+小组仓库提供 `data_update/` 的资料导出和 `database/` 的 MySQL 导入。交留本地服务可读取同一份发布快照，再通过 API 给页面提供数据。下面在 `frontend` 目录执行，转换需要 Python 3.9 或更新版本。
 
 ```powershell
 python .\import_faculty.py "C:\资料\美国CS研究生Top30" --output .\faculty-catalog.local.json
@@ -48,7 +48,7 @@ $env:JIAOLIU_CATALOG = (Resolve-Path '.\faculty-catalog.local.json').Path
 node server.cjs
 ```
 
-输入目录应包含 `覆盖与来源.json` 和 `分校压缩包/`。可以用已解压的总 ZIP 中的资料目录，或自动更新目录下 `导师更新记录/最新/美国CS研究生Top30/`。转换按上游 `faculty.jsonl` 与 `publications_YYYY_YYYY.jsonl` 核对学校、导师 ID、论文关联和人数。新一轮转换时可以给 `--output` 传一个新文件名。
+输入目录应包含 `覆盖与来源.json` 和 `分校压缩包/`。可以用已解压的总 ZIP 中的资料目录，或自动更新目录下 `faculty_data/history/latest/美国CS研究生Top30/`。转换按上游 `faculty.jsonl` 与 `publications_YYYY_YYYY.jsonl` 核对学校、导师 ID、论文关联和人数。新一轮转换时可以给 `--output` 传一个新文件名。
 
 接入后，导师库、详情、榜单与关键词匹配使用快照。榜单按所选年份的 DBLP 论文数排列，Scholar 引用保留全时段口径，缺失指标用「—」展示。学院字段缺失的条目保留空值。该快照为美国 CS 师资，专业过滤统一使用「计算机科学」。套磁仍用本地模板，匹配仍用关键词。真实模型、账号与 MySQL 的 REST 服务由组内后继实现提供。
 

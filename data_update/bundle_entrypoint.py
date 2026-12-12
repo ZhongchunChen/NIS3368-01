@@ -13,39 +13,39 @@ TITLE = "美国CS研究生Top30"
 def main():
     bundle = Path(sys.argv[0]).resolve()
     parent = bundle.parent
-    source = parent / "自动更新"
+    source = parent / "data_update"
     with ZipFile(bundle) as archive:
         build = archive.read("VERSION").decode().strip()
-        with (parent / ".导师脚本安装锁").open("a") as lock:
+        with (parent / ".bundle-install.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            marker = source / "包版本.txt"
+            marker = source / "bundle-version.txt"
             if source.exists() and not (marker.is_file() and marker.read_text().strip() == build):
-                source = parent / ("自动更新-" + build[:12])
+                source = parent / ("data_update-" + build[:12])
             if not source.exists():
-                with tempfile.TemporaryDirectory(prefix=".导师脚本准备-", dir=parent) as temp:
-                    stage = Path(temp) / "自动更新"
+                with tempfile.TemporaryDirectory(prefix=".bundle-stage-", dir=parent) as temp:
+                    stage = Path(temp) / "data_update"
                     for member in archive.infolist():
-                        if member.filename.startswith("自动更新/"):
+                        if member.filename.startswith("data_update/"):
                             archive.extract(member, temp)
-                    (stage / "更新导师").chmod(0o755)
-                    (stage / "包版本.txt").write_text(build + "\n")
+                    (stage / "refresh-faculty").chmod(0o755)
+                    (stage / "bundle-version.txt").write_text(build + "\n")
                     os.rename(stage, source)
-            if (source / "包版本.txt").read_text().strip() != build:
-                raise SystemExit("该脚本的安装目录与包版本不符。请将 .pyz 放到新建的文件夹运行。")
+            if (source / "bundle-version.txt").read_text().strip() != build:
+                raise SystemExit("The bundle version does not match the installed crawler. Move the .pyz into a new folder.")
             # New copies use the embedded historical seed, so even the first comparison works offline.
-            fallback = source / "基线"
+            fallback = source / "baseline"
             if (
                 not (parent / TITLE / "覆盖与来源.json").is_file()
                 and not (fallback / TITLE / "覆盖与来源.json").is_file()
             ):
-                with tempfile.TemporaryDirectory(prefix=".基线准备-", dir=source) as temp:
+                with tempfile.TemporaryDirectory(prefix=".baseline-stage-", dir=source) as temp:
                     for member in archive.infolist():
-                        if member.filename.startswith("基线/"):
+                        if member.filename.startswith("baseline/"):
                             archive.extract(member, temp)
-                    os.rename(Path(temp) / "基线", fallback)
-    entry = source / "更新导师"
+                    os.rename(Path(temp) / "baseline", fallback)
+    entry = source / "refresh-faculty"
     args = sys.argv[1:] or ["--help"]
-    preferred = parent / "自动更新" / "settings.json"
+    preferred = parent / "data_update" / "settings.json"
     if (
         source != preferred.parent
         and preferred.is_file()

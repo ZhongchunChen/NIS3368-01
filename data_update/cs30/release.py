@@ -444,7 +444,7 @@ def build(
         people=all_search,
         roles=ROLES,
     )
-    template = (CODE / "检索页模板.html").read_text()
+    template = (CODE / "search_template.html").read_text()
     html = (
         template.replace("__CYCLE__", str(cycle))
         .replace("__DATE__", day)

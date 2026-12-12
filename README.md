@@ -34,7 +34,7 @@
 | `ai/` | Python 3.12 / FastAPI 内部 AI 微服务：PII 脱敏、注入防护、Chroma 进程内向量同步、两阶段语义匹配、套磁信生成 | [backend/README.md](backend/README.md) |
 | `database/` | MySQL 8.4 权威建表脚本 `schema.sql`、快照校验导入工具 `init_mysql.py`、本地 Mock 测试数据 | [database/README.md](database/README.md) |
 | `nginx/` | Nginx 同源网关配置（`S11` 安全响应头、`S12` 静态资源白名单、防伪造 `X-Forwarded-For`） | [nginx/nginx.conf](nginx/nginx.conf) |
-| `自动更新/` | 美国 Top 30 CS 院校官网与 DBLP/Scholar 定时采集与核验工具（产出分校 ZIP、总 ZIP 与 `覆盖与来源.json`） | [自动更新/README.md](自动更新/README.md) |
+| `data_update/` | 美国 Top 30 CS 院校官网与 DBLP/Scholar 定时采集与核验工具（产出分校 ZIP、总 ZIP 与 `覆盖与来源.json`） | [data_update/README.md](data_update/README.md) |
 | `compose.yaml` | 生产/集成全栈 Docker Compose 编排（Nginx + Go + AI + MySQL + Redis） | [backend/docs/verification.md](backend/docs/verification.md) |
 | `.env.example` | 环境变量配置模板（包含 Chat 与 Embedding 解耦配置及生产密钥校验说明） | [.env.example](.env.example) |
 
@@ -78,13 +78,13 @@ sudo docker compose exec -T mysql \
   < database/mock/seed.sql
 ```
 
-- **方式 B：导入正式 Top 30 快照（由 `自动更新/` 生成）**
+- **方式 B：导入正式 Top 30 快照（由 `data_update/` 生成）**
 
 ```bash
-# 先校验并生成/更新快照（详见 自动更新/README.md）
+# 先校验并生成/更新快照（详见 data_update/README.md）
 # 然后将快照导入 MySQL（详见 database/README.md）：
 python3 database/init_mysql.py \
-  --data-dir ./导师更新记录/最新/美国CS研究生Top30 \
+  --data-dir ./faculty_data/history/latest/美国CS研究生Top30 \
   --host 127.0.0.1 --port 3306 --user jiaoliu --password
 ```
 
@@ -106,14 +106,14 @@ sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
 | Python AI 离线单测 | `cd ai && pytest -o cache_dir=/tmp/ai-pytest-cache -v tests/test_pii_redactor.py tests/test_prompt_guard.py tests/test_pdf_parser.py tests/test_sync_vectors.py tests/test_llm_client.py tests/test_match_pipeline.py tests/test_draft_pipeline.py` |
 | 前端契约与账号弹窗测试 | `node --test frontend/test.cjs && python3 -B -m unittest discover -s frontend -p "test_*.py"` |
 | 前端本地无库联调服务 | `node frontend/server.cjs`（访问 `http://127.0.0.1:4173/`） |
-| 导师采集脚本回归测试 | `cd 自动更新 && python3 -B -m unittest discover -s tests -p "test_*.py"` |
+| 导师采集脚本回归测试 | `cd data_update && python3 -B -m unittest discover -s tests -p "test_*.py"` |
 
 ---
 
 ## 第一阶段完成范围与后续规划
 
 ### 已完成（Phase 1）
-- 美国 Top 30 CS 导师采集与核验流程（2026-12-11 实跑验收：30 所院校、3,617 份档案、53,615 篇去重近五年论文、23 项离线回归测试通过，详见 [自动更新/README.md](自动更新/README.md)）。
+- 美国 Top 30 CS 导师采集与核验流程（2026-12-11 实跑验收：30 所院校、3,617 份档案、53,615 篇去重近五年论文、23 项离线回归测试通过，详见 [data_update/README.md](data_update/README.md)）。
 - MySQL 8.4 九表 Schema 与事务型快照导入器。
 - Go/Gin 全套检索、榜单、论文、统计、智能匹配、套磁信、JWT 注册/登录/登出/改密/软注销、RBAC 与每日 AI 配额接口。
 - Python FastAPI AI 微服务（Chat/Embedding 解耦、PII 脱敏、注入防护、进程内自动向量同步与两阶段语义匹配、模板约束套磁信）。

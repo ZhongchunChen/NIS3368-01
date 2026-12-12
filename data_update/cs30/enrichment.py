@@ -370,5 +370,5 @@ def enrich(people, client, day, workers):
         ):
             events.extend(changes)
             if i % 500 == 0:
-                print("已检查课题组与引用档案", i, "/", len(all_records), flush=True)
+                print("Checked research groups and citation profiles", i, "/", len(all_records), flush=True)
     return events
