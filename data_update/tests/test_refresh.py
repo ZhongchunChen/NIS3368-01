@@ -1,19 +1,21 @@
 """Offline regressions for decisions that affect who's shown or how a quota is reported."""
 
 import gzip
+import json
 import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cs30.bibliography import parse_pids
-from cs30.engine import CODE, update_papers
+from cs30.engine import CODE, TITLE, update_papers
 from cs30.evidence import Profile, inspect_page, parse_notices
 from cs30.faculty import blank, directory_plan, query_person
 from cs30.net import Reply
 from cs30.runner import locked, run, settings
 from cs30.schedule import calendar
+from cs30.verify import verify
 
 DAY = "2026-12-11"
 SCHOOL = dict(name="Example University", domain="example.edu", school_pattern="Example University")
@@ -202,3 +204,33 @@ class Infrastructure(unittest.TestCase):
                     run(s)
             self.assertEqual(latest.resolve(), previous.resolve())
             self.assertEqual(list((s["history_dir"] / "versions").iterdir()), [previous])
+
+    def test_first_release_can_be_built_from_named_official_records(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            config = settings(CODE / "settings.json")
+            config.update(data_parent=root, history_dir=root / "history", cache_dir=root / "cache")
+            schools = json.loads((CODE / "school_sources.json").read_text())
+            rosters, pages = ({key: [] for key in schools} for _ in range(2))
+            roster_url = "https://csd.cmu.edu/people/faculty"
+            rosters["cmu"] = [dict(directory("Assistant Professor"), profile=None, roster=roster_url)]
+            pages["cmu"] = [{"entries": 1, "url": roster_url}]
+            client = Pages()
+            client.db = Mock()
+
+            with (
+                patch("cs30.runner.Client", return_value=client),
+                patch("cs30.runner.directories.collect", return_value=(rosters, pages)),
+                patch("cs30.runner.directories.csrankings", return_value=({}, "unavailable")),
+                patch("cs30.runner.michigan.supplement", return_value=([], [])),
+                patch("cs30.runner.programs.named_lists", return_value=({}, [], {})),
+                patch("cs30.engine.bibliography", return_value=({}, {})),
+            ):
+                result = run(config)
+                self.assertEqual(verify(Path(result["release"]))["faculty"], 1)
+                replay = run(config)
+                self.assertEqual(verify(Path(replay["release"]))["faculty"], 1)
+            manifest = json.loads((Path(result["release"]) / TITLE / "覆盖与来源.json").read_text())
+            self.assertEqual(manifest["school_count"], 30)
+            self.assertEqual(manifest["initialized_from"], "official_faculty_directories")
+            self.assertEqual(manifest["schools"][0]["coverage"]["personnel"], 1)

@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import directories, engine, enrichment, michigan, programs, release
+from .bootstrap import initial_state
 from .compatibility import compatibility
 from .net import Client, writejson
 from .verify import verify
@@ -51,7 +52,7 @@ def log(text):
     print(text, flush=True)
 
 
-def run(s, *, http_run_id=None):
+def run(s, *, http_run_id=None, on_start=None):
     from .engine import TITLE
 
     history = s["history_dir"]
@@ -62,6 +63,8 @@ def run(s, *, http_run_id=None):
         now = datetime.now(ZoneInfo(s["timezone"]))
         day = now.date().isoformat()
         tag = now.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+        if on_start is not None:
+            on_start(tag)
         latest = history / "latest"
         versions = history / "versions"
         versions.mkdir(exist_ok=True)
@@ -75,8 +78,6 @@ def run(s, *, http_run_id=None):
             legacy = engine.CODE.parent / "导师更新记录" / "最新" / TITLE
             candidates = (baseline, legacy, engine.CODE.parent / TITLE, bundled, engine.CODE / "基线" / TITLE)
             baseline = next((path for path in candidates if (path / "覆盖与来源.json").is_file()), None)
-            if baseline is None:
-                raise ValueError("Import the verified 30-school baseline before the first refresh.")
         stage = versions / (".staging-" + tag)
         ready = versions / tag
         stage.mkdir()
@@ -84,8 +85,11 @@ def run(s, *, http_run_id=None):
         progress = "Load the previous release"
         try:
             schools = json.loads((engine.CODE / "school_sources.json").read_bytes())
-            reg, pp, prior_works = engine.dataset(baseline)
-            state = engine.read_state(baseline)
+            if baseline is None:
+                reg, pp, prior_works, state = initial_state(schools)
+            else:
+                reg, pp, prior_works = engine.dataset(baseline)
+                state = engine.read_state(baseline)
             workers = s["workers"]
             if set(schools) != set(pp):
                 raise ValueError("The configured schools differ from the previous release")
@@ -102,7 +106,9 @@ def run(s, *, http_run_id=None):
             rosters, pages = directories.collect(schools, client, workers)
             refs, csr_error = directories.csrankings(schools, client)
             new, marks = michigan.supplement(
-                client, pp["michigan"], refs.get("michigan", []), state["michigan"], day, workers
+                client, pp["michigan"], refs.get("michigan", []) + rosters["michigan"],
+                state["michigan"], day, workers,
+                scan_unseen=reg.get("initialized_from") != "official_faculty_directories",
             )
             rosters["michigan"].extend(new)
             pages["michigan"].extend(marks)
@@ -132,6 +138,8 @@ def run(s, *, http_run_id=None):
             people, events, review, linked, metrics = engine.scan(
                 schools, pp, rosters, pages, refs, state, client, workers, day
             )
+            if not any(people.values()):
+                raise RuntimeError("No current faculty appointments could be verified.")
             feeds, errors, files = programs.named_lists(client)
             failures.extend(dict(kind="program_list", **e) for e in errors)
             programs.apply_lists(people, feeds, day, events)
@@ -196,15 +204,17 @@ def run(s, *, http_run_id=None):
             progress = "Verify archives, faculty dossiers and the offline search index"
             log(progress)
             receipt = verify(stage)
-            receipt["format_compatibility"] = compatibility(stage, baseline)
+            if baseline is not None:
+                receipt["format_compatibility"] = compatibility(stage, baseline)
             writejson(
                 stage / "发布校验.json",
                 {
                     "version": tag,
-                    "baseline": str(baseline),
-                    "baseline_index_sha256": hashlib.sha256(
-                        (baseline / "覆盖与来源.json").read_bytes()
-                    ).hexdigest(),
+                    "baseline": str(baseline) if baseline else None,
+                    "baseline_index_sha256": (
+                        hashlib.sha256((baseline / "覆盖与来源.json").read_bytes()).hexdigest()
+                        if baseline else None
+                    ),
                     "checked": receipt,
                 },
             )
@@ -214,6 +224,7 @@ def run(s, *, http_run_id=None):
             return {
                 "version": tag,
                 "latest": str(latest),
+                "release": str(ready),
                 "checks": receipt,
                 "changes": summary["event_counts"],
                 "directory_status": summary["directory_status_counts"],

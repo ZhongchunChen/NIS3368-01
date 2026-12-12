@@ -8,6 +8,7 @@ import gzip
 import json
 import shutil
 from collections import Counter, defaultdict
+from contextlib import nullcontext
 from datetime import date
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
@@ -204,7 +205,8 @@ def report_files(folder, reg, events, review, failures, source, day, previous, m
     )
     rendered = [
         f"# 30 校导师更新 · {day}",
-        f"与 {previous} 的上次发布比较。本次收录 {meta['faculty_count']:,} 条学校与导师记录。读取到 {meta['named_profiles_read']:,} 人的具名个人页，核对 {meta['paper_profiles_checked']:,} 份 DBLP 作者档案。",
+        (f"与 {previous} 的上次发布比较。" if previous else "首次从院校官网采集。")
+        + f"本次收录 {meta['faculty_count']:,} 条学校与导师记录。读取到 {meta['named_profiles_read']:,} 人的具名个人页，核对 {meta['paper_profiles_checked']:,} 份 DBLP 作者档案。",
         "## 人员、招生与论文",
     ]
     for kind, label in LABELS.items():
@@ -298,7 +300,9 @@ def build(
     root = folder / TITLE
     packs = root / "分校压缩包"
     packs.mkdir(parents=True)
-    shutil.copytree(baseline / "申请工具", root / "申请工具")
+    tools = baseline / "申请工具" if baseline else None
+    if tools and tools.is_dir():
+        shutil.copytree(tools, root / "申请工具")
     previous = reg["as_of"]
     year = date.fromisoformat(day).year
     ledger = f"publications_{year - 4}_{year}.jsonl"
@@ -384,7 +388,7 @@ def build(
         readme = f"# {school['name_zh']} · CS 师资资料\n\n{school['scope']}。截至 {day} 收录 {len(pp)} 条本校档案。{school['coverage_note']}\n\n打开 people 中的 Markdown 阅读导师档案，同名 JSON 可直接导入。faculty.jsonl 是全校索引，{ledger} 按导师与论文展开，可按 dblp_key 去重。\n\ncoverage.json 包含逐页读取状态、本轮变化和既有任职审核。programs.json 含学位与暑研入口。sources.json 与 csrankings_coverage.json 附数据来源和对照口径。申请模板与离线检索页在完整包。\n"
         details = {}
         with (
-            ZipFile(baseline / "分校压缩包" / school["package"]) as old,
+            (ZipFile(baseline / "分校压缩包" / school["package"]) if baseline else nullcontext()) as old,
             ZipFile(packs / school["package"], "w", ZIP_DEFLATED, compresslevel=5) as z,
         ):
             z.writestr("README.md", readme)
@@ -398,7 +402,7 @@ def build(
             z.writestr("faculty.jsonl", "".join(compact(p) + "\n" for p in pp))
             z.writestr(ledger, "".join(compact(w) + "\n" for w in rows))
             supplemental = files if k == "princeton" else {}
-            for name in old.namelist():
+            for name in old.namelist() if old else ():
                 if name.startswith("group-evidence/") and name not in supplemental:
                     z.writestr(name, old.read(name))
             for name, b in supplemental.items():
@@ -447,13 +451,14 @@ def build(
     template = (CODE / "search_template.html").read_text()
     html = (
         template.replace("__CYCLE__", str(cycle))
+        .replace("__TOOLS_HIDDEN__", "" if tools and tools.is_dir() else " hidden")
         .replace("__DATE__", day)
         .replace("__FULL_DOSSIERS__", "".join(embedded))
         .replace("__PAYLOAD__", pack(payload))
     )
     (root / "导师检索.html").write_text(html)
     # Keep the historical methodology available with its own original date.
-    prior_notes = (baseline / "数据说明.md").read_text()
+    prior_notes = (baseline / "数据说明.md").read_text() if baseline else ""
     marker = "## 首次人工核验说明（历史快照）"
     historical = prior_notes.split(marker + "\n\n", 1)[-1]
     note = (

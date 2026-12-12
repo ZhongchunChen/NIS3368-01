@@ -53,7 +53,8 @@ def compatibility(folder, baseline, *, direct=True):
                     demand(left.keys() <= right.keys(), package + " is missing existing fields in " + member)
             prior = {p["id"]: p for p in map(json.loads, a.read("faculty.jsonl").splitlines())}
             current = {p["id"]: p for p in map(json.loads, b.read("faculty.jsonl").splitlines())}
-            demand(bool(prior) and bool(current), package + " has an empty faculty roster")
+            if old.get("initialized_from") != "official_faculty_directories":
+                demand(bool(prior) and bool(current), package + " has an empty faculty roster")
             for rid in prior.keys() & current.keys():
                 demand(filename(prior[rid]) == filename(current[rid]), rid + " has a changed dossier path")
             for section in (None, "group", "admissions", "google_scholar", "current_appointment"):
@@ -101,7 +102,7 @@ def verify_reference(folder, baseline):
     receipt = json.loads((folder / "发布校验.json").read_bytes())
     reference = baseline / "覆盖与来源.json"
     stamp = receipt.get("baseline_index_sha256")
-    if not stamp:
+    if not stamp and receipt.get("baseline"):
         previous = Path(receipt["baseline"]) / "覆盖与来源.json"
         stamp = hashlib.sha256(previous.read_bytes()).hexdigest() if previous.is_file() else None
     return compatibility(

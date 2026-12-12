@@ -6,6 +6,7 @@ import re
 import zipfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
 from pathlib import Path
 
 from .bibliography import bibliography
@@ -50,7 +51,7 @@ def read_state(root):
 
 
 def scan(schools, people, rosters, pages, refs, state, client, workers, day):
-    jobs = []
+    jobs_by_school = []
     owner_count = Counter()
     result = {k: {} for k in schools}
     events = []
@@ -61,6 +62,7 @@ def scan(schools, people, rosters, pages, refs, state, client, workers, day):
         for p in records.values():
             owner_count.update(urls_for(p).keys())
     for k, school in schools.items():
+        school_jobs = []
         images = defaultdict(set)
         for row in rosters[k]:
             if row.get("portrait"):
@@ -78,9 +80,12 @@ def scan(schools, people, rosters, pages, refs, state, client, workers, day):
             directory_page_errors=sum(bool(x.get("error")) for x in pages[k]),
         )
         for rid, p in {**people[k], **candidates}.items():
-            jobs.append(
+            school_jobs.append(
                 (p, grouped[rid], rid in candidates, school, state[k], owner_count, client, day, int(day[:4]))
             )
+        jobs_by_school.append(school_jobs)
+    # Interleave schools so per-domain request limits do not stall the whole pool.
+    jobs = [job for group in zip_longest(*jobs_by_school) for job in group if job is not None]
     completed = 0
     with ThreadPoolExecutor(workers) as pool:
         for job, (record, changes, flags, counts, pid) in zip(jobs, pool.map(query_person, jobs)):

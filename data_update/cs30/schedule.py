@@ -95,7 +95,7 @@ def manage(action, settings, config, days=None, time=None):
             "command": data["ProgramArguments"],
         }
     if platform.system() != "Darwin":
-        raise ValueError("This command installs a launchd job on macOS. Use your system scheduler to invoke the run command on other platforms.")
+        raise ValueError("This command installs a launchd job on macOS. Use the Compose scheduler for automated database updates.")
     known = invoke("print", target).returncode == 0
     if action == "status":
         saved = plistlib.loads(path.read_bytes()) if path.exists() else {}

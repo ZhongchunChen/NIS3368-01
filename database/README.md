@@ -7,7 +7,7 @@
 
 ## 建表和导入
 
-导入需要 Python 3.9+、`mysql` 客户端和 MySQL 8.0.19+。在 MySQL 8.4.10 上验证过建表、全量导入和导入失败回滚。连接账号需要建库、建表和创建外键的权限，以及导入表上的 `SELECT`、`INSERT`、`UPDATE` 和 `DELETE` 权限。
+导入需要 Python 3.9+、`mysql` 客户端和 MySQL 8.0.19+。在 MySQL 8.4.10 上验证过建表、全量导入和导入失败回滚。连接账号需要建库、建表和创建外键的权限，以及导入表上的 `SELECT`、`INSERT`、`UPDATE` 和库上的 `CREATE TEMPORARY TABLES` 权限。
 
 以下命令在项目根目录运行。`--dry-run` 离线校验数据，`--schema-only` 创建空库和表，省略两者则执行建表和导入。
 
@@ -25,16 +25,18 @@ python .\database\init_mysql.py --host 127.0.0.1 --port 3306 --user root --passw
 mysql --default-character-set=utf8mb4 --host=127.0.0.1 --user=root -p < ./database/schema.sql
 ```
 
-脚本在连接 MySQL 前核对总清单、分校覆盖、导师 ID 和论文关联。每次导入在一个 InnoDB 事务中替换同一日期的导师快照，账号与其他日期的快照独立保存。导入发生 SQL 错误时，当前事务回滚。
+脚本在连接 MySQL 前核对总清单、分校覆盖、导师 ID 和论文关联。每次导入在一个 InnoDB 事务中合并同一日期的导师快照。学校、导师、论文、导师与论文关联和会议汇总按主键执行 MySQL 原生 upsert，已有记录在输入缺项时保留。研究证据和招生公告按原始 JSON 内容去重，再追加到已有编号之后。同日重复导入不会追加相同记录，其他日期的快照及账号独立保存。SQL 错误会回滚本次导入。
 
 ## 导入自动更新产物
 
-仓库的 `data_update/` 可手动运行，也可用 macOS launchd 定时运行，校验通过的产物发布到 `faculty_data/history/latest/`。在仓库根目录将 `--data-dir` 指向其中包含 `覆盖与来源.json` 的资料目录。
+Compose 的 `data-update` 服务在 Asia/Shanghai 时区每日 23:59 自动采集并写入已初始化的 MySQL。从仓库根目录手动启动和补导入分别使用以下命令。
 
-```powershell
-python .\database\init_mysql.py --data-dir '.\faculty_data\history\latest\美国CS研究生Top30' --dry-run
-python .\database\init_mysql.py --data-dir '.\faculty_data\history\latest\美国CS研究生Top30' --host 127.0.0.1 --user root --password
+```sh
+docker compose run --rm data-update run
+docker compose run --rm data-update sync
 ```
+
+校验后的快照保存在运行目录下的 `history/latest/美国CS研究生Top30/`。如果 MySQL 在宿主机上另行部署，可以将该目录传给 `init_mysql.py --data-dir`。 [采集与定时更新文档](../data_update/README.md)
 
 导入使用总清单的快照年份读取向前五个自然年的论文文件，例如快照年份为 2027 时读取 `publications_2023_2027.jsonl`。会议计数仅从同年份区间的来源字段提取，其他区间的历史值保存在原始导师 JSON 中。
 

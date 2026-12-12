@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from itertools import zip_longest
 from urllib.parse import urlsplit
 
 from pypdf import PdfReader
@@ -356,7 +357,8 @@ def enrich_one(p, directory, client, reader, day):
 
 def enrich(people, client, day, workers):
     directory = defaultdict(set)
-    all_records = [p for records in people.values() for p in records.values()]
+    school_records = [records.values() for records in people.values()]
+    all_records = [person for group in zip_longest(*school_records) for person in group if person is not None]
     for p in all_records:
         for n in [p["name"], *p["also_listed_as"]]:
             for u in (p.get("official_profile"), p.get("personal_homepage")):
