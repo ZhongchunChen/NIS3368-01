@@ -135,10 +135,10 @@ function advisorById(catalog, id) {
 
 function publicAdvisor({ id, name, initials, school, college, majors, region, directions,
   academicField, publications, citations, paper, paperYear, hasProfile, officialProfile, portraitUrl,
-  papers, admissions, citationObservedAt }) {
+  papers, admissions, citationObservedAt, citationSources }) {
   return {
     id, name, initials, school, college, majors, region, directions, academicField, publications,
-    citations, paper, paperYear, hasProfile, officialProfile, portraitUrl, papers, admissions, citationObservedAt
+    citations, paper, paperYear, hasProfile, officialProfile, portraitUrl, papers, admissions, citationObservedAt, citationSources
   };
 }
 

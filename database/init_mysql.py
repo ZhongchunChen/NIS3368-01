@@ -167,8 +167,15 @@ def load_archive(data_dir, school, snapshot_date, paper_years, rows, faculty_ids
 
         author_works = set()
         school_work_keys = set()
-        for paper in read_jsonl(archive, f"publications_{paper_window}.jsonl"):
-            faculty_id, dblp_key = paper["faculty_id"], paper["dblp_key"]
+        multi = "unified_author_work_rows" in school
+        ledger = ("works_" if multi else "publications_") + paper_window + ".jsonl"
+        for paper in read_jsonl(archive, ledger):
+            faculty_id = paper["faculty_id"]
+            # Preserve the existing relational key. Only actual DBLP entries have a
+            # dblp_key in the source. Others use the namespaced work ID.
+            dblp_key = paper["work_id" if multi else "dblp_key"]
+            if multi and (not paper.get("evidence") or paper.get("kind") not in {"published", "preprint", "other"}):
+                raise ValueError(f"缺少多源论文证据 {dblp_key}")
             if faculty_id not in school_faculty_ids:
                 raise ValueError(f"论文关联指向不在本校档案中的导师：{faculty_id}")
             if not year_from <= paper["year"] <= year_to:
@@ -178,18 +185,26 @@ def load_archive(data_dir, school, snapshot_date, paper_years, rows, faculty_ids
                 raise ValueError(f"导师与论文关联重复：{link!r}")
             metadata = {key: paper[key] for key in ("year", "title", "venue")}
             metadata["url"] = paper.get("url") or None
+            if multi:
+                metadata.update(kind=paper["kind"], doi=paper.get("doi"),
+                                evidence=paper["evidence"], dblp_key=paper.get("dblp_key"))
+                for field in ("versions","merge_reasons","linked_version"):
+                    if field in paper:metadata[field]=paper[field]
             refreshed = faculty_id in refreshed_dblp_ids
             # A coauthor may still carry the previous DBLP data after a failed refresh.
             existing = works.get(dblp_key)
-            if existing is None or (refreshed and not existing[0]):
+            if existing is None or (not multi and refreshed and not existing[0]) or (
+                multi and (bool(metadata.get("dblp_key")), metadata["kind"]=="published",metadata["kind"]=="preprint") >
+                (bool(existing[1].get("dblp_key")), existing[1]["kind"]=="published",existing[1]["kind"]=="preprint")
+            ):
                 works[dblp_key] = (refreshed, metadata)
             author_works.add(link)
             school_work_keys.add(dblp_key)
             rows["faculty_publications"].append((snapshot_date, *link, metadata))
 
         require_equal(len(school_faculty_ids), school["coverage"]["personnel"], "导师数")
-        require_equal(len(author_works), school["recent_author_work_rows"], "导师论文关联数")
-        require_equal(len(school_work_keys), school["distinct_recent_dblp_works"], "去重论文数")
+        require_equal(len(author_works), school["unified_author_work_rows" if multi else "recent_author_work_rows"], "导师论文关联数")
+        require_equal(len(school_work_keys), school["distinct_unified_works" if multi else "distinct_recent_dblp_works"], "去重论文数")
 
 
 def load_snapshot(data_dir):
@@ -217,13 +232,14 @@ def load_snapshot(data_dir):
         for key, (_, data) in works.items()
     )
     rows["faculty_publications"] = [
-        (day, faculty_id, key, None if data == works[key][1] else json_text(data))
+        (day, faculty_id, key, None if "evidence" not in data and data == works[key][1] else json_text(data))
         for day, faculty_id, key, data in rows["faculty_publications"]
     ]
     totals = manifest["totals"]
     require_equal(len(rows["faculty"]), totals["personnel"], "全库导师数")
-    require_equal(len(works), totals["distinct_recent_dblp_works_across_schools"], "全库去重论文数")
-    require_equal(len(rows["faculty_publications"]), totals["recent_author_work_rows"], "全库导师论文关联数")
+    multi = "unified_author_work_rows" in totals
+    require_equal(len(works), totals["distinct_unified_works" if multi else "distinct_recent_dblp_works_across_schools"], "全库去重论文数")
+    require_equal(len(rows["faculty_publications"]), totals["unified_author_work_rows" if multi else "recent_author_work_rows"], "全库导师论文关联数")
     return snapshot_date, paper_years, manifest, rows
 
 

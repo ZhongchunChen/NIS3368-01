@@ -473,7 +473,7 @@
       <section class="results" aria-label="导师列表">
         <div class="result-head">
           <h2>${count(state.directory.total)} 位导师</h2>
-          ${select("directory-sort", [["relevance", "排序：相关度"], ["citations", "排序：引用量"], ["publications", "排序：论文数"], ["name", "排序：姓名"]], state.filters.sort, "排序")}
+          ${select("directory-sort", [["relevance", "排序：相关度"], ["citations", "排序：Google Scholar 引用"], ["publications", "排序：论文数"], ["name", "排序：姓名"]], state.filters.sort, "排序")}
         </div>
         ${state.directory.error ? `<p class="empty" role="alert">${escapeHTML(state.directory.error)} <button class="text-button" type="button" data-action="retry-directory">重试</button></p>` :
           results.length ? results.map(renderAdvisor).join("") : `<p class="empty">${empty} <button class="text-button" type="button" data-action="${savedPage && !state.favorites.size ? "go-directory" : "clear-filters"}">${savedPage && !state.favorites.size ? "浏览导师库" : "清除筛选"}</button></p>`}
@@ -508,6 +508,7 @@
   }
 
   function renderAdvisor(advisor) {
+    const citation = advisor.citationSources?.find(item => Number.isFinite(item.total));
     const selected = state.panel?.id === advisor.id;
     const saved = state.favorites.has(advisor.id);
     return `<article class="advisor-row${selected ? " selected" : ""}" aria-label="${escapeHTML(advisor.name)}">
@@ -520,7 +521,7 @@
           ${advisor.hasProfile ? `<p class="profile-line">${profileLink(advisor)}</p>` : ""}
         </div>
       </div>
-      <dl class="metrics"><div><dt>论文</dt><dd>${count(advisor.publications)}</dd></div><div><dt>引用</dt><dd>${count(advisor.citations)}</dd></div></dl>
+      <dl class="metrics"><div><dt>论文</dt><dd>${count(advisor.publications)}</dd></div><div><dt>${escapeHTML(citation?.provider ?? "引用")}</dt><dd>${count(citation?.total ?? advisor.citations)}</dd></div></dl>
       <div class="row-actions">${iconButton("write", "write", "写套磁信", advisor.id)}${iconButton("save", "bookmark", saved ? "取消收藏" : "收藏导师", advisor.id, saved)}</div>
     </article>`;
   }
@@ -660,7 +661,7 @@
     <section class="detail-section"><h3>招生信息</h3>${advisor.admissions?.length
       ? `<ul class="detail-list">${advisor.admissions.map(notice => `<li>${admissionsLine(notice)} ${notice.url ? plainLink("查看公示", notice.url) : ""}</li>`).join("")}</ul>`
       : "<p>未公开</p>"}</section>
-    ${advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
+    ${advisor.citationSources?.length ? `<section class="detail-section"><h3>各来源总引用</h3><ul class="detail-list">${advisor.citationSources.map(item => `<li>${plainLink(item.provider,item.url)} · ${count(item.total)} <span class="muted">${escapeHTML(item.observedAt)}${item.status === "retained" ? "（历史读数）" : ""}</span></li>`).join("")}</ul><p class="supporting muted">各索引收录范围不同。引用排序与匹配仅使用 Google Scholar。</p></section>` : advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
     <button class="primary detail-action" type="button" data-action="write" data-id="${escapeHTML(advisor.id)}">${icon("write")}写套磁信</button>`;
   }
 
@@ -765,12 +766,12 @@
     switch (action) {
       case "sources":
         showDialog("数据来源与统计口径", state.choices.dataset === "faculty-snapshot"
-          ? `<p>导师数据来自小组校方资料快照 ${escapeHTML(state.choices.snapshotDate)}。论文数来自快照内 DBLP 关联，引用量为 Google Scholar 的全时段观测值。未收录的数据用「—」展示。</p>`
+          ? `<p>资料快照日期为 ${escapeHTML(state.choices.snapshotDate)}。论文数按收录记录去重，包含预印本及发表状态待核的条目。引用量按来源分别列出。未收录的数据用「—」展示。</p>`
           : "<p>本界面使用虚构导师、院校和示例数据。</p>");
         break;
       case "ranking-rules":
         showDialog("排名规则", state.choices.dataset === "faculty-snapshot"
-          ? "<p>按所选年份内的已收录 DBLP 论文数降序列出导师，点击表头可改变排序。名次按论文数生成。引用量列为全时段观察值。</p>"
+          ? "<p>默认按所选年份内的去重论文记录数降序排列，包含预印本及发表状态待核的条目。点击表头可改变排序。引用量列为全时段观察值。</p>"
           : "<p>按研究领域列出示例导师，默认按综合评分从高到低排列。点击表头可按单列排序。</p>");
         break;
       case "profile":

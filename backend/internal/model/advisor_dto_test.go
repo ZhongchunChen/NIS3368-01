@@ -11,6 +11,14 @@ func strPtr(s string) *string { return &s }
 func u32Ptr(v uint32) *uint32 { return &v }
 func u16Ptr(v uint16) *uint16 { return &v }
 
+func TestIndependentCitationSources(t *testing.T) {
+	f := Faculty{Name: "River Doe", Profile: JSONRaw(`{"citation_metrics":{"openalex":{"status":"verified","total_citations":0,"observed_at":"2026-12-21","url":"https://openalex.org/A101"},"semantic_scholar":{"status":"shared_author_id","total_citations":999},"private":{"status":"verified","total_citations":10}}}`)}
+	got := BuildAdvisorDTO(f, "Example University", nil, nil, nil)
+	if got.Citations != nil || len(got.CitationSources) != 1 || got.CitationSources[0].Total != 0 || got.CitationSources[0].Provider != "OpenAlex" {
+		t.Fatalf("incorrect citation projection %+v", got)
+	}
+}
+
 func TestSanitizeHTTPSURL(t *testing.T) {
 	valid := "https://cs.stanford.edu/people/alice?ref=1#bio"
 	got := SanitizeHTTPSURL(&valid)

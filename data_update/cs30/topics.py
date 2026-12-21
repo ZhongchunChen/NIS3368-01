@@ -30,6 +30,13 @@ def trends(works):
         ss = [w for w in works if regex.search(w["title"])]
         if len(ss) >= 2:
             mm[label] = dict(
-                label=label, matched_titles=len(ss), example_dblp_keys=[w["dblp_key"] for w in ss[:3]]
+                label=label,
+                matched_titles=len(ss),
+                example_dblp_keys=[w["dblp_key"] for w in ss if w.get("dblp_key")][:3],
+                **(
+                    {"example_work_ids": [w["work_id"] for w in ss[:3]]}
+                    if "work_id" in ss[0]
+                    else {}
+                ),
             )
     return sorted(mm.values(), key=lambda a: -a["matched_titles"])[:6]

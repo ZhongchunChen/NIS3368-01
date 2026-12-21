@@ -39,7 +39,7 @@ def compatibility(folder, baseline, *, direct=True):
 
             def normal(members):
                 return {
-                    re.sub(r"^publications_\d{4}_\d{4}\.jsonl$", "publications_WINDOW.jsonl", s)
+                    re.sub(r"^(publications|works)_\d{4}_\d{4}\.jsonl$", r"\1_WINDOW.jsonl", s)
                     for s in members
                     if not s.startswith("people/")
                 }

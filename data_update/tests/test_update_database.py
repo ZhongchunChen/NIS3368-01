@@ -47,7 +47,7 @@ class DatabaseUpdate(TestCase):
 
     def test_mysql_failure_retries_the_verified_release_without_crawling_again(self):
         with TemporaryDirectory() as directory:
-            history = Path(directory)
+            history = Path(directory).resolve()
             release = history / "versions" / "verified"
             config = {"history_dir": history}
             cycle = "2026-12-11"

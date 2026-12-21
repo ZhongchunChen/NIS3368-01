@@ -37,6 +37,9 @@ def latest_release(history):
 
 
 def merge_release(release):
+    report=release/"质量监控.json"
+    if report.is_file() and json.loads(report.read_bytes()).get("critical"):
+        raise ValueError(f"Coverage gate blocked automatic MySQL import. Review {report}")
     database = os.environ.get("MYSQL_DATABASE", "jiaoliu")
     user = os.environ.get("MYSQL_USER", "jiaoliu")
     host = os.environ.get("MYSQL_HOST", "mysql")

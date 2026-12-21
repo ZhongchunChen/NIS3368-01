@@ -25,6 +25,7 @@ ROLES = {
     "visiting_or_on_leave": "访问教授或在休假",
 }
 LABELS = {
+    "research_statements_changed": "研究陈述更新",
     "scholar_citations_changed": "Google Scholar 总引用更新",
     "alumni_history_updated": "毕业生经历证据更新",
     "group_statistics_changed": "公开的组级统计更新",
@@ -46,7 +47,11 @@ LABELS = {
     "photo_changed": "头像链接更新",
     "profile_link_changed": "具名主页链接更新",
 }
-QUALITY = {"read": "所列来源已读取", "partial": "部分来源有缺口", "unavailable": "本轮名录不可用"}
+QUALITY = {
+    "read": "所列来源已读取",
+    "partial": "部分来源有缺口",
+    "unavailable": "本轮名录不可用",
+}
 
 
 def compact(data):
@@ -58,7 +63,9 @@ def pretty(data):
 
 
 def pack(data):
-    return base64.b64encode(gzip.compress(compact(data).encode(), compresslevel=6, mtime=0)).decode()
+    return base64.b64encode(
+        gzip.compress(compact(data).encode(), compresslevel=6, mtime=0)
+    ).decode()
 
 
 def update_state(state, people, events, rosters):
@@ -103,17 +110,37 @@ def search_entry(p, works):
         t=ap["title"],
         role=p["role_group"],
         app_note=ap.get("note"),
-        a=[x["value"] for x in p["official_topics"]],
+        a=[x["value"] for x in p["official_topics"]]
+        + (p.get("public_registry") or {}).get("keywords", [])
+        + (p.get("scholar_interests") or {}).get("topics", []),
         q=[x["quote"] for x in p["research_statements"]],
         tr=[x["label"] for x in p["recent_topic_evidence"]],
-        areas=[x["label"] for x in (p["csrankings"] or {}).get("conference_topics", [])],
+        areas=[
+            x["label"] for x in (p["csrankings"] or {}).get("conference_topics", [])
+        ],
         cv=(p["curated_research"] or {}).get("summary"),
         ro=ap["source"],
-        h=p["personal_homepage"] or (p["person_pages_read"] or [p.get("official_profile")])[0],
+        h=p["personal_homepage"]
+        or (p["person_pages_read"] or [p.get("official_profile")])[0],
         d=db.get("url"),
         pub=db.get("indexed_total"),
-        pp=[[w["title"], w["dblp_key"], w["year"], w["url"]] for w in works],
+        pp=[
+            [w["title"], w.get("dblp_key"), w["year"], w["url"]]
+            + (
+                [w["kind"], sorted({e["source"] for e in w["evidence"]})]
+                + (
+                    [w.get("linked_version"), len(w.get("versions", []))]
+                    if w.get("linked_version") or w.get("versions")
+                    else []
+                )
+                if "work_id" in w
+                else []
+            )
+            for w in works
+        ],
+        **({"guidance": a["guidance"]} if a.get("guidance") else {}),
         gs=gs["total_citations"],
+        **({"citations": p["citation_metrics"]} if "citation_metrics" in p else {}),
         gurl=gs["url"],
         ad=a["verified_notices"],
         su=a["summer_or_visiting"],
@@ -139,7 +166,9 @@ def review_stats(state, people, labels):
         input_school_person_records=sum(decisions.values()),
         kept=len(people),
         excluded={reason: decisions[reason] for reason in labels},
-        evidence_types=dict(Counter(r["current_appointment"]["method"] for r in people)),
+        evidence_types=dict(
+            Counter(r["current_appointment"]["method"] for r in people)
+        ),
     )
 
 
@@ -165,19 +194,33 @@ def field_coverage(totals, people):
     rows = [p for records in people.values() for p in records.values()]
     return {
         **{k: totals[k] for k in fields},
-        "scholar_status": dict(Counter(p["google_scholar"]["check"]["status"] for p in rows)),
-        "demographics_status": dict(Counter(p["group"]["evidence_check"]["demographics_status"] for p in rows)),
-        "alumni_status": dict(Counter(p["group"]["evidence_check"]["alumni_status"] for p in rows)),
-        "student_search_status": dict(Counter(a["status"] for p in rows for a in p["group"]["alumni_profiles"])),
+        "scholar_status": dict(
+            Counter(p["google_scholar"]["check"]["status"] for p in rows)
+        ),
+        "demographics_status": dict(
+            Counter(p["group"]["evidence_check"]["demographics_status"] for p in rows)
+        ),
+        "alumni_status": dict(
+            Counter(p["group"]["evidence_check"]["alumni_status"] for p in rows)
+        ),
+        "student_search_status": dict(
+            Counter(a["status"] for p in rows for a in p["group"]["alumni_profiles"])
+        ),
     }
 
 
-def report_files(folder, reg, events, review, failures, source, day, previous, metrics, people):
+def report_files(
+    folder, reg, events, review, failures, source, day, previous, metrics, people
+):
     event_counts = Counter(e["type"] for e in events)
     kinds = {}
     for kind in ("paper_indexed", "paper_metadata_changed", "paper_no_longer_indexed"):
         kinds[kind] = len(
-            {(e.get("paper") or e.get("after") or {})["dblp_key"] for e in events if e["type"] == kind}
+            {
+                (e.get("paper") or e.get("after") or {})["dblp_key"]
+                for e in events
+                if e["type"] == kind
+            }
         )
     meta = dict(
         as_of=day,
@@ -189,9 +232,15 @@ def report_files(folder, reg, events, review, failures, source, day, previous, m
         distinct_publications=kinds,
         review_count=len(review),
         sources=source,
-        directory_status_counts=dict(Counter(s["refresh"]["directory_status"] for s in reg["schools"])),
-        named_profiles_read=sum(m.get("people_with_read_pages", 0) for m in metrics.values()),
-        paper_profiles_checked=sum(m.get("verified_paper_profiles", 0) for m in metrics.values()),
+        directory_status_counts=dict(
+            Counter(s["refresh"]["directory_status"] for s in reg["schools"])
+        ),
+        named_profiles_read=sum(
+            m.get("people_with_read_pages", 0) for m in metrics.values()
+        ),
+        paper_profiles_checked=sum(
+            m.get("verified_paper_profiles", 0) for m in metrics.values()
+        ),
     )
     writejson(
         folder / "变更.json",
@@ -212,14 +261,120 @@ def report_files(folder, reg, events, review, failures, source, day, previous, m
     for kind, label in LABELS.items():
         number = event_counts[kind]
         if kind in kinds:
-            rendered.append(f"- {label}共 {number:,} 条作者关联，按 DBLP 键去重为 {kinds[kind]:,} 篇。")
-        elif number or kind in ("first_verified_in_directory", "appointment_ended", "recruitment_changed"):
+            rendered.append(
+                f"- {label}共 {number:,} 条作者关联，按 DBLP 键去重为 {kinds[kind]:,} 篇。"
+            )
+        elif number or kind in (
+            "first_verified_in_directory",
+            "appointment_ended",
+            "recruitment_changed",
+        ):
             rendered.append(f"- {label} {number} 条。")
     c = meta["field_coverage"]
     n = c["personnel"]
+    records = [p for group in people.values() for p in group.values()]
+    direct = sum(
+        bool(p["official_topics"] or p["research_statements"]) for p in records
+    )
+    photos = sum(bool(p["portrait"]) for p in records)
+    with (folder / "字段缺口.jsonl").open("w", encoding="utf-8") as out:
+        for p in records:
+            gs = p["google_scholar"]
+            missing = [
+                field
+                for field, absent in (
+                    ("portrait", not p["portrait"]),
+                    (
+                        "first_party_research",
+                        not (p["official_topics"] or p["research_statements"]),
+                    ),
+                    ("scholar_link", not gs["url"]),
+                    ("total_citations", gs["total_citations"] is None),
+                    (
+                        "all_citation_sources",
+                        gs["total_citations"] is None
+                        and not any(
+                            x.get("total_citations") is not None
+                            for x in p.get("citation_metrics", {}).values()
+                        ),
+                    ),
+                    (
+                        "photo_response",
+                        bool(
+                            p.get("portrait_check")
+                            and p["portrait_check"].get("status") != "image"
+                        ),
+                    ),
+                )
+                if absent
+            ]
+            if missing or gs["check"]["status"] in {
+                "conflicting_profile_ids",
+                "name_mismatch",
+                "redirected_to_different_profile",
+            }:
+                out.write(
+                    compact(
+                        dict(
+                            id=p["id"],
+                            name=p["name"],
+                            school=p["school_key"],
+                            missing=missing,
+                            official=p["official_profile"],
+                            home=p["personal_homepage"],
+                            attempts=p["refresh"]["source_attempts"],
+                            scholar=gs["check"],
+                            additional_citations={
+                                k: v["status"]
+                                for k, v in p.get("citation_metrics", {}).items()
+                            },
+                            portrait_check=p.get("portrait_check"),
+                        )
+                    )
+                    + "\n"
+                )
+    health = {}
+    for key, group in people.items():
+        faculty = list(group.values())
+        health[key] = {
+            "records": len(faculty),
+            "photo_urls": sum(bool(p["portrait"]) for p in faculty),
+            "direct_research": sum(
+                bool(p["research_statements"] or p["official_topics"]) for p in faculty
+            ),
+            "no_confirmed_page": sum(
+                not any(
+                    v.get("identity_confirmed")
+                    for v in p["refresh"]["source_attempts"].values()
+                )
+                for p in faculty
+            ),
+            "scholar_links": sum(bool(p["google_scholar"]["url"]) for p in faculty),
+            "citation_values_including_history": sum(
+                p["google_scholar"]["total_citations"] is not None for p in faculty
+            ),
+            "scholar_checks": dict(
+                Counter(p["google_scholar"]["check"]["status"] for p in faculty)
+            ),
+            "dblp_profiles": sum(bool(p["dblp"]) for p in faculty),
+            "source_attempts": dict(
+                Counter(
+                    v["result"]
+                    for p in faculty
+                    for v in p["refresh"]["source_attempts"].values()
+                )
+            ),
+            "similar_names_for_review": sum(
+                e["school"] == key and e["reason"] == "possible_name_variant"
+                for e in review
+            ),
+        }
+    writejson(folder / "逐校采集诊断.json", health)
     rendered.extend(
         [
             "## 字段覆盖",
+            "逐校采集诊断.json 列出具名页、头像、研究陈述、作者链接、引用读数、失败原因及待核姓名变体。按人统计的字段覆盖与按网址统计的访问次数分开记录。",
+            f"头像 URL {photos:,}/{n:,} 份，名录或具名页直接列出研究方向 {direct:,}/{n:,} 份。缺失项和读取状态见同目录的 字段缺口.jsonl。",
             f"有研究方向证据 {c['research']:,}/{n:,} 份，有具名 DBLP 作者档案 {c['dblp']:,}/{n:,} 份。",
             f"有 Scholar 总引用数 {c['scholar_count']:,}/{n:,} 份，其中本轮读到具名档案 All 栏 {c['scholar_fresh']:,} 份。逐人附网页观测日期。另有个人档案链接但引用读数可能缺失。",
             f"从 {c['alumni_named_faculty']:,}/{n:,} 份导师档案取得 {c['alumni_named_records']:,} 条导师／课题组与校友关联，{c['alumni_with_reported_outcomes']:,} 条有名单原文标注的去向，{c['alumni_verified_careers']:,} 条有学生资料中的学历或任职经历。其中明确为博士的关联 {c['former_phd_records']:,} 条，有具名经历 {c['phd_with_experiences']:,} 条。",
@@ -245,6 +400,7 @@ def report_files(folder, reg, events, review, failures, source, day, previous, m
             "paper_no_longer_indexed",
             "research_topics_changed",
             "research_topics_documented",
+            "research_statements_changed",
             "photo_changed",
             "alumni_history_updated",
             "scholar_citations_changed",
@@ -296,6 +452,7 @@ def build(
     day,
     cycle,
     files,
+    unified=None,
 ):
     root = folder / TITLE
     packs = root / "分校压缩包"
@@ -321,7 +478,10 @@ def build(
     embedded = []
     total = Counter()
     all_paper_keys = set()
+    unified_keys = set()
     reg["sources"] = copy.deepcopy(reg["sources"])
+    if unified is not None:
+        reg["sources"]["publication_sources"] = source.get("publication_sources", {})
     if source.get("dblp"):
         reg["sources"]["dblp"] = source["dblp"]
     if source.get("csrankings"):
@@ -336,11 +496,21 @@ def build(
         coverage = counts(pp)
         total.update(coverage)
         by_id = defaultdict(list)
-        for w in rows:
+        for w in unified[k] if unified is not None else rows:
             by_id[w["faculty_id"]].append(w)
+        if unified is not None:
+            multi_keys = {w["work_id"] for w in unified[k]}
+            unified_keys.update(multi_keys)
+            school.update(
+                unified_author_work_rows=len(unified[k]),
+                distinct_unified_works=len(multi_keys),
+            )
+            total.update(unified_author_work_rows=len(unified[k]))
         keys = {w["dblp_key"] for w in rows}
         all_paper_keys.update(keys)
-        school.setdefault("initial_appointment_review", copy.deepcopy(school["appointment_review"]))
+        school.setdefault(
+            "initial_appointment_review", copy.deepcopy(school["appointment_review"])
+        )
         audit = review_stats(state[k], pp, scopes)
         labels.update(audit["excluded"])
         methods.update(audit["evidence_types"])
@@ -362,10 +532,14 @@ def build(
             refresh=stats,
         )
         school.setdefault("initial_coverage_note", school.get("coverage_note", ""))
-        school["coverage_note"] = QUALITY[stats["directory_status"]] + "。详见 directory_pages 逐页结果。"
+        school["coverage_note"] = (
+            QUALITY[stats["directory_status"]] + "。详见 directory_pages 逐页结果。"
+        )
         if csr_ok and refs.get(k):
             names = {c["name"] for c in refs[k]}
-            matched = {p["csrankings"]["listed_name"] for p in pp if p.get("csrankings")} & names
+            matched = {
+                p["csrankings"]["listed_name"] for p in pp if p.get("csrankings")
+            } & names
             school.update(
                 csrankings_reference_people=len(names),
                 csrankings_distinct_names_matched=len(matched),
@@ -387,8 +561,18 @@ def build(
         )
         readme = f"# {school['name_zh']} · CS 师资资料\n\n{school['scope']}。截至 {day} 收录 {len(pp)} 条本校档案。{school['coverage_note']}\n\n打开 people 中的 Markdown 阅读导师档案，同名 JSON 可直接导入。faculty.jsonl 是全校索引，{ledger} 按导师与论文展开，可按 dblp_key 去重。\n\ncoverage.json 包含逐页读取状态、本轮变化和既有任职审核。programs.json 含学位与暑研入口。sources.json 与 csrankings_coverage.json 附数据来源和对照口径。申请模板与离线检索页在完整包。\n"
         details = {}
+        if unified is not None:
+            readme += (
+                "\n多源论文见 works_"
+                + str(year - 4)
+                + "_"
+                + str(year)
+                + ".jsonl。按 work_id 去重，evidence 保留本人的来源依据。published 表示有发表标记，preprint 表示预印本，other 表示发表状态未定。此表为检索结果，不能据此断定全部发文数。\n"
+            )
         with (
-            (ZipFile(baseline / "分校压缩包" / school["package"]) if baseline else nullcontext()) as old,
+            ZipFile(baseline / "分校压缩包" / school["package"])
+            if baseline
+            else nullcontext() as old,
             ZipFile(packs / school["package"], "w", ZIP_DEFLATED, compresslevel=5) as z,
         ):
             z.writestr("README.md", readme)
@@ -401,6 +585,10 @@ def build(
                 z.writestr(name, pretty(obj))
             z.writestr("faculty.jsonl", "".join(compact(p) + "\n" for p in pp))
             z.writestr(ledger, "".join(compact(w) + "\n" for w in rows))
+            if unified is not None:
+                with z.open(ledger.replace("publications_", "works_"), "w") as stream:
+                    for w in unified[k]:
+                        stream.write((compact(w) + "\n").encode("utf8"))
             supplemental = files if k == "princeton" else {}
             for name in old.namelist() if old else ():
                 if name.startswith("group-evidence/") and name not in supplemental:
@@ -408,14 +596,20 @@ def build(
             for name, b in supplemental.items():
                 z.writestr(name, b)
             for p in pp:
-                md = human(p, school["name_zh"], ROLES, school["programs"], year - 4, year)
+                md = human(
+                    p, school["name_zh"], ROLES, school["programs"], year - 4, year
+                )
                 stem = filename(p)
                 z.writestr(stem + ".json", pretty(p))
                 z.writestr(stem + ".md", md)
                 details[p["id"]] = [p, md]
                 all_search.append(search_entry(p, by_id[p["id"]]))
-        embedded.append(f'<script type="application/octet-stream" id="full-{k}">{pack(details)}</script>')
+        embedded.append(
+            f'<script type="application/octet-stream" id="full-{k}">{pack(details)}</script>'
+        )
     total["distinct_recent_dblp_works_across_schools"] = len(all_paper_keys)
+    if unified is not None:
+        total["distinct_unified_works"] = len(unified_keys)
     reg["totals"] = dict(total)
     reg["appointment_review"] = {
         **oldaudit,
@@ -427,7 +621,9 @@ def build(
         "excluded": dict(labels),
         "evidence_types": dict(methods),
     }
-    reg["refresh"] = report_files(folder, reg, events, review, failures, source, day, previous, metrics, people)
+    reg["refresh"] = report_files(
+        folder, reg, events, review, failures, source, day, previous, metrics, people
+    )
     writejson(root / "覆盖与来源.json", reg)
     school_fields = {
         "school_key",
@@ -444,7 +640,9 @@ def build(
         "refresh",
     }
     payload = dict(
-        schools=[{k: v for k, v in s.items() if k in school_fields} for s in reg["schools"]],
+        schools=[
+            {k: v for k, v in s.items() if k in school_fields} for s in reg["schools"]
+        ],
         people=all_search,
         roles=ROLES,
     )
@@ -469,8 +667,12 @@ def build(
     )
     (root / "数据说明.md").write_text(note)
     shutil.copyfile(folder / "本轮更新.md", root / "本轮更新.md")
-    (folder / "核验状态.json.gz").write_bytes(gzip.compress(compact(state).encode(), compresslevel=5, mtime=0))
-    with ZipFile(folder / (TITLE + "-完整资料.zip"), "w", ZIP_DEFLATED, compresslevel=5) as archive:
+    (folder / "核验状态.json.gz").write_bytes(
+        gzip.compress(compact(state).encode(), compresslevel=5, mtime=0)
+    )
+    with ZipFile(
+        folder / (TITLE + "-完整资料.zip"), "w", ZIP_DEFLATED, compresslevel=5
+    ) as archive:
         for file in sorted(root.rglob("*")):
             if file.is_file():
                 archive.write(

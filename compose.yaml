@@ -150,6 +150,8 @@ services:
     container_name: jiaoliu-data-update
     environment:
       TZ: Asia/Shanghai
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      S2_API_KEY: ${S2_API_KEY:-}
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}

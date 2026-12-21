@@ -123,3 +123,7 @@ sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
 - 服务端收藏夹与草稿云端同步（当前由浏览器 `localStorage` 本地持有）。
 - 简历 PDF 上传解析接口打通（当前 AI 侧已实现内存态 `pdf_parser.py`，按 `SR-01` 最小化要求暂未开放浏览器文件直传）。
 - Go 侧 SSE 流式套磁信转发接口 `/api/v1/drafts/stream`（Nginx 配置中已预留注释模板）。
+
+## 公开导师资料更新
+
+使用 `./data_update/refresh-faculty run --fresh` 可在独立目录中执行空库更新。新快照包含独立的 DBLP 账本、合并后的逐篇署名和按来源记录的总引用。建议先检查版本证据、作者归属与字段缺口，再导入数据库。详见[采集、验收与导入说明](data_update/README.md)。

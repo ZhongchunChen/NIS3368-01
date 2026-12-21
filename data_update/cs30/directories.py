@@ -11,10 +11,14 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from soupsieve.util import SelectorSyntaxError
 
-from .cards import C, directstr, extract, row
+from .cards import C, contact_key, directstr, extract, row
 from .net import alltxt, soup, thumb, txt, weburl
 
 CSR = "https://raw.githubusercontent.com/emeryberger/CSrankings/gh-pages/csrankings.csv"
+CATALOGS = {
+    "cmu": "https://coursecatalog.web.cmu.edu/schools-colleges/schoolofcomputerscience/",
+    "columbia": "https://bulletin.columbia.edu/columbia-college/departments-instruction/computer-science/",
+}
 AFFILIATIONS = {
     "caltech": "California Inst. of Technology",
     "mit": "Massachusetts Inst. of Technology",
@@ -99,6 +103,7 @@ def parse(spec, url, body):
         )
         if r:
             rows.append(r)
+        return r
 
     if kind in ("cmu_zall", "cmu_mld", "cmu_ri_api", "wisc_faculty1", "yale_engineering", "midas"):
         doc = json.loads(body)
@@ -108,15 +113,19 @@ def parse(spec, url, body):
                     continue
                 title = x.get("titl") or ""
                 title = " · ".join(title) if isinstance(title, list) else title
-                add(
+                card = add(
                     x.get("n") or " ".join([x.get("gn", ""), x.get("sn", "")]),
                     title,
-                    weburl(source, x["href"]) if x.get("href") else "https://www.cs.cmu.edu/directory/" + x["id"],
+                    weburl(source, x["href"])
+                    if x.get("href")
+                    else "https://www.cs.cmu.edu/directory/" + x["id"],
                     spec.get("section") or " / ".join(html.unescape(y) for y in x.get("dept", [])),
                     x.get("img"),
                     next((v.get("url") for v in x.get("soc", []) if v.get("type") == "website"), None),
                     x.get("rsrc") or [],
                 )
+                if card and kind == "cmu_zall":
+                    card["_contact"] = contact_key(x.get("em"))
         elif kind == "yale_engineering":
             for letter in doc["pages"]["letters"].values():
                 for x in letter:
@@ -154,18 +163,51 @@ def parse(spec, url, body):
             nxt = page_url(url, int(dict(parse_qsl(urlsplit(url).query)).get("page", "1")) + 1)
         return rows, nxt
     s = soup(body)
-    if kind == "midas_html":
+    if kind == "cmu_catalog":
+        for entry in s.select("#facultytextcontainer p.faculty"):
+            name, sep, rest = txt(entry).partition(",")
+            if not sep:
+                continue
+            title = re.split(r"\s+[–—]\s+", rest, 1)[0].strip()
+            if re.search(r"\bprofessor\b", title, re.I) and not re.search(
+                r"emerit|former|retired|death|deceased", title, re.I
+            ):
+                card = add(name.title() if name.isupper() else name, title, section="SCS faculty")
+                if card:
+                    card["catalog_line"] = txt(entry)
+    elif kind == "columbia_catalog":
+        ranks = {
+            "Professors": "Professor",
+            "Associate Professors": "Associate Professor",
+            "Assistant Professors": "Assistant Professor",
+        }
+        for heading in s.select("#facultytextcontainer h2"):
+            rank = ranks.get(txt(heading))
+            block = heading.find_next_sibling()
+            if not rank or not block or block.name != "p":
+                continue
+            for name in block.stripped_strings:
+                if 2 <= len(name.split()) <= 7:
+                    add(name, rank, section="Computer Science")
+    elif kind == "midas_html":
         for c in s.select(".container-directory"):
             a = c.select_one("h3 a[href]")
             title = txt(c.select_one(".type-directory-subtitle, p"))
             if a and re.search(
-                r"computer science (?:and|&) engineering|electrical engineering and computer science", title, re.I
+                r"computer science (?:and|&) engineering|electrical engineering and computer science",
+                title,
+                re.I,
             ):
                 add(txt(a), title, a["href"], "Michigan MIDAS · CSE")
         match = re.search(rb'"total_pages"\s*:\s*(\d+)', body)
         page = int(dict(parse_qsl(urlsplit(url).query)).get("_paged", 1))
         if match and page < int(match[1]):
             nxt = spec["url"] + "&_paged=" + str(page + 1)
+    elif kind == "mit_eecs":
+        for c in s.select(".people-entry"):
+            a = c.select_one("h5 a[href]")
+            if a:
+                add(txt(a), profile=a["href"], photo=thumb(c, url), topics=alltxt(c, ".people-research a"))
     elif kind == "mit_catalog":
         for c in s.select(".facitem:has(.name)"):
             name = txt(c.select_one(".name")).split(",")[0]
@@ -234,13 +276,17 @@ def parse(spec, url, body):
                 if kind == "cmu_cmuri"
                 else txt(c.select_one("strong" if "cbd" in kind else "h3"))
             )
-            add(
+            card = add(
                 re.sub(r"^Dr\.\s*", "", txt(n)),
                 title,
                 a["href"] if a else None,
                 txt(s.select_one("main h1,h1")),
                 thumb(c, url),
             )
+            if card and kind == "cmu_cmuhci":
+                contacts = c.select('a[href^="mailto:"]')
+                if len(contacts) == 1:
+                    card["_contact"] = contact_key(contacts[0]["href"])
     if kind.startswith("cmu_") and "cbd" in kind and not rows:
         for a in s.select("a.btn[href]"):
             if txt(a).casefold() != "view profile":
@@ -263,6 +309,7 @@ def parse(spec, url, body):
 def collect_school(item, client):
     key, school = item
     rows = []
+    supplements = []
     pages = []
     for spec in school["sources"]:
         url = spec["url"]
@@ -301,7 +348,10 @@ def collect_school(item, client):
             except (KeyError, ValueError, TypeError, AttributeError, IndexError, SelectorSyntaxError) as exc:
                 mark["error"] = "parse_" + type(exc).__name__
                 continue
-            rows.extend(result)
+            if kind == "mit_eecs":
+                supplements.extend(result)
+            else:
+                rows.extend(result)
             mark["entries"] = len(result)
             if not result and not nxt:
                 mark["warning"] = "empty_directory_or_changed_layout"
@@ -312,7 +362,44 @@ def collect_school(item, client):
                 queue.append(nxt)
         if queue:
             pages[-1]["warning"] = "pagination_limit"
+    if supplements:
+        # The EECS cards enrich catalog entries. They never establish appointments.
+        from .profile_fields import same_name
+
+        for card in supplements:
+            matches = [r for r in rows if same_name(r["name"], card["name"])]
+            if len(matches) == 1 and sum(same_name(matches[0]["name"], x["name"]) for x in supplements) == 1:
+                matches[0]["supplement"] = card
+    if key in CATALOGS and (not rows or any(m.get("error") and m["parser"] == "cmu_zall" for m in pages)):
+        supplement_catalog(key, rows, pages, client)
     return key, rows, pages
+
+
+def supplement_catalog(key, rows, pages, client):
+    """Use the official school bulletin only for missing departmental listings."""
+    from .evidence import normname
+    from .profile_fields import same_name
+
+    url = CATALOGS[key]
+    response = client.get(url, retry=True)
+    kind = key + "_catalog"
+    mark = {"url": url, "parser": kind, "status": response.status, "entries": 0, "supplemental": True}
+    pages.append(mark)
+    if not response.ok:
+        mark["error"] = response.error
+        return
+    supplemental, _ = parse(dict(parser=kind, source=url, url=url), url, response.body)
+    if not supplemental:
+        mark["warning"] = "empty_school_catalog"
+    original = list(rows)
+    for r in supplemental:
+        if any(
+            normname(r["name"]) == normname(item["name"]) or same_name(r["name"], item["name"])
+            for item in original
+        ):
+            continue
+        rows.append(r)
+        mark["entries"] += 1
 
 
 def collect(schools, client, workers):
@@ -326,7 +413,9 @@ def csrankings(schools, client):
     rows = defaultdict(list)
     if response.ok:
         aliases = {
-            name.casefold(): k for k, s in schools.items() for name in (s["name"], AFFILIATIONS.get(k, s["name"]))
+            name.casefold(): k
+            for k, s in schools.items()
+            for name in (s["name"], AFFILIATIONS.get(k, s["name"]))
         }
         reader = csv.DictReader(io.StringIO(response.body.decode("utf-8-sig")))
         if "affiliation" not in (reader.fieldnames or []):

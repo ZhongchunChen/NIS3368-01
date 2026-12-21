@@ -140,13 +140,13 @@ CREATE TABLE IF NOT EXISTS `publications` (
   KEY `idx_publications_venue_year` (`snapshot_date`, `venue`, `publication_year`),
   CONSTRAINT `fk_publications_snapshot` FOREIGN KEY (`snapshot_date`)
     REFERENCES `faculty_snapshots` (`snapshot_date`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='快照内按 DBLP 键去重的论文';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='快照内按论文键去重。dblp_key 兼容 DBLP 及 work 前缀键';
 
 CREATE TABLE IF NOT EXISTS `faculty_publications` (
   `snapshot_date` DATE NOT NULL,
   `faculty_id` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `dblp_key` VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-  `source_metadata` JSON NULL COMMENT '与 publications 不一致时保留该导师来源的论文元数据',
+  `source_metadata` JSON NULL COMMENT '多源论文保存每条署名证据、发表状态与来源，旧版仅保留差异',
   PRIMARY KEY (`snapshot_date`, `faculty_id`, `dblp_key`),
   KEY `idx_faculty_publications_work` (`snapshot_date`, `dblp_key`),
   CONSTRAINT `fk_author_works_faculty` FOREIGN KEY (`snapshot_date`, `faculty_id`)

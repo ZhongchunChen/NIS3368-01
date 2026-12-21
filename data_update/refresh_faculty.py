@@ -8,7 +8,7 @@ from pathlib import Path
 
 from cs30.compatibility import verify_reference
 from cs30.engine import CODE
-from cs30.runner import run, settings
+from cs30.runner import isolated, run, settings
 from cs30.schedule import manage
 from cs30.seed import import_bundle
 from cs30.verify import verify
@@ -16,12 +16,21 @@ from cs30.verify import verify
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=CODE / "settings.json", help="Path to the JSON configuration file")
+    parser.add_argument(
+        "--config", type=Path, default=CODE / "settings.json", help="Path to the JSON configuration file"
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("run", help="Verify sources and publish a new release now")
+    refresh = sub.add_parser("run", help="Verify sources and publish a new release now")
+    refresh.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Start with an empty database and cache in a new isolated directory",
+    )
     check = sub.add_parser("verify", help="Verify a published release")
     check.add_argument("--version", type=Path, help="Release directory. Defaults to latest.")
-    check.add_argument("--baseline", type=Path, help="Compare filenames and required fields with this extracted release")
+    check.add_argument(
+        "--baseline", type=Path, help="Compare filenames and required fields with this extracted release"
+    )
     init = sub.add_parser("init", help="Import the verified baseline from a portable bundle")
     init.add_argument("--from-bundle", required=True, type=Path)
     timer = sub.add_parser("schedule", help="Manage the current user’s macOS crawler schedule")
@@ -32,7 +41,7 @@ def main():
     config = args.config.expanduser().resolve()
     s = settings(config)
     if args.cmd == "run":
-        result = run(s)
+        result = run(isolated(s) if args.fresh else s)
     elif args.cmd == "verify":
         version = args.version or s["history_dir"] / "latest"
         result = verify(version)

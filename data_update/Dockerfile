@@ -12,7 +12,9 @@ COPY --from=mysql-client /usr/bin/mysql /usr/local/bin/mysql
 
 WORKDIR /workspace
 COPY data_update/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/academic-browsers
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+    && python -m playwright install --with-deps --only-shell chromium
 COPY data_update/ ./data_update/
 COPY database/init_mysql.py database/schema.sql ./database/
 RUN mkdir -p /workspace/faculty_data && chown updater:updater /workspace/faculty_data

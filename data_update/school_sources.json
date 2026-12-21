@@ -97,6 +97,11 @@
         "parser": "mit_catalog",
         "url": "https://catalog.mit.edu/schools/engineering/electrical-engineering-computer-science/",
         "source": "https://catalog.mit.edu/schools/engineering/electrical-engineering-computer-science/"
+      },
+      {
+        "parser": "mit_eecs",
+        "url": "https://www.eecs.mit.edu/role/faculty/?fwp_role=faculty",
+        "source": "https://www.eecs.mit.edu/role/faculty/?fwp_role=faculty"
       }
     ],
     "school_pattern": "Massachusetts Institute of Technology|\\bMIT\\b"

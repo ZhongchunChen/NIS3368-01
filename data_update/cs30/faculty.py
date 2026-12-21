@@ -4,6 +4,7 @@ import copy
 import hashlib
 import re
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 
 from .directories import CSR
 from .evidence import (
@@ -16,7 +17,8 @@ from .evidence import (
     parse_notices,
     role,
 )
-from .net import clean, weburl
+from .net import Client, clean, usable_photo, weburl
+from .profile_fields import invalid_topic, research, same_name
 from .scholar import valid_profile_id
 from .watch import urls_for
 
@@ -103,11 +105,48 @@ def directory_plan(k, school, people, cards, csr, state, date):
     for rid, p in people.items():
         cs = p.get("csrankings") or {}
         add_index(
-            rid, names_for(p) + [cs.get("listed_name")], [p.get("official_profile"), p.get("personal_homepage")]
+            rid,
+            names_for(p) + [cs.get("listed_name")],
+            [p.get("official_profile"), p.get("personal_homepage")],
         )
     grouped = defaultdict(list)
     review = []
     candidates = {}
+    if k == "cmu":
+        # The bulletin sometimes has both a family-name-first and a given-name-first
+        # listing. Require identical unit, doctorate and hiring year PLUS one
+        # corroborating name in the current school-specific author register.
+        registered = {normname(r.get("name")) for r in csr}
+        catalog = {r["name"]: r for r in cards if r.get("catalog_line")}
+        for name, row in catalog.items():
+            reverse = " ".join(name.split()[::-1])
+            if (
+                len(name.split()) != 2
+                or name == reverse
+                or reverse not in catalog
+                or normname(name) in registered
+                or normname(reverse) not in registered
+            ):
+                continue
+
+            def register_facts(r):
+                line = r["catalog_line"]
+                unit, _, education = line.partition("–")
+                dept = unit.split(",", 2)[-1]
+                if not education or not re.search(r"\b(?:19|20)\d{2}", education) or unit.count(",") < 2:
+                    return None
+                return re.sub(r"[^a-z0-9]", "", (dept + education).lower())
+
+            if register_facts(row) and register_facts(row) == register_facts(catalog[reverse]):
+                cards.remove(row)
+                review.append(
+                    {
+                        "name": name,
+                        "reason": "reversed_catalog_duplicate",
+                        "same_as": reverse,
+                        "source": row["roster"],
+                    }
+                )
     for ent in csr:
         cards.append(
             dict(
@@ -142,7 +181,9 @@ def directory_plan(k, school, people, cards, csr, state, date):
         if len(hit) > 1:
             # The prior release explicitly merged these same-school duplicate records.
             active = hit & people.keys()
-            if len(active) == 1 and all(decisions.get(r, {}).get("result") == "duplicate" for r in hit - active):
+            if len(active) == 1 and all(
+                decisions.get(r, {}).get("result") == "duplicate" for r in hit - active
+            ):
                 hit = active
         if len(hit) > 1:
             review.append({"name": n, "source": source, "reason": "identity_collision"})
@@ -186,6 +227,53 @@ def directory_plan(k, school, people, cards, csr, state, date):
     return grouped, candidates, review
 
 
+def resolve_new_aliases(jobs, outcomes):
+    """Collapse only pairs of new, same-school records with independent matching evidence."""
+    groups = defaultdict(list)
+    for i, (p, *_) in enumerate(outcomes):
+        if p:
+            groups[p["school_key"], weak(p["name"])].append(i)
+    for indexes in groups.values():
+        if len(indexes) != 2:
+            continue
+        i, j = indexes
+        a, b = outcomes[i][0], outcomes[j][0]
+        if not same_name(a["name"], b["name"]):
+            continue
+        links = [set(p["refresh"]["scholar_profiles"]) for p in (a, b)]
+        refs = {ref["id"] for p in (a, b) if (ref := p["refresh"].get("scholar_reference"))}
+        keys = [{r["_contact"] for r in jobs[n][1] if r.get("_contact")} for n in (i, j)]
+        ids_by_record = [
+            ids
+            | ({p["refresh"]["scholar_reference"]["id"]} if p["refresh"].get("scholar_reference") else set())
+            for p, ids in zip((a, b), links)
+        ]
+        shared_id = (
+            bool(links[0] or links[1]) and len(ids_by_record[0]) == 1 and ids_by_record[0] == ids_by_record[1]
+        )
+        shared_contact = len(keys[0]) == 1 and keys[0] == keys[1]
+        conflicting = len(links[0] | links[1] | refs) > 1
+        reason = "possible_name_variant"
+        if jobs[i][2] and jobs[j][2] and not conflicting and (shared_id or shared_contact):
+            person = dict(jobs[i][0], also_listed_as=[b["name"]])
+            combined = query_person((person, jobs[i][1] + jobs[j][1], *jobs[i][2:]))
+            if combined[0] is not None:
+                outcomes[i] = combined
+                outcomes[j] = (None, [], [], Counter(), None)
+                reason = "matched_scholar_alias" if shared_id else "matched_directory_contact_alias"
+        outcomes[i][2].append(
+            dict(
+                school=a["school_key"],
+                id=a["id"],
+                name=a["name"],
+                other_id=b["id"],
+                other_name=b["name"],
+                reason=reason,
+                source=b["current_appointment"]["source"],
+            )
+        )
+
+
 def years(person, year):
     h = person["admissions"]["historical_cohorts"]
     keys = ("phd_planned", "ms_planned", "phd_offers", "ms_offers", "phd_enrolled", "ms_enrolled")
@@ -214,6 +302,8 @@ def query_person(job):
         review.append(dict(school=k, id=rid, name=p["name"], reason=reason, source=source, **kwargs))
 
     official = [r for r in rows if r["roster"] != CSR]
+    cards = official + [r["supplement"] for r in official if r.get("supplement")]
+    cards.extend(item for r in official for item in r.get("additional_cards",[]))
     ref = next((r for r in rows if r["roster"] == CSR), None)
     if is_new:
         best = (
@@ -223,7 +313,9 @@ def query_person(job):
         )
         if not best:
             return None, events, review, metrics, None
-        p["official_profile"] = best.get("profile") if official else None
+        p["official_profile"] = (
+            (best.get("profile") or (best.get("supplement") or {}).get("profile")) if official else None
+        )
         p["personal_homepage"] = best.get("home") or (ref or {}).get("profile")
         p["roster_sources"] = list(dict.fromkeys(r["roster"] for r in rows))
         p["roster_categories"] = list(dict.fromkeys(r["section"] for r in rows if r.get("section")))
@@ -242,35 +334,96 @@ def query_person(job):
     named_profiles = set()
     profile_portraits = {}
     scholar_profiles = {}
+    unlabelled_scholar_profiles = {}
+    citation_reports = []
+    confirmed = set()
+    home_options = []
+    institutional_links = set()
+    for item in list(p["official_topics"]):
+        if invalid_topic(item["value"]):
+            p["official_topics"].remove(item)
+            event(
+                "research_topics_changed",
+                item["source"],
+                before=[item["value"]],
+                after=[],
+                reason="non_research_label",
+            )
+
+    def save_statements(source, quotes):
+        if not quotes:
+            return
+        prior = [v for v in p["research_statements"] if v["source"] == source]
+        keep = [
+            v for v in p["research_statements"] if v["source"] != source or v.get("method") != "profile_text"
+        ]
+        known = {v["quote"] for v in keep if v["source"] == source}
+        fresh = [dict(quote=q, source=source, method="profile_text") for q in quotes if q not in known]
+        if [v for v in prior if v.get("method") == "profile_text"] != fresh:
+            p["research_statements"] = keep + fresh
+            event("research_statements_changed", source, before=[v["quote"] for v in prior], after=quotes)
+
     source_terms = {}
     discovered = []
-    if is_new and ref and ref.get("profile"):
+    if ref and ref.get("profile") and normname(ref["name"]) in {normname(n) for n in names}:
         targets.setdefault(ref["profile"], set()).add("profile")
-    for r in official:
+    for r in cards:
+        if details:=r.get("orcid_fields"):
+            p["public_registry"]=details
+            for v in details["sites"]:
+                targets.setdefault(v,set()).add("profile")
+                home_options.append(v)
+        if r.get("home"):
+            targets.setdefault(r["home"], set()).add("profile")
+            home_options.append(r["home"])
         u = r.get("profile")
         if u and (
             is_new
             or not p.get("official_profile")
+            or not p.get("portrait")
+            or not (p["research_statements"] or p["official_topics"])
+            or not p["google_scholar"].get("url")
             or (r["roster"] == old.get("source") and u != p.get("official_profile"))
         ):
             targets.setdefault(u, set()).add("profile")
     visited = set()
+    upgraded = {}
 
-    def read(u, kinds, from_page=None):
+    def read(u, kinds, from_page=None, response=None):
         key = weburl(u)
         if not key or key in visited:
             return
         visited.add(key)
-        reply = client.get(key)
+        reply = response or (client.get(key, retry=True) if isinstance(client, Client) else client.get(key))
         source_status[key] = {"status": reply.status, "result": "read" if reply.ok else reply.error}
+        if getattr(client, "rendered_pages", None) and isinstance(client.rendered_pages, dict):
+            info = client.rendered_pages.get(reply.url)
+            if info:
+                source_status[key]["javascript"] = info["status"]
+        if from_page:
+            source_status[key]["linked_from"] = from_page
         metrics["pages_attempted"] += 1
         if not reply.ok:
             metrics["pages_unavailable"] += 1
+            # Old university directories still contain plain HTTP URLs. Try
+            # the same host/path over TLS on a transport error, never downgrade
+            # a URL or retry an access denial, CAPTCHA or rate limit.
+            if key.startswith("http://") and "profile" in kinds and reply.status in (0, 502, 503, 504):
+                secure = "https://" + key[len("http://") :]
+                source_status[key]["https_retry"] = secure
+                upgraded[key] = secure
+                if key in institutional_links:
+                    institutional_links.add(secure)
+                read(secure, kinds, from_page)
             return
         if owner_count.get(key, 0) > 1:
+            source_status[key]["result"] = "shared_url"
             return
         if reply.url in encountered.values():
             source_status[key]["canonical_already_read"] = True
+            if urlkey(reply.url) in confirmed:
+                confirmed.add(urlkey(key))
+                encountered[key] = reply.url
             return
         if reply.body.startswith(b"%PDF"):
             return
@@ -279,16 +432,32 @@ def query_person(job):
             and owner_count.get(key) == 1
             and not re.search(r"/(?:academics|graduate/admissions|departments)/", key)
         )
-        doc = inspect_page(reply.body, reply.url, names, school, linked=scoped)
-        if not (doc.named or scoped):
+        doc = inspect_page(
+            reply.body, reply.url, names, school, linked=scoped, institutional_link=key in institutional_links
+        )
+        source_status[key]["identity_confirmed"] = doc.identity_confirmed
+        if (from_page and "profile" in kinds and not doc.identity_confirmed) or not (doc.named or scoped):
+            source_status[key]["result"] = "identity_unconfirmed"
             return
         metrics["named_or_linked_pages"] += 1
         if doc.named:
+            if doc.identity_confirmed and "profile" in kinds:
+                confirmed.update([urlkey(key), urlkey(reply.url)])
+                save_statements(reply.url, doc.statements)
+                observed = (
+                    datetime.fromtimestamp(reply.checked_at, timezone.utc).date().isoformat()
+                    if reply.checked_at
+                    else date
+                )
+                for report in doc.citation_reports:
+                    citation_reports.append(dict(report, observed_at=observed))
+                    if report.get("id"):
+                        scholar_profiles.setdefault(report["id"], reply.url)
             known_url = p.get("official_profile")
             verified_card = next(
                 (
                     r
-                    for r in official
+                    for r in cards
                     if urlkey(r.get("profile")) == urlkey(key)
                     and (r["roster"] == old.get("source") or not known_url)
                 ),
@@ -307,7 +476,7 @@ def query_person(job):
             ):
                 p["official_profile"] = key
                 event("profile_link_changed", verified_card["roster"], before=known_url, after=key)
-            if doc.topics and "profile" in kinds and (own_domain(reply.url, school) or doc.identity_confirmed):
+            if (doc.topics or doc.statements) and "profile" in kinds and doc.identity_confirmed:
                 prior = [t["value"] for t in p["official_topics"] if urlkey(t["source"]) == urlkey(reply.url)]
                 if set(prior) != set(doc.topics):
                     p["official_topics"] = [
@@ -323,15 +492,15 @@ def query_person(job):
                 named_profiles.add(reply.url)
                 for uid in doc.scholar_ids:
                     scholar_profiles.setdefault(uid, reply.url)
+                for uid in doc.unlabelled_scholar_ids:
+                    unlabelled_scholar_profiles.setdefault(uid, reply.url)
             if "profile" in kinds and doc.portrait:
                 profile_portraits[reply.url] = doc.portrait
-            if "profile" in kinds and from_page and not p.get("personal_homepage"):
-                p["personal_homepage"] = reply.url
             if key not in p["person_pages_read"] and "profile" in kinds:
                 p["person_pages_read"].append(key)
             if doc.current:
                 claims.append((reply.url, doc.current))
-            if doc.end:
+            if doc.end and doc.identity_confirmed:
                 exits.append((reply.url, doc.end, doc.end_reason))
             if doc.pending:
                 incoming.append((reply.url, doc.pending))
@@ -340,11 +509,15 @@ def query_person(job):
             if from_page is None:
                 for v in doc.join_links[:3]:
                     discovered.append((v, "recruitment", key))
-                if "profile" in kinds and (
-                    not p.get("personal_homepage")
-                    or (doc.identity_confirmed and urlkey(key) == urlkey(p.get("official_profile")))
+                if (
+                    "profile" in kinds
+                    and doc.identity_confirmed
+                    and (own_domain(reply.url, school) or urlkey(key) == urlkey(p.get("official_profile")))
                 ):
-                    for v in doc.home_links[:1]:
+                    for v in doc.home_links[:2]:
+                        if own_domain(reply.url, school):
+                            institutional_links.add(v)
+                        home_options.append(v)
                         discovered.append((v, "profile", key))
         if "profile" in kinds or "recruitment" in kinds or "appointment" in kinds:
             vs, ls = parse_notices(doc, reply.url, year, date)
@@ -368,6 +541,50 @@ def query_person(job):
         read(u, kinds)
     for u, kind, parent in discovered:
         read(u, {kind}, parent)
+    prior_home = weburl(p.get("personal_homepage"))
+    if prior_home in upgraded and urlkey(upgraded[prior_home]) in confirmed:
+        p["personal_homepage"] = encountered.get(upgraded[prior_home], upgraded[prior_home])
+    if urlkey(p.get("personal_homepage")) not in confirmed or urlkey(p.get("personal_homepage")) == urlkey(
+        p.get("official_profile")
+    ):
+        for v in home_options:
+            if urlkey(v) in confirmed and urlkey(v) != urlkey(p.get("official_profile")):
+                p["personal_homepage"] = encountered.get(weburl(v), v)
+                break
+    # UCSD's CSE faculty list links to contact cards that often have no rank.
+    # A name-based URL is only a lookup candidate. Require independent evidence
+    # of the same person's name, school, department and professorial role.
+    if (
+        k == "ucsd"
+        and is_new
+        and not claims
+        and any(
+            r.get("section") in ("Faculty", "Department Leadership")
+            and r.get("roster") == "https://cse.ucsd.edu/people/faculty-profiles"
+            and urlkey(r.get("profile")) in confirmed
+            for r in official
+        )
+    ):
+        from .profile_fields import ucsd_appointment
+
+        words = p["name"].split()
+        if len(words) >= 2 and all(len(normname(word)) > 1 for word in (words[0], words[-1])):
+            url = "https://profiles.ucsd.edu/" + normname(words[0]) + "." + normname(words[-1])
+            if url not in visited:
+                reply = client.get(url)
+                title = ucsd_appointment(reply, names)
+                if title:
+                    claims.append((reply.url, title))
+                    read(url, {"appointment"}, response=reply)
+                    p["person_pages_read"].append(url)
+                else:
+                    source_status[url] = dict(
+                        status=reply.status,
+                        result=reply.error or "appointment_unconfirmed",
+                        identity_confirmed=False,
+                    )
+                    metrics["pages_attempted"] += 1
+                source_status[url]["lookup_method"] = "name_in_ucsd_register"
     ranked = [
         r for r in official if level(r.get("title")) and not inactive(r.get("title"), r.get("section") or "")
     ]
@@ -401,6 +618,13 @@ def query_person(job):
         if card_future:
             flag("announced_future", card_future["roster"], text=card_future["bio"][:400])
             return None, events, review, metrics, None
+        if ranked and any(own_domain(u, school) for u, _ in claims):
+            # Older announcements may still be on an otherwise current academic homepage.
+            incoming = [
+                (u, q)
+                for u, q in incoming
+                if max((int(y) for y in re.findall(r"\b20\d{2}\b", q)), default=year) >= year
+            ]
         if incoming or any(inactive(r.get("title"), r.get("section") or "") == "future" for r in official):
             flag("announced_future", incoming[0][0] if incoming else official[0]["roster"])
             return None, events, review, metrics, None
@@ -448,7 +672,8 @@ def query_person(job):
             )
             scope = r.get("section") or ""
             if role(t, scope) in ("affiliate_or_adjunct", "visiting_or_on_leave") and not any(
-                re.search(school["school_pattern"], v, re.I) and re.search("professor", v, re.I) for _, v in claims
+                re.search(school["school_pattern"], v, re.I) and re.search("professor", v, re.I)
+                for _, v in claims
             ):
                 flag("affiliate_primary_to_confirm", u)
                 return None, events, review, metrics, None
@@ -488,11 +713,16 @@ def query_person(job):
                 p["supplement_affiliation_evidence"] = q
         if ranked and ranked[0].get("appointment_start_date"):
             p["current_appointment"]["effective_from"] = ranked[0]["appointment_start_date"]
-        event("first_verified_in_directory", u, title=t, evidence=q, before=None, after=p["current_appointment"])
+        event(
+            "first_verified_in_directory", u, title=t, evidence=q, before=None, after=p["current_appointment"]
+        )
     else:
         prior_t = old["title"]
         best = next((r for r in ranked if r["roster"] == old["source"]), None)
-        if not best and len({(level(r["title"]), role(r["title"], r.get("section") or "")) for r in ranked}) == 1:
+        if (
+            not best
+            and len({(level(r["title"]), role(r["title"], r.get("section") or "")) for r in ranked}) == 1
+        ):
             best = ranked[0]
         if best and old.get("source") == best["roster"] and best["title"] == old["title"]:
             old["last_confirmed"] = date
@@ -512,30 +742,30 @@ def query_person(job):
         if not ranked and not claims:
             flag("current_role_not_reconfirmed", old["source"])
     prior_portrait = p.get("portrait")
-    portrait = prior_portrait
-    for r in official:
+    portrait = prior_portrait if usable_photo((prior_portrait or {}).get("url")) else None
+    for r in cards:
         if r["roster"] not in p["roster_sources"]:
             p["roster_sources"].append(r["roster"])
+        if r.get("bio") and not p["research_statements"]:
+            save_statements(r["roster"], research(None, [r["bio"]], [])[1])
         topics = [
             {"value": t, "source": r["roster"]}
             for t in r.get("topics", [])
-            if 2 < len(t) < 150 and not re.search("click here|faculty directory", t, re.I)
+            if 2 <= len(t) < 150 and not invalid_topic(t) and not re.search("faculty directory", t, re.I)
         ]
         if topics:
             prior = [t for t in p["official_topics"] if t["source"] == r["roster"]]
             if {x["value"] for x in prior} != {x["value"] for x in topics}:
-                p["official_topics"] = [x for x in p["official_topics"] if x["source"] != r["roster"]] + topics
+                p["official_topics"] = [
+                    x for x in p["official_topics"] if x["source"] != r["roster"]
+                ] + topics
                 event(
                     "research_topics_changed",
                     r["roster"],
                     before=[x["value"] for x in prior],
                     after=[x["value"] for x in topics],
                 )
-        if r.get("portrait") and not re.search(
-            r"placeholder|no[_-]?(?:image|photo)|default|logo|blank|silhouette|fallback|no[-_]?profile|unknown[-_]?person",
-            r["portrait"],
-            re.I,
-        ):
+        if usable_photo(r.get("portrait")):
             if not portrait or portrait["source"] == r["roster"]:
                 portrait = {"url": r["portrait"], "source": r["roster"]}
     if profile_portraits:
@@ -543,11 +773,16 @@ def query_person(job):
             profile_portraits,
             key=lambda url: (urlkey(url) == urlkey(p.get("official_profile")), own_domain(url, school)),
         )
-        if own_domain(primary, school) or not portrait or portrait["source"] == primary:
+        if (
+            not portrait
+            or portrait["source"] == primary
+            or not usable_photo(portrait["url"])
+            or not portrait["url"].startswith("https://")
+        ):
             portrait = {"url": profile_portraits[primary], "source": primary}
     if portrait != prior_portrait:
         p["portrait"] = portrait
-        event("photo_changed", portrait["source"], before=prior_portrait, after=portrait)
+        event("photo_changed", (portrait or prior_portrait)["source"], before=prior_portrait, after=portrait)
     records = p["admissions"]
     oldnotices = records["verified_notices"]
     years(p, year)
@@ -601,7 +836,8 @@ def query_person(job):
             and (prior.get("planned_min") is not None or prior.get("planned_max") is not None)
         ):
             prior.setdefault(
-                "quota_last_confirmed", prior.get("last_confirmed") or prior.get("observed_at") or p.get("as_of")
+                "quota_last_confirmed",
+                prior.get("last_confirmed") or prior.get("observed_at") or p.get("as_of"),
             )
             prior["quota_needs_recheck"] = True
             flag(
@@ -661,7 +897,12 @@ def query_person(job):
                     after={"year": prior["year"], "degree": prior["degree"], "needs_recheck": True},
                 )
             prior["needs_recheck"] = True
-            flag("recruitment_notice_no_longer_found", prior["source"], year=prior["year"], degree=prior["degree"])
+            flag(
+                "recruitment_notice_no_longer_found",
+                prior["source"],
+                year=prior["year"],
+                degree=prior["degree"],
+            )
     for n in leads:
         if (
             n["quote"] not in {x.get("quote") for x in records["dated_evidence_for_review"]}
@@ -674,16 +915,23 @@ def query_person(job):
     reference_ids = {
         row["csr"]["scholarid"]
         for row in rows
-        if row["roster"] == CSR and normname(row["name"]) in name_keys
+        if row["roster"] == CSR
+        and normname(row["name"]) in name_keys
         and valid_profile_id(row["csr"].get("scholarid"))
     }
+    if len(reference_ids) == 1:
+        for uid in reference_ids & unlabelled_scholar_profiles.keys():
+            scholar_profiles.setdefault(uid, unlabelled_scholar_profiles[uid])
     p["refresh"] = {
         "attempted_on": date,
         "official_directory_seen": bool(official),
         "named_pages_read": sorted(set(encountered.values())),
         "named_profile_pages": sorted(named_profiles),
         "scholar_profiles": scholar_profiles,
-        "scholar_reference": {"id": next(iter(reference_ids)), "source": CSR} if len(reference_ids) == 1 else None,
+        "citation_reports": citation_reports,
+        "scholar_reference": {"id": next(iter(reference_ids)), "source": CSR}
+        if len(reference_ids) == 1
+        else None,
         "current_role_reconfirmed": bool(ranked or claims),
         "source_attempts": source_status,
     }
