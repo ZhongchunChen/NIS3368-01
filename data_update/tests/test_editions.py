@@ -48,6 +48,34 @@ def person():
 
 
 class Editions(unittest.TestCase):
+    def test_publication_list_needs_both_title_and_identifier(self):
+        from cs30.first_party import confirmed_title_links
+        from lxml import html
+
+        page = html.fromstring(
+            '<div><p>R. Ronald Fox, Gail Smith. Distributed systems for scientific data. 2025. <a href="https://arxiv.org/abs/2504.20000">paper</a></p></div>'
+        )
+        record = dict(name="Rona Fox")
+
+        def entries(wid, title):
+            return list(
+                confirmed_title_links(
+                    record,
+                    page,
+                    "https://example.edu/publications",
+                    "2026-12-21",
+                    {wid: (title, "https://example.edu/")},
+                )
+            )
+
+        self.assertEqual(
+            len(entries("2504.20000", "Distributed systems for scientific data")), 1
+        )
+        self.assertFalse(
+            entries("2504.20001", "Distributed systems for scientific data")
+        )
+        self.assertFalse(entries("2504.20000", "Different approaches to data science"))
+
     def test_alias_needs_same_site_and_stable_id(self):
         from cs30.registry_works import register_aliases
 

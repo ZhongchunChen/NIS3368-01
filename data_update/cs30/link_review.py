@@ -195,7 +195,28 @@ def fix(p, school, client):
         inspected = inspect_page(
             response.body, response.url, names_for(p), school, institutional_link=True
         )
-        if not inspected.identity_confirmed or inspected.end:
+        confirmed = inspected.identity_confirmed
+        if (
+            not confirmed
+            and campus_card
+            and inspected.named
+            and inspected.current
+            and own_domain(response.url, school)
+        ):
+            # Some personal sites start with the name as the first h2
+            # (no title or h1), then a first-person or named appointment.
+            doc = tree(response.body)
+            if doc is not None and not doc.xpath("//h1|//title[normalize-space()]"):
+                headings = doc.xpath("//h2")
+                confirmed = bool(
+                    headings
+                    and any(
+                        key(text(headings[0])) == key(name)
+                        for name in names_for(p)
+                        if name
+                    )
+                )
+        if not confirmed or inspected.end:
             continue
         p["personal_homepage"] = response.url
         rf["source_attempts"][u] = dict(

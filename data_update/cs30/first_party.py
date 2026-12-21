@@ -435,6 +435,7 @@ def guidance(line, on_join=False):
 def collect(people, client, day, workers=16, *, linked=None):
     year = int(day[:4])
     extras = {}
+    cited_titles = defaultdict(dict)
 
     def process(p, doc, url, kind):
         from .paper_recovery import (
@@ -459,6 +460,20 @@ def collect(people, client, day, workers=16, *, linked=None):
         if kind in ("works", "main"):
             rows.extend(extra)
             rows.extend(home_works(p, doc, url, year))
+            if kind == "main":
+                for a in doc.xpath("//a[@href]"):
+                    link = weburl(url, a.get("href"))
+                    if not link or not (match := ARXIV.search(link)):
+                        continue
+                    title = text(a).strip(" .")
+                    if (
+                        20 <= len(title) <= 220
+                        and acceptable(title)
+                        and not NON_TITLE.search(title)
+                    ):
+                        cited_titles[rid][match[1]] = (title, url)
+            elif cited_titles.get(rid):
+                rows.extend(confirmed_title_links(p, doc, url, day, cited_titles[rid]))
             rows.extend(marked_bibliography(p, doc, url, day, kind == "works"))
             if kind == "works":
                 rows.extend(author_year_list(p, doc, url, day))
@@ -613,6 +628,81 @@ def collect(people, client, day, workers=16, *, linked=None):
             notes = p["admissions"]["verified_notices"]
             p["admissions"]["verified_notices"] = unique_notices(notes)
     return papers, stats
+
+
+def confirmed_title_links(p, doc, url, day, anchors):
+    """Verify one work even if a bibliography uses a longer given name.
+
+    Do not promote a short byline to a global name alias. A paper needs an
+    identical linked title and arXiv number on the person's named page and
+    personal publication list, plus a full byline and unambiguous year.
+    """
+    from .alumni import key
+
+    end = int(day[:4])
+    for a in doc.xpath("//a[@href]"):
+        href = weburl(url, a.get("href"))
+        if not href or not (m := ARXIV.search(href)) or m[1] not in anchors:
+            continue
+        title, source = anchors[m[1]]
+        if source == url:
+            continue
+        for node in list(a.iterancestors())[:4]:
+            if node.tag not in ("p", "li", "tr", "div"):
+                continue
+            q = text(node)
+            if len(q) > 850:
+                break
+            if title.lower() not in q.lower():
+                continue
+            years = set(YEAR.findall(q))
+            if len(years) != 1 or int(next(iter(years))) != 2000 + int(m[1][:2]):
+                break
+            byline = q[: q.lower().index(title.lower())]
+            if len(byline) > 390 or re.search(
+                r"\b(?:advised|student|award|talk|news|recommended|reading)\b",
+                byline,
+                re.I,
+            ):
+                break
+            for n in names_for(p):
+                parts = (n or "").split()
+                if len(parts) < 2 or len(key(parts[0])) < 4:
+                    continue
+                found = re.search(
+                    r"(?<!\w)(?:[A-Z]\.\s*)?"
+                    + re.escape(parts[0])
+                    + r"[a-z]{0,6}\s+"
+                    + re.escape(parts[-1])
+                    + r"(?!\w)",
+                    byline,
+                    re.I,
+                )
+                if not found:
+                    continue
+                w = make(
+                    title,
+                    next(iter(years)),
+                    "arXiv",
+                    href,
+                    "preprint",
+                    evidence(
+                        "homepage",
+                        url,
+                        author=found[0],
+                        authorship="paired_bibliography_and_title",
+                        faculty_url=source,
+                        arxiv=m[1],
+                        excerpt=q[:600],
+                    ),
+                    end - 4,
+                    end,
+                    "10.48550/arxiv." + m[1],
+                )
+                if w:
+                    yield w
+                break
+            break
 
 
 def unique_notices(notes):
