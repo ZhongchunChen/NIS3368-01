@@ -68,3 +68,9 @@
 - 前端在本机按带学科前缀的 appointmentId 保存收藏。多选学科时按共同可比指标算分，多学科普通列表按姓名排序。仅确认同一 personId 时才在匹配结果中合并任职。
 - 搜索参数和匹配 filters 可同时指定 degree 与 entryYear 作为明确开放的招生硬条件。preferences 中的学位和年份仅影响评分。学位支持 phd、ms、summer。未确认年份口径不算命中。
 - CS 队列向旧起草接口附带 X-Release-ID，服务端核对当前版本、任职、学校和姓名并锁定日期。另提供 POST /api/v2/drafts，接收 releaseId、appointmentId、experience 与 variant（1 或 2），只用发布投影生成免费核验模板。不同学科共用这一模板路径。
+
+### 发布控制与硬条件
+
+目录返回 workspaceEnabled 和 matchingEnabled。后端环境变量 V2_WORKSPACE_ENABLED=false 让新加载的页面使用 v1，V2_MATCHING_ENABLED=false 还会撤下 v2 匹配及重排路由，保留目录和起草。两项默认开启，改动后重建后端并刷新浏览器。生产首次迁移可先同时关闭。
+
+列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾选「只看明确招收」才将偏好复制到硬条件。没有对应入学年明确开放记录的导师会被过滤。仅设置 preferences 时保留缺少招生证据的导师。

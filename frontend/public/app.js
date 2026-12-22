@@ -130,7 +130,7 @@
   async function boot() {
     try {
       const catalog = window.createWorkspace && await api.catalog().catch(() => null);
-      if (catalog?.items?.length) {
+      if (catalog?.items?.length && catalog.workspaceEnabled !== false) {
         if (api.hasToken?.()) await restoreSession();
         navigation = [["directory", "导师信息"], ["saved", "我的收藏"]];
         workspace = window.createWorkspace({ catalog, state, main, api, render, remember, renderAdvisor, pagination,

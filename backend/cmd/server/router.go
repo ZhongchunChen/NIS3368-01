@@ -81,6 +81,7 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 	sameOrigin := middleware.SameOrigin(cfg.Security.AllowedOrigins)
 
 	if h := deps.V2; h != nil {
+		h.DisableWorkspace, h.DisableMatching = cfg.DisableWorkspace, cfg.DisableMatching
 		v2 := r.Group("/api/v2")
 		v2.GET("/disciplines", h.Disciplines)
 		v2.GET("/advisors", h.Advisors)
@@ -88,8 +89,10 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 		auth := middleware.OptionalAuthenticate(deps.Authenticator)
 		v2.GET("/usage", auth, h.Usage)
 		v2.POST("/drafts", sameOrigin, auth, middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute), h.Template)
-		v2.POST("/matches", sameOrigin, auth, middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute), h.Match)
-		v2.POST("/matches/reorder", sameOrigin, auth, middleware.RateLimit(deps.RateLimiter, "reorder", 60, time.Minute), h.Reorder)
+		if !cfg.DisableMatching {
+			v2.POST("/matches", sameOrigin, auth, middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute), h.Match)
+			v2.POST("/matches/reorder", sameOrigin, auth, middleware.RateLimit(deps.RateLimiter, "reorder", 60, time.Minute), h.Reorder)
+		}
 	}
 	if deps.GenerationHandler != nil {
 		genRateLimit := middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute)

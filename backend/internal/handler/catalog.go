@@ -30,14 +30,15 @@ type Retrieval interface {
 }
 
 type V2 struct {
-	Registry   r.Registry
-	Source     ReleaseSource
-	Redis      *redis.Client
-	AI         Retrieval
-	Generation *GenerationHandler
-	Production bool
-	mu         sync.Mutex
-	current    *directory
+	DisableWorkspace, DisableMatching bool
+	Registry                          r.Registry
+	Source                            ReleaseSource
+	Redis                             *redis.Client
+	AI                                Retrieval
+	Generation                        *GenerationHandler
+	Production                        bool
+	mu                                sync.Mutex
+	current                           *directory
 }
 
 type directory struct {
@@ -115,7 +116,7 @@ func (h *V2) Disciplines(c *gin.Context) {
 		items = append(items, gin.H{"id": id, "name": dir.registry[id].Name, "schools": schools, "fields": fields, "metrics": r.Names, "common": dir.registry[id].Comparable,
 			"presets": gin.H{"balanced": []int{55, 15, 10, 10, 10}, "research": []int{80, 5, 5, 5, 5}, "activity": []int{35, 10, 35, 15, 5}}})
 	}
-	response.OK(c, gin.H{"releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "items": items})
+	response.OK(c, gin.H{"workspaceEnabled": !h.DisableWorkspace, "matchingEnabled": !h.DisableMatching, "releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "items": items})
 }
 
 func (h *V2) Usage(c *gin.Context) {

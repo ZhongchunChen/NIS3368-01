@@ -36,6 +36,7 @@ window.createWorkspace = function createWorkspace(ui) {
     ai: false,
     direction: "",
     summary: "",
+    strictAdmission: false,
     degree: "",
     year: "",
     first: "",
@@ -161,7 +162,7 @@ window.createWorkspace = function createWorkspace(ui) {
   function open(page) {
     state.page = page;
     state.panel = null;
-    if (location.hash === "#match") form.ai = true;
+    if (catalog.matchingEnabled !== false && location.hash === "#match") form.ai = true;
     if (location.hash === "#rank") Object.assign(form, { sort: "publications", order: "desc", ai: false });
     result = empty();
     void load();
@@ -200,6 +201,7 @@ window.createWorkspace = function createWorkspace(ui) {
           firstSchools: form.first ? [form.first] : [],
           otherSchools: form.other ? [form.other] : [],
         };
+        if (form.strictAdmission && !p.degree) throw Error("限定招生时请填写目标学位和入学年。");
         if (!!p.degree !== !!p.entryYear || (form.first && form.first === form.other))
           throw Error("请同时填写学位和入学年，且首选、备选院校不能相同。");
         if (form.weights[0] && !form.direction.trim() && !form.summary.trim())
@@ -208,6 +210,7 @@ window.createWorkspace = function createWorkspace(ui) {
           {
             disciplineIds: form.discipline,
             filters: {
+              ...(form.strictAdmission ? {degree: p.degree, entryYear: p.entryYear} : {}),
               query: form.q,
               schoolKeys: form.school ? [form.school] : [],
               fieldCodes: form.field ? [form.field] : [],
@@ -269,7 +272,7 @@ window.createWorkspace = function createWorkspace(ui) {
             ])
           : ""
       }
-      <label class="v2-toggle"><input type="checkbox" data-form="ai" ${form.ai ? "checked" : ""}> 启用 AI 搜索</label>
+      <label class="v2-toggle"><input type="checkbox" data-form="ai" ${catalog.matchingEnabled === false ? "disabled" : ""} ${form.ai ? "checked" : ""}> 启用 AI 搜索${catalog.matchingEnabled === false ? "（暂时停用）" : ""}</label>
       ${
         form.ai
           ? `<h3>推荐偏好</h3>
@@ -281,6 +284,7 @@ window.createWorkspace = function createWorkspace(ui) {
           ["ms", "硕士"],
         ])}
         <label>入学年<input class="field" type="number" min="1900" max="2200" data-form="year" value="${esc(form.year)}"></label>
+        <label class="v2-toggle"><input type="checkbox" data-form="strictAdmission" ${form.strictAdmission ? "checked" : ""}> 只看明确招收该学位和入学年的导师</label>
         ${control("first", "首选院校", schools)}${control("other", "备选院校", schools)}
         ${control("preset", "权重预设", [
           ["balanced", "均衡"],
@@ -516,7 +520,7 @@ window.createWorkspace = function createWorkspace(ui) {
     form[key] =
       key === "discipline"
         ? [...main.querySelectorAll('[data-form="discipline"]:checked')].map((x) => x.value)
-        : key === "ai"
+        : key === "ai" || key === "strictAdmission"
           ? t.checked
           : t.value;
     if (loading) {

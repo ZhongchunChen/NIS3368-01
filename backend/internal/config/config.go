@@ -23,19 +23,20 @@ const (
 
 // Config holds all runtime configuration for the backend service.
 type Config struct {
-	AppEnv    string
-	Timezone  string
-	Location  *time.Location
-	Server    ServerConfig
-	Security  SecurityConfig
-	RateLimit RateLimitConfig
-	Quota     QuotaConfig
-	Cache     CacheConfig
-	Log       LogConfig
-	MySQL     MySQLConfig
-	Redis     RedisConfig
-	JWT       JWTConfig
-	AI        AIConfig
+	AppEnv                            string
+	DisableWorkspace, DisableMatching bool
+	Timezone                          string
+	Location                          *time.Location
+	Server                            ServerConfig
+	Security                          SecurityConfig
+	RateLimit                         RateLimitConfig
+	Quota                             QuotaConfig
+	Cache                             CacheConfig
+	Log                               LogConfig
+	MySQL                             MySQLConfig
+	Redis                             RedisConfig
+	JWT                               JWTConfig
+	AI                                AIConfig
 }
 
 type RateLimitConfig struct {
@@ -132,6 +133,14 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return n, nil
 	}
 
+	workspace, err := strconv.ParseBool(getStr("V2_WORKSPACE_ENABLED", "true"))
+	if err != nil {
+		return Config{}, errors.New("invalid V2_WORKSPACE_ENABLED")
+	}
+	matching, err := strconv.ParseBool(getStr("V2_MATCHING_ENABLED", "true"))
+	if err != nil {
+		return Config{}, errors.New("invalid V2_MATCHING_ENABLED")
+	}
 	appEnv := strings.ToLower(getStr("APP_ENV", "development"))
 	switch appEnv {
 	case "development", "test", "production":
@@ -285,7 +294,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	cfg := Config{
-		AppEnv:   appEnv,
+		AppEnv: appEnv, DisableWorkspace: !workspace, DisableMatching: !matching,
 		Timezone: tz,
 		Location: loc,
 		Server: ServerConfig{
