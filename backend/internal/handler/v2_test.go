@@ -3,22 +3,28 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
-	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
-	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
-	"github.com/gin-gonic/gin"
-	"github.com/redis/go-redis/v9"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+
+	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
+	r "github.com/ZhongchunChen/NIS3368-01/backend/internal/recommendation"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
 )
 
 type fakeRelease struct{ cat *d.Catalog }
 
 func (f fakeRelease) Load(context.Context) (*d.Catalog, error) { return f.cat, nil }
+
 func fixtureV2() *V2 {
 	cat := &d.Catalog{First: 2022, Last: 2026, ID: "test", Version: "cs-v2.0", ByID: map[string]*d.Entry{}}
 	for i, id := range []string{"a", "b"} {
@@ -34,6 +40,7 @@ func fixtureV2() *V2 {
 	}
 	return &V2{Source: fakeRelease{cat}}
 }
+
 func TestV2Catalog(t *testing.T) {
 	h := fixtureV2()
 	g := gin.New()
@@ -56,9 +63,11 @@ func (m *testRetrieval) RecallV2(ctx context.Context, release, text string, ids 
 	}
 	return map[string]float64{"cs__a": .9, "cs__b": .6}, nil
 }
+
 func (m *testRetrieval) ExplainV2(context.Context, string, map[string]string) map[string]string {
 	return map[string]string{"cs__a": "fit", "cs__b": "<script>"}
 }
+
 func TestPrivateReorder(t *testing.T) {
 	socket := os.Getenv("JL_TEST_REDIS_SOCKET")
 	if socket == "" {
@@ -117,5 +126,73 @@ func TestPrivateReorder(t *testing.T) {
 	status, err := q.Status(context.Background(), "anon:192.0.2.1", 1)
 	if err != nil || status.Used != 1 {
 		t.Fatal(status, err)
+	}
+}
+
+func TestMultiDisciplineRanking(t *testing.T) {
+	h := fixtureV2()
+	c := h.Source.(fakeRelease).cat
+	reg := r.CS()
+	reg["history"] = r.Definition{Name: "测试学科", Comparable: []string{"school", "admission"}, Policy: r.Policy{Formula: "fixture.activity.v1", Activity: func(e *d.Entry, first, last int) float64 {
+		var n float64
+		for y := first; y <= last; y++ {
+			n += float64(e.Annual[y]+2*e.Books[y]) * math.Pow(.9, float64(last-y))
+		}
+		return n
+	}}}
+	rows := []candidate{}
+	for i := 0; i < 80; i++ {
+		id := fmt.Sprintf("history__person%d", i)
+		e := d.Entry{ID: id, Discipline: "history", Annual: map[int]int{2026: 2}, Books: map[int]int{2025: 1}, School: "college", Research: "archives"}
+		e.Advisor.Name = "Case Lee"
+		e.Advisor.ID = strings.TrimPrefix(id, "history__")
+		c.Entries = append(c.Entries, e)
+		c.ByID[e.ID] = &e
+	}
+	if _, err := r.CS().Build(c); err == nil {
+		t.Fatal("unknown policy accepted")
+	}
+	engines, err := reg.Build(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := &directory{Catalog: c, engines: engines, registry: reg}
+	mixed := reg.ComparableWeights([]string{"cs", "history"}, r.Weights{"semantic": 55, "activity": 10, "school": 10})
+	if mixed["activity"] != 0 || mixed["semantic"] != 0 || mixed["school"] != 10 {
+		t.Fatal(mixed)
+	}
+	entries := dir.selectEntries(filters{}, nil, []string{"history"})
+	if len(entries) != 80 {
+		t.Fatal(len(entries))
+	}
+	for i, e := range entries {
+		v := engines[e.Discipline].Observe(e, r.Preferences{}, .9-float64(i)/100)
+		if v[2] != 3.8 {
+			t.Fatal(v)
+		}
+		v[4] = 0
+		if i == 64 {
+			v[4] = 1
+		}
+		rows = append(rows, candidate{ID: e.ID, Values: v})
+	}
+	ranked := rank(rows, dir, r.Weights{"semantic": 1, "school": 99}, "semantic")
+	if ranked[0].ID != rows[64].ID || len(ranked) != 80 {
+		t.Fatal(ranked[0])
+	}
+	c.ByID[rows[1].ID].PersonID = "same"
+	c.ByID[rows[2].ID].PersonID = "same"
+	if len(rank(rows, dir, r.Weights{"school": 100}, "structured")) != 79 {
+		t.Fatal("person identity not deduplicated")
+	}
+	h.Registry = reg
+	g := gin.New()
+	g.POST("/drafts", h.Template)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/drafts", strings.NewReader(`{"appointmentId":"history__person1","releaseId":"test","experience":"archives","variant":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	g.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "archives") || strings.Contains(w.Body.String(), "DBLP") {
+		t.Fatal(w.Body)
 	}
 }

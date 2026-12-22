@@ -32,7 +32,7 @@ window.createWorkspace = function createWorkspace(ui) {
     period: "all",
     sort: "rank",
     order: "asc",
-    discipline: catalog.items[0].id,
+    discipline: [catalog.items[0].id],
     ai: false,
     direction: "",
     summary: "",
@@ -61,8 +61,19 @@ window.createWorkspace = function createWorkspace(ui) {
     retryAt = 0,
     storageKey;
   const saved = () => state.page === "saved";
-  const subject = () => catalog.items.find((item) => item.id === form.discipline) || catalog.items[0];
-  const weights = () => Object.fromEntries(Object.keys(metrics).map((k, i) => [k, form.weights[i]]));
+  const subjects = () =>
+    catalog.items.filter((item) => !form.discipline.length || form.discipline.includes(item.id));
+  const subject = () => {
+    const current = subjects();
+    return {
+      ...current[0],
+      schools: Object.assign({}, ...current.map((x) => x.schools)),
+      fields: current[0].fields.filter((f) => current.every((x) => x.fields.includes(f))),
+    };
+  };
+  const common = (key) => subjects().length === 1 || subjects().every((x) => x.common.includes(key));
+  const weights = () =>
+    Object.fromEntries(Object.keys(metrics).map((k, i) => [k, common(k) ? form.weights[i] : 0]));
   const list = () =>
     [...state.favorites].filter(
       (id) =>
@@ -103,17 +114,26 @@ window.createWorkspace = function createWorkspace(ui) {
     group = "";
     running = paused = loading = false;
     storageKey = "jiaoliu:v2:" + (state.account.user?.publicId || "visitor");
-    const valid = (id) => typeof id === "string" && /^[a-z0-9_-]{1,64}$/.test(id);
+    const valid = (id) => typeof id === "string" && /^[a-z0-9_-]{1,96}$/.test(id);
+    const upgrade = (id) => (catalog.items.some((d) => id.startsWith(d.id + "__")) ? id : "cs__" + id);
     try {
       const data = JSON.parse(localStorage.getItem(storageKey) || "{}");
-      state.favorites = new Set((data.ids || []).filter(valid));
+      state.favorites = new Set((data.ids || []).filter(valid).map(upgrade));
       for (const [key, ids] of data.groups || []) {
         if (typeof key === "string" && key.length <= 32)
-          groups.set(key, new Set(ids.filter((id) => state.favorites.has(id))));
+          groups.set(
+            key,
+            new Set(
+              ids
+                .filter(valid)
+                .map(upgrade)
+                .filter((id) => state.favorites.has(id)),
+            ),
+          );
       }
       const legacy = JSON.parse(localStorage.getItem("jiaoliu-favorites") || "[]");
       if (Array.isArray(legacy) && legacy.length && confirm("将浏览器中的旧收藏归入当前身份的未分组收藏？")) {
-        legacy.filter(valid).forEach((id) => state.favorites.add(id));
+        legacy.filter(valid).forEach((id) => state.favorites.add("cs__" + id));
         if (persist()) localStorage.removeItem("jiaoliu-favorites");
       }
     } catch {
@@ -170,7 +190,7 @@ window.createWorkspace = function createWorkspace(ui) {
       if (saved()) {
         const all = list(),
           ids = all.slice((page - 1) * 30, page * 30);
-        data = ids.length ? await api.browse({ id: ids.map((id) => "cs__" + id) }, signal) : empty();
+        data = ids.length ? await api.browse({ id: ids }, signal) : empty();
         data.page = page;
         data.total = all.length;
       } else if (action === "match") {
@@ -186,7 +206,7 @@ window.createWorkspace = function createWorkspace(ui) {
           throw Error("请输入研究方向或项目摘要。");
         data = await api.personalize(
           {
-            disciplineIds: [form.discipline],
+            disciplineIds: form.discipline,
             filters: {
               query: form.q,
               schoolKeys: form.school ? [form.school] : [],
@@ -207,6 +227,7 @@ window.createWorkspace = function createWorkspace(ui) {
       }
       if (signal.aborted) return;
       if (data.releaseId && data.releaseId !== catalog.releaseId) throw Error("数据已更新，请刷新页面。");
+      for (const row of data.items) row.advisor.id = row.appointmentId;
       result = data;
       for (const item of data.items) names.set(item.advisor.id, item.advisor.name);
       remember(data.items.map((x) => ({ ...x.advisor, multiSource: x.multiSource })));
@@ -235,11 +256,8 @@ window.createWorkspace = function createWorkspace(ui) {
     const schools = [["", "不限"], ...Object.entries(subject().schools)];
     return `<form id="v2-search" class="v2-stack">
       <h3>筛选条件</h3>
-      ${control(
-        "discipline",
-        "学科",
-        catalog.items.map((d) => [d.id, d.name]),
-      )}
+      <fieldset><legend>学科</legend>${catalog.items.map((d) => `<label class="v2-toggle"><input type="checkbox" data-form="discipline" value="${esc(d.id)}" ${form.discipline.includes(d.id) ? "checked" : ""}> ${esc(d.name)}</label>`).join("")}
+      ${catalog.items.length > 1 ? "<small>不勾选表示全部学科。跨学科仅比较已校准指标。</small>" : ""}</fieldset>
       <label>关键词<input type="search" maxlength="120" class="field" data-form="q" value="${esc(form.q)}" placeholder="导师、学校或研究主题"></label>
       ${control("school", "院校", schools)}
       ${control("field", "领域", [["", "全部领域"], ...subject().fields.map((x) => [x, x])])}
@@ -273,7 +291,7 @@ window.createWorkspace = function createWorkspace(ui) {
         ${Object.values(metrics)
           .map(
             (name, i) => `<label>${name} <output>${form.weights[i]}</output>
-          <input type="range" min="0" max="100" data-weight="${i}" value="${form.weights[i]}"></label>`,
+          <input type="range" min="0" max="100" data-weight="${i}" value="${form.weights[i]}" ${common(Object.keys(metrics)[i]) ? "" : "disabled"}></label>`,
           )
           .join("")}
         ${button("reorder", "仅调权重排 · 免费", loading || !result.matchId)}
@@ -331,12 +349,15 @@ window.createWorkspace = function createWorkspace(ui) {
     return `<div class="v2-row"><div class="v2-meta">${meta}</div>${renderAdvisor({ ...a, multiSource: row.multiSource })}${score}</div>`;
   }
   function html() {
-    const sorts = [
-      ["rank", "院校排名"],
-      ["name", "姓名"],
-      ["publications", "论文数"],
-      ["citations", "引用量"],
-    ];
+    const sorts =
+      subjects().length > 1
+        ? [["name", "姓名"]]
+        : [
+            ["rank", "院校排名"],
+            ["name", "姓名"],
+            ["publications", "论文数"],
+            ["citations", "引用量"],
+          ];
     const quota = usage
       ? `${esc(usage.ipMasked)} · ${usage.quotaScope === "ip" ? "访客" : "个人"}剩余 ${usage.remaining}/${usage.limit} 次 · ${esc(usage.resetAt?.slice(0, 10))} 重置`
       : "用量未知";
@@ -359,6 +380,7 @@ window.createWorkspace = function createWorkspace(ui) {
   async function queue(ids) {
     if (running || !saved() || !ids.length || Date.now() < retryAt) return;
     const batch = [...new Set(ids)].filter((id) => state.favorites.has(id));
+    const maxCost = batch.filter((id) => id.startsWith("cs__")).length;
     const generation = epoch;
     running = true;
     paused = false;
@@ -367,10 +389,10 @@ window.createWorkspace = function createWorkspace(ui) {
       const fresh = await api.usage();
       if (generation !== epoch || !saved()) return;
       usage = state.account.quota = fresh;
-      if (fresh.aiEnabled && batch.length > fresh.remaining) throw Error("剩余额度不足，请减少选择。");
+      if (fresh.aiEnabled && maxCost > fresh.remaining) throw Error("剩余额度不足，请减少选择。");
       if (
         !confirm(
-          `按顺序为 ${batch.map((id) => names.get(id)).join("、")} 生成 ${batch.length} 封草稿，最多消耗 ${fresh.aiEnabled ? batch.length : 0} 次额度。已有草稿会被替换，不会自动发送。继续吗？`,
+          `按顺序为 ${batch.map((id) => names.get(id)).join("、")} 生成 ${batch.length} 封草稿，最多消耗 ${fresh.aiEnabled ? maxCost : 0} 次额度。已有草稿会被替换，不会自动发送。继续吗？`,
         )
       )
         return;
@@ -381,7 +403,10 @@ window.createWorkspace = function createWorkspace(ui) {
         draft.status = "生成中…";
         render();
         try {
-          const data = await api.draft({ advisorId: id, experience: text, variant: (draft.version % 2) + 1 });
+          const args = { releaseId: catalog.releaseId, experience: text, variant: (draft.version % 2) + 1 };
+          const data = id.startsWith("cs__")
+            ? await api.draft({ ...args, advisorId: id.slice(4) })
+            : await api.releaseDraft({ ...args, appointmentId: id });
           if (generation !== epoch) return;
           Object.assign(draft, {
             subject: data.subject,
@@ -488,7 +513,12 @@ window.createWorkspace = function createWorkspace(ui) {
     }
     const key = t.dataset.form;
     if (!key) return;
-    form[key] = key === "ai" ? t.checked : t.value;
+    form[key] =
+      key === "discipline"
+        ? [...main.querySelectorAll('[data-form="discipline"]:checked')].map((x) => x.value)
+        : key === "ai"
+          ? t.checked
+          : t.value;
     if (loading) {
       controller?.abort();
       loading = false;
@@ -501,6 +531,8 @@ window.createWorkspace = function createWorkspace(ui) {
     }
     if (key === "discipline") {
       form.field = form.school = form.first = form.other = "";
+      form.sort = "name";
+      form.order = "asc";
     }
     if (key === "ai" || key === "discipline") {
       result = empty();

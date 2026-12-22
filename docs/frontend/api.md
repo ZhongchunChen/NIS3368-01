@@ -62,3 +62,9 @@
 - `POST /api/v2/matches` 接受 disciplineIds、filters（query、schoolKeys、fieldCodes）、direction、summary、preferences（degree、entryYear、firstSchools、otherSchools）和 weights（semantic、admission、activity、citations、school）。可带 8 至 80 位字母数字及下划线、连字符组成的 Idempotency-Key。相同主体及键重试成功响应时复用会话。处理中或异参返回 409。保留同源 Cookie。禁止自动重试。
 - `POST /api/v2/matches/reorder` 只接受 matchId、完整 weights 和 page。候选固定，最多 100 人，每页 30 人。切换研究召回模式或数据版本返回 409，过期或不可读取的个人会话返回 410。会话有效 15 分钟，每主体最多 10 个。semantic 模式成功消费 1 次，keywords、structured、重排和空结果不收费。
 - CS 起草沿用 v1 及原始导师 ID。客户端先确认顺序和最大用量，逐封提交，失败或身份变化时停止。
+
+### 任职与版本补充
+
+- 前端在本机按带学科前缀的 appointmentId 保存收藏。多选学科时按共同可比指标算分，多学科普通列表按姓名排序。仅确认同一 personId 时才在匹配结果中合并任职。
+- 搜索参数和匹配 filters 可同时指定 degree 与 entryYear 作为明确开放的招生硬条件。preferences 中的学位和年份仅影响评分。学位支持 phd、ms、summer。未确认年份口径不算命中。
+- CS 队列向旧起草接口附带 X-Release-ID，服务端核对当前版本、任职、学校和姓名并锁定日期。另提供 POST /api/v2/drafts，接收 releaseId、appointmentId、experience 与 variant（1 或 2），只用发布投影生成免费核验模板。不同学科共用这一模板路径。

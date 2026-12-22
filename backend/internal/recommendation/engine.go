@@ -2,11 +2,12 @@
 package recommendation
 
 import (
-	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"math"
 	"slices"
 	"strings"
 	"unicode"
+
+	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 )
 
 const Unknown = -1
@@ -63,6 +64,7 @@ func (p Preferences) Admission(e *d.Entry) float64 {
 	}
 	return result
 }
+
 func (p Preferences) School(key string) float64 {
 	switch {
 	case slices.Contains(p.First, key):
@@ -122,6 +124,7 @@ func New(c *d.Catalog, discipline string, policy Policy) *Engine {
 	}
 	return engine
 }
+
 func (eng *Engine) Observe(e *d.Entry, p Preferences, research float64) Values {
 	v := Values{research, p.Admission(e), eng.Policy.Activity(e, eng.First, eng.Last), Unknown, p.School(e.School)}
 	if e.Advisor.Citations != nil && e.Advisor.CitationObservedAt != "" {
@@ -140,6 +143,7 @@ type Part struct {
 	Contribution float64  `json:"contribution"`
 	Missing      string   `json:"missingReason,omitempty"`
 }
+
 type Result struct {
 	Score    float64 `json:"matchScore"`
 	Coverage float64 `json:"coverage"`
@@ -191,11 +195,13 @@ func (eng *Engine) Score(v Values, w Weights, mode string) (r Result, ok bool) {
 	r.Score = min(100, r.Score)
 	return r, true
 }
+
 func Terms(text string) []string {
 	fields := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 	slices.Sort(fields)
 	return slices.Compact(fields)
 }
+
 func Keywords(e *d.Entry, terms []string) float64 {
 	text := e.Research
 	for _, p := range e.Advisor.Papers {

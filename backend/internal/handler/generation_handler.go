@@ -31,6 +31,7 @@ type QuotaTierLookup interface {
 // SR-02 (Content-Type, 16 KiB limit, text lengths), optional daily AI quota,
 // and docs/frontend/api.md.
 type GenerationHandler struct {
+	Releases         ReleaseSource
 	matches          *service.MatchService
 	drafts           *service.DraftService
 	quota            *service.QuotaService
@@ -165,13 +166,27 @@ func (h *GenerationHandler) CreateDraft(c *gin.Context) {
 		return
 	}
 
+	var date, school, name string
+	if release := c.GetHeader("X-Release-ID"); release != "" && h.Releases != nil {
+		cat, err := h.Releases.Load(c.Request.Context())
+		if err != nil {
+			response.ServiceUnavailable(c, "release unavailable")
+			return
+		}
+		e := cat.ByID["cs__"+advisorID]
+		if cat.ID != release || e == nil {
+			response.Conflict(c, "release changed")
+			return
+		}
+		date, school, name = cat.Date, e.School, e.Advisor.Name
+	}
 	consumed, hasConsumed, skipAI, aborted := h.acquireAIQuota(c, h.drafts.HasAI())
 	if aborted {
 		return
 	}
 
 	res, err := h.drafts.CreateDraft(c.Request.Context(), service.DraftInput{
-		AdvisorID:  advisorID,
+		AdvisorID: advisorID, SnapshotDate: date, ExpectedSchool: school, ExpectedName: name,
 		Experience: experience,
 		Variant:    variant,
 		RequestID:  response.RequestID(c),

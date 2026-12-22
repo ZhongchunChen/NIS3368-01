@@ -9,17 +9,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
-	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
-	r "github.com/ZhongchunChen/NIS3368-01/backend/internal/recommendation"
-	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
-	"github.com/gin-gonic/gin"
-	"github.com/redis/go-redis/v9"
+	"maps"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+
+	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
+	r "github.com/ZhongchunChen/NIS3368-01/backend/internal/recommendation"
+	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
 )
 
 type profile struct {
@@ -30,39 +34,61 @@ type profile struct {
 	Preferences r.Preferences `json:"preferences"`
 	Weights     r.Weights     `json:"weights"`
 }
+
 type reorder struct {
 	ID      string    `json:"matchId"`
 	Page    int       `json:"page"`
 	Weights r.Weights `json:"weights"`
 }
+
 type candidate struct {
 	ID     string
 	Values r.Values
 	Reason string `json:",omitempty"`
 }
+
 type session struct {
+	Subjects          []string
+	Disabled          []string
 	ID, Release, Mode string
 	Expires           int64
 	Filtered          int
 	Rows              []candidate
 }
+
 type ranked struct {
 	candidate
 	r.Result
 }
 
-func rank(rows []candidate, engine *r.Engine, weights r.Weights, mode string) []ranked {
+func rank(rows []candidate, dir *directory, weights r.Weights, mode string) []ranked {
 	out := make([]ranked, 0, len(rows))
 	for _, row := range rows {
-		if result, ok := engine.Score(row.Values, weights, mode); ok {
+		e := dir.ByID[row.ID]
+		if e == nil {
+			continue
+		}
+		if result, ok := dir.engines[e.Discipline].Score(row.Values, weights, mode); ok {
 			out = append(out, ranked{row, result})
 		}
 	}
 	slices.SortFunc(out, func(a, b ranked) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.Values[0], a.Values[0]), cmp.Compare(a.ID, b.ID))
 	})
-	return out
+	seen := map[string]bool{}
+	return slices.DeleteFunc(out, func(row ranked) bool {
+		id := dir.ByID[row.ID].PersonID
+		if id == "" {
+			return false
+		}
+		if seen[id] {
+			return true
+		}
+		seen[id] = true
+		return false
+	})
 }
+
 func evidence(e *d.Entry) string {
 	if strings.TrimSpace(e.Research) != "" {
 		return string([]rune(e.Research)[:min(450, len([]rune(e.Research)))])
@@ -74,16 +100,25 @@ func evidence(e *d.Entry) string {
 	}
 	return ""
 }
+
 func (s session) respond(c *gin.Context, dir *directory, w r.Weights, page int) {
 	if s.Release != dir.ID {
 		response.Conflict(c, "release changed")
+		return
+	}
+	w = dir.registry.ComparableWeights(s.Subjects, w)
+	for _, key := range s.Disabled {
+		w[key] = 0
+	}
+	if !w.Valid() {
+		bad(c)
 		return
 	}
 	if (w["semantic"] == 0) != (s.Mode == "structured") {
 		response.Conflict(c, "new recall required")
 		return
 	}
-	rankedRows := rank(s.Rows, dir.scoring, w, s.Mode)
+	rankedRows := rank(s.Rows, dir, w, s.Mode)
 	items := []gin.H{}
 	for _, row := range pageOf(rankedRows, page, 30) {
 		e := dir.ByID[row.ID]
@@ -106,6 +141,7 @@ var handle = regexp.MustCompile("^[a-f0-9]{48}$")
 var idemKey = regexp.MustCompile("^[A-Za-z0-9_-]{8,80}$")
 
 func opaque() string { var b [24]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
+
 func (h *V2) owner(c *gin.Context) string {
 	if user, ok := middleware.GetAuthUser(c); ok {
 		return fmt.Sprintf("jl:v2:%x:", sha256.Sum256([]byte(fmt.Sprint(user.PublicID, ":", user.TokenVersion, ":", user.JTI))))
@@ -118,6 +154,7 @@ func (h *V2) owner(c *gin.Context) string {
 	c.SetCookie("jl_guest", id, 1800, "/api/v2", "", h.Production, true)
 	return fmt.Sprintf("jl:v2:%x:", sha256.Sum256([]byte(id)))
 }
+
 func (h *V2) read(c *gin.Context, owner, id string, dir *directory, w r.Weights, page int) {
 	raw, err := h.Redis.Get(c.Request.Context(), owner+id).Bytes()
 	if errors.Is(err, redis.Nil) {
@@ -131,6 +168,7 @@ func (h *V2) read(c *gin.Context, owner, id string, dir *directory, w r.Weights,
 	}
 	s.respond(c, dir, w, page)
 }
+
 func (h *V2) Reorder(c *gin.Context) {
 	var req reorder
 	if !ValidateAllowedParams(c) || !middleware.DecodeStrictJSON(c, 16384, &req) {
@@ -180,14 +218,36 @@ func (h *V2) Match(c *gin.Context) {
 		req.Weights = r.Weights{"semantic": 55, "admission": 15, "activity": 10, "citations": 10, "school": 10}
 	}
 	w := req.Weights
-	if !w.Valid() || !dir.valid(req.Filters, req.Disciplines) || !distinct(append(slices.Clone(p.First), p.Other...), func(k string) bool { return dir.schools[k] != "" }) || !slices.Contains([]string{"", "phd", "master", "ms", "summer"}, p.Degree) || (p.Degree == "") != (p.Year == 0) || p.Year != 0 && (p.Year < 1900 || p.Year > 2200) || w["semantic"] > 0 && len(r.Terms(text)) == 0 {
+	if !w.Valid() || !dir.valid(req.Filters, req.Disciplines) || !distinct(append(slices.Clone(p.First), p.Other...), func(k string) bool { return dir.schools[k] != "" }) || !validDegree(p.Degree, p.Year) || w["semantic"] > 0 && len(r.Terms(text)) == 0 {
+		bad(c)
+		return
+	}
+	subjects := req.Disciplines
+	if len(subjects) == 0 {
+		subjects = dir.subjects
+	}
+	w = dir.registry.ComparableWeights(subjects, maps.Clone(w))
+	var disabled []string
+	if p.Degree == "" {
+		disabled = append(disabled, "admission")
+		w["admission"] = 0
+	}
+	if len(p.First)+len(p.Other) == 0 {
+		disabled = append(disabled, "school")
+		w["school"] = 0
+	}
+	if !w.Valid() {
 		bad(c)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
 	defer cancel()
+	if len(r.Terms(text)) > 256 {
+		bad(c)
+		return
+	}
 	owner := h.owner(c)
-	s := session{ID: opaque(), Release: dir.ID, Mode: "structured", Expires: time.Now().Add(15 * time.Minute).Unix()}
+	s := session{Subjects: subjects, Disabled: disabled, ID: opaque(), Release: dir.ID, Mode: "structured", Expires: time.Now().Add(15 * time.Minute).Unix()}
 	keys := []string{owner + s.ID, owner + "sessions"}
 	digest := ""
 	if k := c.GetHeader("Idempotency-Key"); k != "" {
@@ -214,8 +274,15 @@ func (h *V2) Match(c *gin.Context) {
 			return
 		}
 		keys = append(keys, key)
+		defer func() {
+			if c.Writer.Status() >= 400 {
+				cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+				defer stop()
+				h.Redis.Eval(cleanup, `if redis.call("GET",KEYS[1])==ARGV[1] then return redis.call("SET",KEYS[1],ARGV[2],"KEEPTTL") end return 0`, []string{key}, digest+"pending", digest+"failed")
+			}
+		}()
 	}
-	entries := dir.selectEntries(req.Filters, nil)
+	entries := dir.selectEntries(req.Filters, nil, req.Disciplines)
 	s.Filtered = len(entries)
 	if len(entries) > 20000 {
 		bad(c)
@@ -249,7 +316,7 @@ func (h *V2) Match(c *gin.Context) {
 			if err == nil && len(observed) > 0 && len(observed) <= 100 {
 				valid := true
 				for key, x := range observed {
-					if !slices.Contains(ids, key) || x < 0 || x > 1 {
+					if !slices.Contains(ids, key) || math.IsNaN(x) || x < 0 || x > 1 {
 						valid = false
 						break
 					}
@@ -278,7 +345,7 @@ func (h *V2) Match(c *gin.Context) {
 				continue
 			}
 		}
-		s.Rows = append(s.Rows, candidate{ID: e.ID, Values: dir.scoring.Observe(e, p, research)})
+		s.Rows = append(s.Rows, candidate{ID: e.ID, Values: dir.engines[e.Discipline].Observe(e, p, research)})
 	}
 	if s.Mode == "keywords" {
 		slices.SortFunc(s.Rows, func(a, b candidate) int {
@@ -286,7 +353,7 @@ func (h *V2) Match(c *gin.Context) {
 		})
 	}
 	if s.Mode == "structured" {
-		sorted := rank(s.Rows, dir.scoring, w, s.Mode)
+		sorted := rank(s.Rows, dir, w, s.Mode)
 		s.Rows = nil
 		for _, v := range sorted[:min(100, len(sorted))] {
 			s.Rows = append(s.Rows, v.candidate)
@@ -295,7 +362,7 @@ func (h *V2) Match(c *gin.Context) {
 	s.Rows = s.Rows[:min(len(s.Rows), 100)]
 	if s.Mode == "semantic" && len(s.Rows) > 0 {
 		evidenceMap := map[string]string{}
-		for _, v := range pageOf(rank(s.Rows, dir.scoring, w, s.Mode), 1, 5) {
+		for _, v := range pageOf(rank(s.Rows, dir, w, s.Mode), 1, 5) {
 			evidenceMap[v.ID] = evidence(dir.ByID[v.ID])
 		}
 		stage, stop := context.WithTimeout(ctx, 9*time.Second)

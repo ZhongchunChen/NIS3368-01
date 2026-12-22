@@ -60,7 +60,7 @@
     };
   }
 
-  async function request(route, { method, params, body, auth = true, v2 = false, requestKey, signal, timeoutMs = defaultTimeoutMs } = {}) {
+  async function request(route, { method, params, body, auth = true, v2 = false, requestKey, releaseId, signal, timeoutMs = defaultTimeoutMs } = {}) {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params || {})) {
       const values = Array.isArray(value) ? value : [value];
@@ -74,6 +74,7 @@
     if (token) headers.Authorization = `Bearer ${token}`;
 
     const controller = new AbortController();
+    if (releaseId) headers["X-Release-ID"] = releaseId;
     if (requestKey) headers["Idempotency-Key"] = requestKey;
     if (signal) signal.addEventListener("abort", () => controller.abort(), { once: true });
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -120,7 +121,8 @@
       params: { field, region, period, sort, order: ascending === false ? "desc" : "asc", page }
     }),
     match: ({ direction, summary }) => request("/matches", { body: { direction, summary }, timeoutMs: aiTimeoutMs }),
-    draft: ({ advisorId, experience, variant }) => request("/drafts", { body: { advisorId, experience, variant }, timeoutMs: aiTimeoutMs }),
+    releaseDraft: ({ appointmentId, releaseId, experience, variant }) => request("/drafts", { v2: true, body: { appointmentId, releaseId, experience, variant } }),
+    draft: ({ advisorId, experience, variant, releaseId }) => request("/drafts", { releaseId, body: { advisorId, experience, variant }, timeoutMs: aiTimeoutMs }),
     register: async ({ email, password, nickname }) => {
       const payload = { email, password };
       if (nickname) payload.nickname = nickname;

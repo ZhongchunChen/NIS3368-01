@@ -29,11 +29,14 @@ var professorTitlePattern = regexp.MustCompile(`(?i)\bprofessor\b`)
 
 // DraftInput holds validated fields for POST /api/v1/drafts.
 type DraftInput struct {
-	AdvisorID  string
-	Experience string
-	Variant    int // 1 (first_contact) or 2 (exploratory_fit)
-	RequestID  string
-	SkipAI     bool
+	SnapshotDate   string
+	ExpectedSchool string
+	ExpectedName   string
+	AdvisorID      string
+	Experience     string
+	Variant        int // 1 (first_contact) or 2 (exploratory_fit)
+	RequestID      string
+	SkipAI         bool
 }
 
 // DraftResultDTO matches POST /api/v1/drafts in docs/frontend/api.md and
@@ -87,7 +90,7 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		return DraftResultDTO{}, ErrInvalidParameter
 	}
 
-	snap, err := s.snapshots.ResolveSnapshot(ctx, "")
+	snap, err := s.snapshots.ResolveSnapshot(ctx, input.SnapshotDate)
 	if err != nil {
 		return DraftResultDTO{}, err
 	}
@@ -100,6 +103,9 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		return DraftResultDTO{}, err
 	}
 
+	if input.ExpectedSchool != "" && (input.ExpectedSchool != row.SchoolKey || input.ExpectedName != model.CleanText(row.Name, 255)) {
+		return DraftResultDTO{}, ErrAdvisorNotFound
+	}
 	if s.ai != nil && !input.SkipAI {
 		if aiDraft, ok := s.tryAIDraft(ctx, snap, row, strings.TrimSpace(input.Experience), variant, input.RequestID); ok {
 			return aiDraft, nil
@@ -119,7 +125,12 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		hydration.PublicationsByFaculty[row.FacultyID],
 	)
 
-	advisorTitle, titleVerified := resolveSalutationTitle(row.Faculty.Title)
+	return VerifiedTemplate(dto, row.Faculty.Title, model.FormatDate(snap.SnapshotDate), input.Experience, variant), nil
+}
+
+// VerifiedTemplate never loads mutable database state.
+func VerifiedTemplate(dto model.AdvisorDTO, title, date, rawExperience string, variant int) DraftResultDTO {
+	advisorTitle, titleVerified := resolveSalutationTitle(title)
 	surname := extractSurname(dto.Name)
 	topic := dto.AcademicField
 	if topic == "" || topic == model.FallbackAcademicField {
@@ -128,7 +139,7 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 	// Guarantee subject stays strictly single-line per docs/frontend/outreach_templates.md.
 	topicSingleLine := singleLineText(topic)
 
-	experience := strings.TrimSpace(input.Experience)
+	experience := strings.TrimSpace(rawExperience)
 	missing := make([]string, 0, 7)
 	if !titleVerified {
 		missing = append(missing, "advisor_title")
@@ -145,7 +156,11 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 
 	workRef := topicSingleLine
 	if dto.Paper != "" {
-		workRef = fmt.Sprintf("%s (for example, \"%s\")", topicSingleLine, singleLineText(dto.Paper))
+		label := "for example"
+		if len(dto.Papers) > 0 && dto.Papers[0].Kind == "preprint" {
+			label = "including the preprint"
+		}
+		workRef = fmt.Sprintf("%s (%s \"%s\")", topicSingleLine, label, singleLineText(dto.Paper))
 	}
 
 	var templateID, subject, body string
@@ -190,8 +205,8 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		Body:          body,
 		MissingFields: missing,
 		Mode:          DraftModeVerifiedTemplate,
-		SnapshotDate:  model.FormatDate(snap.SnapshotDate),
-	}, nil
+		SnapshotDate:  date,
+	}
 }
 
 func (s *DraftService) tryAIDraft(

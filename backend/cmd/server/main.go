@@ -90,6 +90,7 @@ func run() error {
 	quotaSvc := service.NewQuotaService(quotaStore, cfg.Location, cfg.Quota.Tier1Daily, cfg.Quota.Tier2Daily)
 
 	generation := handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc, authSvc, log)
+	generation.Releases = &discipline.Store{DB: db}
 	retrieval, _ := aiClient.(handler.Retrieval)
 	router := newRouter(cfg, log, RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -105,7 +106,7 @@ func run() error {
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 		GenerationHandler:  generation,
-		V2:                 &handler.V2{Source: &discipline.Store{DB: db}, Redis: redisClient, Generation: generation, AI: retrieval, Production: cfg.AppEnv == "production"},
+		V2:                 &handler.V2{Source: generation.Releases, Redis: redisClient, Generation: generation, AI: retrieval, Production: cfg.AppEnv == "production"},
 		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc),
 	})
 

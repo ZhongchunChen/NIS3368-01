@@ -9,13 +9,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
-	"gorm.io/gorm"
 	"io"
 	"sync"
+
+	"gorm.io/gorm"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 )
 
 type Entry struct {
+	PersonID string      `json:"personId,omitempty"`
+	Books    map[int]int `json:"annualBooks,omitempty"`
+	Campus   string      `json:"campus,omitempty"`
+
 	ID         string           `json:"appointmentId"`
 	Discipline string           `json:"disciplineId"`
 	School     string           `json:"schoolKey"`
@@ -26,6 +32,7 @@ type Entry struct {
 	Multi      bool             `json:"multi"`
 	Research   string           `json:"research"`
 }
+
 type Catalog struct {
 	ID      string            `json:"-"`
 	Date    string            `json:"snapshotDate"`
@@ -35,6 +42,7 @@ type Catalog struct {
 	Entries []Entry           `json:"entries"`
 	ByID    map[string]*Entry `json:"-"`
 }
+
 type Store struct {
 	DB     *gorm.DB
 	mu     sync.Mutex
@@ -64,6 +72,7 @@ func (s *Store) Load(ctx context.Context) (*Catalog, error) {
 	s.active = c
 	return c, nil
 }
+
 func decode(id, checksum string, blob []byte) (*Catalog, error) {
 	if fmt.Sprintf("%x", sha256.Sum256(blob)) != checksum {
 		return nil, errors.New("projection checksum mismatch")
@@ -86,7 +95,7 @@ func decode(id, checksum string, blob []byte) (*Catalog, error) {
 	}
 	for i := range c.Entries {
 		e := &c.Entries[i]
-		if e.Discipline != "cs" || e.Advisor.ID == "" || e.ID != "cs__"+e.Advisor.ID || c.ByID[e.ID] != nil {
+		if e.Discipline == "" || e.Advisor.ID == "" || e.ID != e.Discipline+"__"+e.Advisor.ID || c.ByID[e.ID] != nil {
 			return nil, errors.New("invalid appointment")
 		}
 		c.ByID[e.ID] = e

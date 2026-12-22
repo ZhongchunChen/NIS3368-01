@@ -3,27 +3,34 @@ package handler
 import (
 	"cmp"
 	"context"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+
 	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 	r "github.com/ZhongchunChen/NIS3368-01/backend/internal/recommendation"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
-	"github.com/gin-gonic/gin"
-	"github.com/redis/go-redis/v9"
-	"net/netip"
-	"slices"
-	"strings"
-	"sync"
 )
 
 type ReleaseSource interface {
 	Load(context.Context) (*d.Catalog, error)
 }
+
 type Retrieval interface {
 	RecallV2(context.Context, string, string, []string) (map[string]float64, error)
 	ExplainV2(context.Context, string, map[string]string) map[string]string
 }
+
 type V2 struct {
+	Registry   r.Registry
 	Source     ReleaseSource
 	Redis      *redis.Client
 	AI         Retrieval
@@ -32,11 +39,14 @@ type V2 struct {
 	mu         sync.Mutex
 	current    *directory
 }
+
 type directory struct {
 	*d.Catalog
-	schools map[string]string
-	fields  []string
-	scoring *r.Engine
+	schools  map[string]string
+	fields   []string
+	engines  r.Engines
+	registry r.Registry
+	subjects []string
 }
 
 func (h *V2) catalog(c *gin.Context) *directory {
@@ -50,7 +60,20 @@ func (h *V2) catalog(c *gin.Context) *directory {
 	if h.current != nil && h.current.ID == cat.ID {
 		return h.current
 	}
-	dir := &directory{Catalog: cat, schools: map[string]string{}, fields: []string{}, scoring: r.New(cat, "cs", r.Policy{Formula: "cs.activity.v1", Activity: r.CSActivity})}
+	registry := h.Registry
+	if registry == nil {
+		registry = r.CS()
+	}
+	engines, err := registry.Build(cat)
+	if err != nil {
+		response.ServiceUnavailable(c, "unsupported release")
+		return nil
+	}
+	dir := &directory{Catalog: cat, schools: map[string]string{}, fields: []string{}, engines: engines, registry: registry}
+	for id := range engines {
+		dir.subjects = append(dir.subjects, id)
+	}
+	slices.Sort(dir.subjects)
 	for _, e := range cat.Entries {
 		dir.schools[e.School] = e.Advisor.School
 		for _, f := range e.Fields {
@@ -63,6 +86,7 @@ func (h *V2) catalog(c *gin.Context) *directory {
 	h.current = dir
 	return dir
 }
+
 func (h *V2) Disciplines(c *gin.Context) {
 	if !ValidateAllowedParams(c) {
 		return
@@ -71,9 +95,29 @@ func (h *V2) Disciplines(c *gin.Context) {
 	if dir == nil {
 		return
 	}
-	response.OK(c, gin.H{"releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version,
-		"items": []gin.H{{"id": "cs", "name": "计算机科学", "schools": dir.schools, "fields": dir.fields, "metrics": r.Names, "presets": gin.H{"balanced": []int{55, 15, 10, 10, 10}, "research": []int{80, 5, 5, 5, 5}, "activity": []int{35, 10, 35, 15, 5}}}}})
+	items := []gin.H{}
+	for _, id := range dir.subjects {
+		schools := map[string]string{}
+		fields := []string{}
+		for i := range dir.Entries {
+			e := &dir.Entries[i]
+			if e.Discipline != id {
+				continue
+			}
+			schools[e.School] = e.Advisor.School
+			for _, f := range e.Fields {
+				if !slices.Contains(fields, f) {
+					fields = append(fields, f)
+				}
+			}
+		}
+		slices.Sort(fields)
+		items = append(items, gin.H{"id": id, "name": dir.registry[id].Name, "schools": schools, "fields": fields, "metrics": r.Names, "common": dir.registry[id].Comparable,
+			"presets": gin.H{"balanced": []int{55, 15, 10, 10, 10}, "research": []int{80, 5, 5, 5, 5}, "activity": []int{35, 10, 35, 15, 5}}})
+	}
+	response.OK(c, gin.H{"releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "items": items})
 }
+
 func (h *V2) Usage(c *gin.Context) {
 	if !ValidateAllowedParams(c) {
 		return
@@ -111,6 +155,8 @@ type filters struct {
 	Schools []string `json:"schoolKeys"`
 	Fields  []string `json:"fieldCodes"`
 	Query   string   `json:"query"`
+	Degree  string   `json:"degree"`
+	Year    int      `json:"entryYear"`
 }
 
 func distinct(values []string, valid func(string) bool) bool {
@@ -126,14 +172,22 @@ func distinct(values []string, valid func(string) bool) bool {
 	}
 	return true
 }
+
 func (dir *directory) valid(f filters, disc []string) bool {
-	return distinct(disc, func(id string) bool { return id == "cs" }) && distinct(f.Schools, func(k string) bool { return dir.schools[k] != "" }) && distinct(f.Fields, func(k string) bool { return slices.Contains(dir.fields, k) }) && len([]rune(f.Query)) <= 200
+	return validDegree(f.Degree, f.Year) && distinct(disc, func(id string) bool { return dir.engines[id] != nil }) && distinct(f.Schools, func(k string) bool { return dir.schools[k] != "" }) && distinct(f.Fields, func(k string) bool { return slices.Contains(dir.fields, k) }) && len([]rune(f.Query)) <= 200
 }
-func (dir *directory) selectEntries(f filters, ids []string) []*d.Entry {
+
+func (dir *directory) selectEntries(f filters, ids, subjects []string) []*d.Entry {
 	out := make([]*d.Entry, 0)
 	terms := r.Terms(f.Query)
 	for i := range dir.Entries {
 		e := &dir.Entries[i]
+		if len(subjects) > 0 && !slices.Contains(subjects, e.Discipline) {
+			continue
+		}
+		if f.Degree != "" && (r.Preferences{Degree: f.Degree, Year: f.Year}).Admission(e) != 1 {
+			continue
+		}
 		if len(ids) > 0 && !slices.Contains(ids, e.ID) {
 			continue
 		}
@@ -153,6 +207,7 @@ func (dir *directory) selectEntries(f filters, ids []string) []*d.Entry {
 	}
 	return out
 }
+
 func public(e *d.Entry, from, to int) gin.H {
 	a := e.Advisor
 	if a.Publications != nil {
@@ -164,17 +219,20 @@ func public(e *d.Entry, from, to int) gin.H {
 		}
 		a.Publications = &n
 	}
-	return gin.H{"appointmentId": e.ID, "disciplineId": e.Discipline, "schoolKey": e.School, "schoolRank": e.Rank, "advisor": a, "multiSource": e.Multi}
+	return gin.H{"appointmentId": e.ID, "disciplineId": e.Discipline, "schoolKey": e.School, "schoolRank": e.Rank, "advisor": a, "multiSource": e.Multi, "campus": e.Campus}
 }
+
 func pageOf[T any](items []T, page, size int) []T {
 	start := min(len(items), (page-1)*size)
 	return items[start:min(len(items), start+size)]
 }
+
 func bad(c *gin.Context) {
 	response.BadRequest(c, response.CodeInvalidParam, "invalid filters, preferences or weights")
 }
+
 func (h *V2) Advisors(c *gin.Context) {
-	if !ValidateAllowedParams(c, "discipline", "school", "field", "q", "period", "sort", "order", "page", "page_size", "id") {
+	if !ValidateAllowedParams(c, "discipline", "school", "field", "q", "period", "sort", "order", "page", "page_size", "id", "degree", "entryYear") {
 		return
 	}
 	dir := h.catalog(c)
@@ -193,13 +251,24 @@ func (h *V2) Advisors(c *gin.Context) {
 		return
 	}
 	q := c.Request.URL.Query()
-	f := filters{q["school"], q["field"], q.Get("q")}
-	for _, key := range []string{"q", "period", "sort", "order"} {
+	f := filters{Schools: q["school"], Fields: q["field"], Query: q.Get("q"), Degree: q.Get("degree")}
+	if text := q.Get("entryYear"); text != "" {
+		year, err := strconv.Atoi(text)
+		if err != nil {
+			bad(c)
+			return
+		}
+		f.Year = year
+	}
+	for _, key := range []string{"q", "period", "sort", "order", "degree", "entryYear"} {
 		if _, ok := SingleParam(c, key); !ok {
 			return
 		}
 	}
-	if !dir.valid(f, q["discipline"]) || !distinct(q["id"], func(k string) bool { return strings.HasPrefix(k, "cs__") && IsValidSlug(k[4:]) }) {
+	if !dir.valid(f, q["discipline"]) || !distinct(q["id"], func(k string) bool {
+		prefix, id, ok := strings.Cut(k, "__")
+		return ok && dir.engines[prefix] != nil && IsValidSlug(id)
+	}) {
 		bad(c)
 		return
 	}
@@ -226,7 +295,18 @@ func (h *V2) Advisors(c *gin.Context) {
 		bad(c)
 		return
 	}
-	rows := dir.selectEntries(f, q["id"])
+	subjects := q["discipline"]
+	if len(subjects) == 0 {
+		subjects = dir.subjects
+	}
+	if len(subjects) > 1 {
+		if key != "" && key != "name" {
+			bad(c)
+			return
+		}
+		key = "name"
+	}
+	rows := dir.selectEntries(f, q["id"], q["discipline"])
 	value := func(e *d.Entry) *int {
 		switch key {
 		case "citations":
@@ -270,4 +350,48 @@ func (h *V2) Advisors(c *gin.Context) {
 		items = append(items, public(e, from, dir.Last))
 	}
 	response.OK(c, gin.H{"items": items, "total": len(rows), "page": page, "pageSize": size, "releaseId": dir.ID, "snapshotDate": dir.Date})
+}
+
+// Template is the source-independent, unmetered drafting path.
+func (h *V2) Template(c *gin.Context) {
+	var req struct {
+		ID         string `json:"appointmentId"`
+		Release    string `json:"releaseId"`
+		Experience string `json:"experience"`
+		Variant    int    `json:"variant"`
+	}
+	if !ValidateAllowedParams(c) || !middleware.DecodeStrictJSON(c, 16384, &req) {
+		return
+	}
+	text, ok := ValidateText(c, req.Experience, "experience", 4000, false)
+	if !ok {
+		return
+	}
+	if req.Variant < 1 || req.Variant > 2 {
+		bad(c)
+		return
+	}
+	dir := h.catalog(c)
+	if dir == nil {
+		return
+	}
+	if req.Release != dir.ID {
+		response.Conflict(c, "release changed")
+		return
+	}
+	e := dir.ByID[req.ID]
+	if e == nil {
+		response.NotFound(c, response.CodeNotFound, "unknown appointment")
+		return
+	}
+	dto := e.Advisor
+	dto.ID = e.ID
+	response.OK(c, service.VerifiedTemplate(dto, "", dir.Date, text, req.Variant))
+}
+
+func validDegree(degree string, year int) bool {
+	if degree == "" {
+		return year == 0
+	}
+	return slices.Contains([]string{"phd", "ms", "summer"}, degree) && year >= 1900 && year <= 2200
 }

@@ -1,9 +1,10 @@
 package recommendation
 
 import (
-	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"math"
 	"testing"
+
+	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 )
 
 func TestScore(t *testing.T) {
@@ -19,6 +20,7 @@ func TestScore(t *testing.T) {
 		t.Fatal("missing research")
 	}
 }
+
 func TestPolicies(t *testing.T) {
 	c := &d.Catalog{First: 2022, Last: 2026}
 	n := 3
