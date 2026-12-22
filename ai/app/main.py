@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import Settings, load_settings
 from app.routers.retrieval import router as retrieval_router
+from app.routers.release_drafts import router as release_draft_router
 from app.middleware.internal_auth import InternalAuthMiddleware, REQUEST_ID_HEADER
 from app.routers.drafts import router as drafts_router
 from app.routers.match import router as match_router
@@ -97,6 +98,7 @@ def create_app(
     app.add_middleware(InternalAuthMiddleware, internal_token=cfg.internal_api_token)
     app.include_router(match_router)
     app.include_router(retrieval_router)
+    app.include_router(release_draft_router)
     app.include_router(drafts_router)
     app.include_router(sync_router)
 

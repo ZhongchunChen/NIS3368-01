@@ -18,6 +18,7 @@ import (
 )
 
 type Entry struct {
+	Title    string      `json:"officialTitle,omitempty"`
 	PersonID string      `json:"personId,omitempty"`
 	Books    map[int]int `json:"annualBooks,omitempty"`
 	Campus   string      `json:"campus,omitempty"`

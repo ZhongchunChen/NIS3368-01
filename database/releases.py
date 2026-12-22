@@ -63,6 +63,7 @@ def project(profile, school, works, years):
     known = advisor["publications"] is not None
     advisor["publications"] = sum(counts.values()) if known else None
     return dict(appointmentId="cs__" + profile["id"], disciplineId="cs", advisor=advisor,
+                officialTitle=(profile.get("title") or {}).get("value") or "",
                 schoolKey=profile["school_key"], schoolRank=school["rank"], fields=fields,
                 annual=dict(counts), multi=multi, research=text[:2400])
 

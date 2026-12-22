@@ -112,7 +112,7 @@ Mandatory rules (docs/frontend/outreach_templates.md):
 
     user_prompt = (
         f"Draft an outreach email using template_id={template_id}.\n\n"
-        + wrap_untrusted_data("advisor_verified_profile", advisor_profile_text, max_chars=4000)
+        + wrap_untrusted_data("advisor_verified_profile", redact_pii(advisor_profile_text).text, max_chars=4000)
         + "\n"
         + wrap_untrusted_data(
             "applicant_experience",

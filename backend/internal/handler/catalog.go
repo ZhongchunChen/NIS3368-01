@@ -405,7 +405,7 @@ func (h *V2) Template(c *gin.Context) {
 	}
 	dto := e.Advisor
 	dto.ID = e.ID
-	response.OK(c, service.VerifiedTemplate(dto, "", dir.Date, text, req.Variant))
+	response.OK(c, service.VerifiedTemplate(dto, e.Title, dir.Date, text, req.Variant))
 }
 
 func validDegree(degree string, year int) bool {

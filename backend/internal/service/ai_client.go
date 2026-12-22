@@ -52,15 +52,32 @@ type AIMatchResponse struct {
 	Mode  string        `json:"mode"`
 }
 
+// ReleaseProfile contains only server-selected evidence. Never accept this from a browser.
+type ReleaseProfile struct {
+	Release  string         `json:"release"`
+	Name     string         `json:"name"`
+	Title    string         `json:"title"`
+	School   string         `json:"school"`
+	Research string         `json:"research"`
+	Works    []ReleasedWork `json:"works"`
+}
+
+type ReleasedWork struct {
+	Title string `json:"title"`
+	Year  int    `json:"year"`
+	Kind  string `json:"kind"`
+}
+
 // AIDraftRequest mirrors ai/app/schemas.py DraftRequest.
 type AIDraftRequest struct {
-	SnapshotDate string `json:"snapshot_date"`
-	AdvisorID    string `json:"advisor_id"`
-	Experience   string `json:"experience"`
-	Variant      int    `json:"variant"`
-	TemplateID   string `json:"template_id,omitempty"`
-	CVAttached   bool   `json:"cv_attached"`
-	RequestID    string `json:"-"`
+	Profile      *ReleaseProfile `json:"profile,omitempty"`
+	SnapshotDate string          `json:"snapshot_date"`
+	AdvisorID    string          `json:"advisor_id"`
+	Experience   string          `json:"experience"`
+	Variant      int             `json:"variant"`
+	TemplateID   string          `json:"template_id,omitempty"`
+	CVAttached   bool            `json:"cv_attached"`
+	RequestID    string          `json:"-"`
 }
 
 // AIDraftResponse mirrors ai/app/schemas.py DraftResponse.
@@ -114,7 +131,11 @@ func (c *HTTPAIClient) CreateDraft(ctx context.Context, req AIDraftRequest) (AID
 		req.Variant = 1
 	}
 	var out AIDraftResponse
-	if err := c.postJSON(ctx, "/internal/v1/drafts", req.RequestID, req, &out); err != nil {
+	path := "/internal/v1/drafts"
+	if req.Profile != nil {
+		path = "/internal/v2/drafts"
+	}
+	if err := c.postJSON(ctx, path, req.RequestID, req, &out); err != nil {
 		return AIDraftResponse{}, err
 	}
 	return out, nil

@@ -101,3 +101,25 @@ def test_persistent_release(tmp_path, monkeypatch):
         resp = client.post(url, json=payload, headers=headers)
         assert resp.status_code == 200, resp.text
         assert resp.json()["data"]["hits"] == pytest.approx({"cs__art": .8, "cs__math": 0.})
+
+
+def test_draft_uses_only_projection(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from app.config import load_settings
+    from app.routers import release_drafts
+    from app.schemas import ReleasedDraft
+
+    class Chat:
+        def complete_json(self, system, prompt, validator):
+            assert "[preprint] Verified title" in prompt
+            assert "private@example.org" not in prompt
+            return validator(json.dumps(dict(subject="Inquiry", body="Hello", template_id="first_contact")))
+
+    monkeypatch.setattr(release_drafts, "OpenAICompatibleLLMClient", lambda *a, **kw: Chat())
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=load_settings({}))))
+    data = ReleasedDraft(snapshot_date="2026-12-07", advisor_id="alice", experience="private@example.org",
+                         profile=dict(release="a"*32, name="Alice Lee", title="Professor", school="Example",
+                                      research="robotics private@example.org", works=[
+                                          dict(kind="preprint", year=2026, title="Verified title")]))
+    assert release_drafts.released_draft(data, request)["data"]["advisor_id"] == "alice"

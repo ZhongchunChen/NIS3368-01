@@ -49,7 +49,7 @@ def _strip_cv_attachment_claims(body: str) -> str:
 class OutreachDraftService:
     """Generates plain-text, template-grounded outreach drafts from verified MySQL data."""
 
-    def __init__(self, *, context_loader: FacultyContextLoader, llm_client: LLMClient) -> None:
+    def __init__(self, *, context_loader: FacultyContextLoader | None, llm_client: LLMClient) -> None:
         self._loader = context_loader
         self._llm = llm_client
 
@@ -64,9 +64,11 @@ class OutreachDraftService:
         cv_attached: bool = False,
         payload_validator: Callable[[str], dict] | None = None,
     ) -> dict:
+        if self._loader is None:
+            raise RuntimeError("no live context loader")
         ctx: AdvisorContext = self._loader.load(snapshot_date, advisor_id)
         chosen_template = resolve_template_id(template_id, variant)
-        return self._generate_from_context(
+        return self.generate_from_context(
             ctx,
             experience=experience,
             chosen_template=chosen_template,
@@ -74,7 +76,7 @@ class OutreachDraftService:
             payload_validator=payload_validator,
         )
 
-    def _generate_from_context(
+    def generate_from_context(
         self,
         ctx: AdvisorContext,
         *,
@@ -129,6 +131,8 @@ class OutreachDraftService:
         Emits `event: start` immediately before invoking the LLM so clients observe
         progress while generation is running, without buffering the whole response.
         """
+        if self._loader is None:
+            raise RuntimeError("no live context loader")
         ctx: AdvisorContext = self._loader.load(snapshot_date, advisor_id)
         chosen_template = resolve_template_id(template_id, variant)
 
@@ -141,7 +145,7 @@ class OutreachDraftService:
             yield f"event: start\ndata: {json.dumps(start_payload, ensure_ascii=False)}\n\n"
 
             try:
-                draft = self._generate_from_context(
+                draft = self.generate_from_context(
                     ctx,
                     experience=experience,
                     chosen_template=chosen_template,

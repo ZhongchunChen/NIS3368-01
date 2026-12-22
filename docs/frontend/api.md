@@ -67,7 +67,7 @@
 
 - 前端在本机按带学科前缀的 appointmentId 保存收藏。多选学科时按共同可比指标算分，多学科普通列表按姓名排序。仅确认同一 personId 时才在匹配结果中合并任职。
 - 搜索参数和匹配 filters 可同时指定 degree 与 entryYear 作为明确开放的招生硬条件。preferences 中的学位和年份仅影响评分。学位支持 phd、ms、summer。未确认年份口径不算命中。
-- CS 队列向旧起草接口附带 X-Release-ID，服务端核对当前版本、任职、学校和姓名并锁定日期。另提供 POST /api/v2/drafts，接收 releaseId、appointmentId、experience 与 variant（1 或 2），只用发布投影生成免费核验模板。不同学科共用这一模板路径。
+- CS 队列向旧起草接口附带 X-Release-ID，服务端锁定发布版本及任职，模板与内部 AI 起草使用同一份不可变资料，避免同日补导导致证据变化。另提供 POST /api/v2/drafts，接收 releaseId、appointmentId、experience 与 variant（1 或 2），只用发布投影生成免费核验模板。不同学科共用这一模板路径。
 
 ### 发布控制与硬条件
 

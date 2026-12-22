@@ -166,8 +166,14 @@ func (h *GenerationHandler) CreateDraft(c *gin.Context) {
 		return
 	}
 
-	var date, school, name string
-	if release := c.GetHeader("X-Release-ID"); release != "" && h.Releases != nil {
+	var date, title string
+	var published *model.AdvisorDTO
+	release := c.GetHeader("X-Release-ID")
+	if release != "" {
+		if h.Releases == nil {
+			response.ServiceUnavailable(c, "release unavailable")
+			return
+		}
 		cat, err := h.Releases.Load(c.Request.Context())
 		if err != nil {
 			response.ServiceUnavailable(c, "release unavailable")
@@ -178,7 +184,7 @@ func (h *GenerationHandler) CreateDraft(c *gin.Context) {
 			response.Conflict(c, "release changed")
 			return
 		}
-		date, school, name = cat.Date, e.School, e.Advisor.Name
+		date, title, published = cat.Date, e.Title, &e.Advisor
 	}
 	consumed, hasConsumed, skipAI, aborted := h.acquireAIQuota(c, h.drafts.HasAI())
 	if aborted {
@@ -186,7 +192,7 @@ func (h *GenerationHandler) CreateDraft(c *gin.Context) {
 	}
 
 	res, err := h.drafts.CreateDraft(c.Request.Context(), service.DraftInput{
-		AdvisorID: advisorID, SnapshotDate: date, ExpectedSchool: school, ExpectedName: name,
+		AdvisorID: advisorID, SnapshotDate: date, Published: published, OfficialTitle: title, Release: release,
 		Experience: experience,
 		Variant:    variant,
 		RequestID:  response.RequestID(c),

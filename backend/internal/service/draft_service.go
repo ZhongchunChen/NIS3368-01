@@ -29,14 +29,14 @@ var professorTitlePattern = regexp.MustCompile(`(?i)\bprofessor\b`)
 
 // DraftInput holds validated fields for POST /api/v1/drafts.
 type DraftInput struct {
-	SnapshotDate   string
-	ExpectedSchool string
-	ExpectedName   string
-	AdvisorID      string
-	Experience     string
-	Variant        int // 1 (first_contact) or 2 (exploratory_fit)
-	RequestID      string
-	SkipAI         bool
+	SnapshotDate           string
+	Published              *model.AdvisorDTO
+	OfficialTitle, Release string
+	AdvisorID              string
+	Experience             string
+	Variant                int // 1 (first_contact) or 2 (exploratory_fit)
+	RequestID              string
+	SkipAI                 bool
 }
 
 // DraftResultDTO matches POST /api/v1/drafts in docs/frontend/api.md and
@@ -90,6 +90,32 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		return DraftResultDTO{}, ErrInvalidParameter
 	}
 
+	if input.Published != nil {
+		dto := *input.Published
+		if dto.ID != input.AdvisorID || input.Release == "" || input.SnapshotDate == "" {
+			return DraftResultDTO{}, ErrInvalidParameter
+		}
+		if s.ai != nil && !input.SkipAI {
+			profile := &ReleaseProfile{Release: input.Release, Name: dto.Name, Title: input.OfficialTitle, School: dto.School, Works: []ReleasedWork{}}
+			if dto.Directions != model.FallbackDirections {
+				profile.Research = dto.Directions
+			}
+			for _, p := range dto.Papers {
+				kind := p.Kind
+				if kind == "" {
+					kind = "legacy"
+				}
+				if kind == "published" || kind == "preprint" || kind == "legacy" {
+					profile.Works = append(profile.Works, ReleasedWork{Title: p.Title, Year: p.Year, Kind: kind})
+				}
+			}
+			if draft, ok := s.tryAIDraft(ctx, input.SnapshotDate, dto.ID, input.OfficialTitle, profile, strings.TrimSpace(input.Experience), variant, input.RequestID); ok {
+				return draft, nil
+			}
+		}
+		return VerifiedTemplate(dto, input.OfficialTitle, input.SnapshotDate, input.Experience, variant), nil
+	}
+
 	snap, err := s.snapshots.ResolveSnapshot(ctx, input.SnapshotDate)
 	if err != nil {
 		return DraftResultDTO{}, err
@@ -103,11 +129,8 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 		return DraftResultDTO{}, err
 	}
 
-	if input.ExpectedSchool != "" && (input.ExpectedSchool != row.SchoolKey || input.ExpectedName != model.CleanText(row.Name, 255)) {
-		return DraftResultDTO{}, ErrAdvisorNotFound
-	}
 	if s.ai != nil && !input.SkipAI {
-		if aiDraft, ok := s.tryAIDraft(ctx, snap, row, strings.TrimSpace(input.Experience), variant, input.RequestID); ok {
+		if aiDraft, ok := s.tryAIDraft(ctx, model.FormatDate(snap.SnapshotDate), row.FacultyID, row.Faculty.Title, nil, strings.TrimSpace(input.Experience), variant, input.RequestID); ok {
 			return aiDraft, nil
 		}
 	}
@@ -155,7 +178,7 @@ func VerifiedTemplate(dto model.AdvisorDTO, title, date, rawExperience string, v
 	}
 
 	workRef := topicSingleLine
-	if dto.Paper != "" {
+	if dto.Paper != "" && (len(dto.Papers) == 0 || dto.Papers[0].Kind != "other") {
 		label := "for example"
 		if len(dto.Papers) > 0 && dto.Papers[0].Kind == "preprint" {
 			label = "including the preprint"
@@ -211,29 +234,27 @@ func VerifiedTemplate(dto model.AdvisorDTO, title, date, rawExperience string, v
 
 func (s *DraftService) tryAIDraft(
 	ctx context.Context,
-	snap *model.FacultySnapshot,
-	row *repository.FacultyWithSchool,
+	snapDateStr, advisorID, title string,
+	profile *ReleaseProfile,
 	experience string,
 	variant int,
 	requestID string,
 ) (DraftResultDTO, bool) {
-	snapDateStr := model.FormatDate(snap.SnapshotDate)
+
 	aiRes, err := s.ai.CreateDraft(ctx, AIDraftRequest{
-		SnapshotDate: snapDateStr,
-		AdvisorID:    row.FacultyID,
-		Experience:   experience,
-		Variant:      variant,
-		CVAttached:   false,
-		RequestID:    requestID,
+		Profile: profile, SnapshotDate: snapDateStr,
+		AdvisorID:  advisorID,
+		Experience: experience,
+		Variant:    variant,
+		CVAttached: false,
+		RequestID:  requestID,
 	})
 	if err != nil {
-		// Go has already verified row in MySQL for snap.SnapshotDate, so any AI-side
-		// error (including an AI-side 404 due to replica/config skew) falls back cleanly
-		// to the verified local template instead of failing a valid draft request.
+		// Preserve the selected evidence when the model service fails.
 		if s.log != nil {
 			s.log.Warn("ai draft generation failed, falling back to verified template",
 				zap.String("request_id", requestID),
-				zap.String("advisor_id", row.FacultyID),
+				zap.String("advisor_id", advisorID),
 				zap.Error(err),
 			)
 		}
@@ -242,11 +263,11 @@ func (s *DraftService) tryAIDraft(
 
 	subject := singleLineText(aiRes.Subject)
 	body := strings.TrimSpace(aiRes.Body)
-	if subject == "" || body == "" {
+	if aiRes.AdvisorID != advisorID || subject == "" || body == "" || len([]rune(subject)) > 200 || len([]rune(body)) > 10000 {
 		if s.log != nil {
-			s.log.Warn("ai draft returned empty subject or body, falling back to verified template",
+			s.log.Warn("invalid AI draft, falling back to verified template",
 				zap.String("request_id", requestID),
-				zap.String("advisor_id", row.FacultyID),
+				zap.String("advisor_id", advisorID),
 			)
 		}
 		return DraftResultDTO{}, false
@@ -263,7 +284,7 @@ func (s *DraftService) tryAIDraft(
 		}
 	}
 
-	_, titleVerified := resolveSalutationTitle(row.Faculty.Title)
+	_, titleVerified := resolveSalutationTitle(title)
 	missing := make([]string, 0, len(aiRes.MissingFields)+1)
 	seen := make(map[string]struct{}, len(aiRes.MissingFields)+1)
 	addMissing := func(field string) {
@@ -284,7 +305,7 @@ func (s *DraftService) tryAIDraft(
 	}
 
 	return DraftResultDTO{
-		AdvisorID:     row.FacultyID,
+		AdvisorID:     advisorID,
 		TemplateID:    templateID,
 		Subject:       subject,
 		Body:          body,

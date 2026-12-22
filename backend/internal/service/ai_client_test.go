@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 )
 
 func TestHTTPAIClient(t *testing.T) {
@@ -273,4 +275,20 @@ func TestMatchAndDraftServicesWithAIAndFallback(t *testing.T) {
 			t.Error("AI client should not be invoked for non-existent advisor")
 		}
 	})
+}
+
+func TestReleasedDraftNeedsNoLiveRows(t *testing.T) {
+	dto := &model.AdvisorDTO{ID: "alice", Name: "Alice Doe", School: "Test", Papers: []model.AdvisorPaperDTO{{Title: "Withdrawn", Kind: "other"}, {Title: "Current", Kind: "published", Year: 2026}}}
+	input := DraftInput{AdvisorID: "alice", SnapshotDate: "2026-12-07", Published: dto, Release: strings.Repeat("a", 32), OfficialTitle: "Professor"}
+	svc := NewDraftService(nil, nil)
+	svc.WithAIClient(&stubAIClient{draftFn: func(_ context.Context, req AIDraftRequest) (AIDraftResponse, error) {
+		if req.Profile == nil || req.Profile.Release != input.Release || len(req.Profile.Works) != 1 || req.Profile.Works[0].Title != "Current" {
+			t.Fatal(req.Profile)
+		}
+		return AIDraftResponse{AdvisorID: "bob", Subject: "Incorrect", Body: "Wrong person"}, nil
+	}}, nil)
+	draft, err := svc.CreateDraft(context.Background(), input)
+	if err != nil || draft.Mode != DraftModeVerifiedTemplate || !strings.Contains(draft.Body, "Professor Doe") {
+		t.Fatal(draft, err)
+	}
 }

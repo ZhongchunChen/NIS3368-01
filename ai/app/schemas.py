@@ -71,3 +71,22 @@ class SyncVectorsResponse(StrictModel):
     upserted: int = Field(..., ge=0)
     skipped_unchanged: int = Field(..., ge=0)
     deleted: int = Field(..., ge=0)
+
+
+class ReleasedWork(StrictModel):
+    title: str = Field(min_length=1, max_length=2000)
+    year: int = Field(ge=1900, le=2200)
+    kind: Literal["legacy", "published", "preprint"]
+
+
+class ReleaseProfile(StrictModel):
+    release: str = Field(pattern=r"^[a-f0-9]{32}$")
+    name: str = Field(min_length=1, max_length=255)
+    title: str = Field(max_length=512)
+    school: str = Field(min_length=1, max_length=255)
+    research: str = Field(max_length=2400)
+    works: list[ReleasedWork] = Field(max_length=5)
+
+
+class ReleasedDraft(DraftRequest):
+    profile: ReleaseProfile
