@@ -537,7 +537,7 @@
           ${advisor.hasProfile ? `<p class="profile-line">${profileLink(advisor)}</p>` : ""}
         </div>
       </div>
-      <dl class="metrics"><div><dt>${workspace ? advisor.multiSource ? "已发表" : "收录" : "论文"}</dt><dd>${count(advisor.publications)}</dd></div><div><dt>${workspace ? "Scholar" : escapeHTML(citation?.provider ?? "引用")}</dt><dd>${count(citation?.total ?? advisor.citations)}</dd></div></dl>
+      <dl class="metrics"><div><dt>${workspace ? advisor.multiSource ? "已发表" : "收录" : "论文"}</dt><dd>${count(advisor.publications)}</dd></div>${advisor.math ? "" : `<div><dt>${workspace ? "Scholar" : escapeHTML(citation?.provider ?? "引用")}</dt><dd>${count(citation?.total ?? advisor.citations)}</dd></div>`}</dl>
       <div class="row-actions">${workspace ? "" : iconButton("write", "write", "写套磁信", advisor.id)}${iconButton("save", "bookmark", saved ? "取消收藏" : "收藏导师", advisor.id, saved)}</div>
     </article>`;
   }
@@ -670,6 +670,9 @@
       <h3>${escapeHTML(advisor.name)}</h3><p class="affiliation">${escapeHTML(advisor.school)}</p>
       ${profileLink(advisor)}
     </div></div>
+    ${advisor.math ? `<section class="detail-section"><h3>数学项目</h3>
+      <p>${escapeHTML(advisor.math.programName)} · ${plainLink("院系名录", advisor.math.sourceUrl)} · ${plainLink("项目申请说明", advisor.math.admissionsUrl)}</p>
+      <p class="supporting">个人指导资格和当前招生情况尚未核实。论文只统计可归属到该导师的期刊成果。</p></section>` : ""}
     <section class="detail-section"><h3>研究方向</h3><p>${escapeHTML(advisor.directions)}</p></section>
     <section class="detail-section"><h3>近期论文</h3>${advisor.papers?.length
       ? `<ul class="detail-list">${advisor.papers.map(paper => `<li>${plainLink(paper.title, paper.url)} <span class="muted">${escapeHTML(paper.year)} · ${({published:"已发表",preprint:"预印本",other:"状态未定"})[paper.kind] || "历史收录"}</span></li>`).join("")}</ul>`

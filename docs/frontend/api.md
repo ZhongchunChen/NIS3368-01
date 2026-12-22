@@ -59,21 +59,21 @@
 
 - `GET /api/v2/advisors` 支持多值 discipline、school、field、id，以及 q、period（all/recent）、sort（rank/name/publications/citations）、order（asc/desc）、page、page_size（1 到 50）。结果按任职封装 advisor。详情路径为 /api/v2/advisors/{appointmentId}。
 - `GET /api/v2/usage` 返回 ipMasked、quotaScope、limit、remaining、resetAt、aiEnabled。服务器识别的网络前缀只作提示。
-- `POST /api/v2/matches` 接受 disciplineIds、filters（query、schoolKeys、fieldCodes）、direction、summary、preferences（degree、entryYear、firstSchools、otherSchools）和 weights（semantic、admission、activity、citations、school）。可带 8 至 80 位字母数字及下划线、连字符组成的 Idempotency-Key。相同主体及键重试成功响应时复用会话。处理中或异参返回 409。保留同源 Cookie。禁止自动重试。
+- `POST /api/v2/matches` 接受 disciplineIds、filters（query、schoolKeys、fieldCodes）、direction、summary、preferences（degree、entryYear、firstSchools、otherSchools）和 weights（CS 与跨学科请求使用 semantic、admission、activity、citations、school，数学单选见下文）。可带 8 至 80 位字母数字及下划线、连字符组成的 Idempotency-Key。相同主体及键重试成功响应时复用会话。处理中或异参返回 409。保留同源 Cookie。禁止自动重试。
 - `POST /api/v2/matches/reorder` 只接受 matchId、完整 weights 和 page。候选固定，最多 100 人，每页 30 人。切换研究召回模式或数据版本返回 409，过期或不可读取的个人会话返回 410。会话有效 15 分钟，每主体最多 10 个。semantic 模式成功消费 1 次，keywords、structured、重排和空结果不收费。
 - CS 起草沿用 v1 及原始导师 ID。客户端先确认顺序和最大用量，逐封提交，失败或身份变化时停止。
 
 ### 任职与版本补充
 
 - 前端在本机按带学科前缀的 appointmentId 保存收藏。多选学科时按共同可比指标算分，多学科普通列表按姓名排序。仅确认同一 personId 时才在匹配结果中合并任职。
-- 搜索参数和匹配 filters 可同时指定 degree 与 entryYear 作为明确开放的招生硬条件。preferences 中的学位和年份仅影响评分。学位支持 phd、ms、summer。未确认年份口径不算命中。
+- CS 搜索参数和匹配 filters 可同时指定 degree 与 entryYear 作为明确开放的招生硬条件。preferences 中的学位和年份仅影响评分。学位支持 phd、ms、summer。未确认年份口径不算命中。
 - CS 队列向旧起草接口附带 X-Release-ID，服务端锁定发布版本及任职，模板与内部 AI 起草使用同一份不可变资料，避免同日补导导致证据变化。另提供 POST /api/v2/drafts，接收 releaseId、appointmentId、experience 与 variant（1 或 2），只用发布投影生成免费核验模板。不同学科共用这一模板路径。
 
 ### 发布控制与硬条件
 
 目录返回 workspaceEnabled 和 matchingEnabled。后端环境变量 V2_WORKSPACE_ENABLED=false 让新加载的页面使用 v1，V2_MATCHING_ENABLED=false 还会撤下 v2 匹配及重排路由，保留目录和起草。两项默认开启，改动后重建后端并刷新浏览器。生产首次迁移可先同时关闭。
 
-列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾选「只看明确招收」才将偏好复制到硬条件。没有对应入学年明确开放记录的导师会被过滤。仅设置 preferences 时保留缺少招生证据的导师。
+CS 列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾选「只看明确招收」才将偏好复制到硬条件。没有对应入学年明确开放记录的导师会被过滤。仅设置 preferences 时保留缺少招生证据的导师。
 
 ### 候选范围与调权
 
@@ -94,4 +94,31 @@
 
 后端环境变量 V2_DISCIPLINES 使用逗号分隔的学科代码，默认只开放 cs。变更后重建后端。每个开放代码都要在服务端注册评分策略，拼写错误或未注册会使启动失败。v2 目录与详情、任职 ID 直查、匹配、模板及带发布 ID 的起草使用相同的可见集合。被关闭的学科不会出现在这些结果中。旧会话包含已关闭的学科时重排返回 409。
 
-这个开关控制 v2 的读取范围。库中原始记录、向量和未带发布 ID 的旧版 CS 接口有各自的生命周期。完全撤下某个来源时须同时处理旧接口、归档、缓存和索引。当前正式适配器只有 CS，测试学科不能直接写入生产配置。
+这个开关控制 v2 的读取范围。库中原始记录、向量和未带发布 ID 的旧版 CS 接口有各自的生命周期。完全撤下某个来源时须同时处理旧接口、归档、缓存和索引。当前注册 cs 与 math。数学为试点，真实数据验收后按需开启。
+
+### 数学试点
+
+按学科项的 metrics 顺序解释 presets，按各自的 snapshotDate、firstYear、lastYear 展示统计期。单选 math 可按姓名或收录论文数排序。每条任职的 math 对象说明项目、任职类型、来源及论文覆盖范围。openalex_sample 表示样本，openalex_query_complete 只代表指定查询已取完。任职名录、项目申请截止日期和资助信息都不能证明导师正在招生。
+
+```json
+{
+  "disciplineIds": ["math"],
+  "direction": "geometric analysis",
+  "preferences": {
+    "math": {"track": "pure", "degree": "phd", "delivery": "campus"},
+    "firstSchools": ["mit"]
+  },
+  "weights": {"semantic": 55, "program": 20, "activity": 15, "school": 10}
+}
+```
+
+实际请求同时带当前 releaseId。track 支持 pure、applied，degree 支持 phd（含 PhD/ScD）、ms，delivery 支持 campus、online。每项可空。重排使用原会话对应的四项权重。数学单选不接收 CS 招生年份条件。CS 与数学混选时使用五键请求，只保留 semantic 和 school，清空学科专属偏好。
+
+| 数学指标 | 默认权重 | 计算口径 |
+| --- | ---: | --- |
+| 研究契合 semantic | 55 | 研究方向、带分类体系的主题和论文标题参与召回。语义不可用时使用关键词并标记降级 |
+| 项目契合 program | 20 | math.program.v1，已填条件中完全匹配的比例，三项均未填则停用 |
+| 科研活跃 activity | 15 | math.activity.fractional.v1，七个完整年度内，每篇计 1 /（署名作者数 × 该作者机构数），乘以 0.9 的距末年年数次方，再求和 |
+| 院校偏好 school | 10 | 首选 1，备选 0.7，其余 0，未选则停用 |
+
+活跃度只用核心教职可核验的个人署名。按人员去重后，至少 30 位有观测值才计算数学学科内的 log1p 第 95 百分位，分项为 log1p(原值) 除以该分位值，上限 1。未归属、分布不足等缺项剔除，剩余权重重新归一化。缺项会降低覆盖率。各项目任职分别打分，同一 personId 保留候选中得分最高的项目。重排只处理原候选。默认权重和衰减系数是待真实数据评估的初值。
