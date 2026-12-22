@@ -244,3 +244,7 @@ JL_TEST_URL="http://127.0.0.1:29863" JL_LOCAL_MODEL=1 node frontend/v2-quota.cjs
 JL_TEST_URL="http://127.0.0.1:29863" JL_LOCAL_MODEL=1 CHROME_BIN=/path/to/chrome node frontend/v2-smoke.cjs
 ```
 Security review records, residual production risks (TLS termination, trusted proxy CIDR narrowing, log retention, and external provider terms), and incident response steps are maintained in `docs/security_review.md`.
+
+### 4.4 Offline recommendation review
+
+See the [blind review protocol and synthetic recall measurements](../evaluation/README.md) for ranking inputs, randomized grading, eligibility checks, repeat labels and metric denominators. Run `python3 -B -m unittest backend.evaluation.test_blind` from the repository root.
