@@ -1,8 +1,9 @@
-// Run only against a disposable v2 test release with three robotics advisors and AI disabled.
+// Run only against a disposable v2 test release with three robotics advisors and AI disabled or the isolated offline_server.py fixture.
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
 
 async function run() {
+  const localAI = process.env.JL_LOCAL_MODEL === "1";
   const url = new URL(process.env.JL_TEST_URL);
   assert.equal(url.hostname, "127.0.0.1");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
@@ -22,12 +23,13 @@ async function run() {
     assert.equal(await el("#navigation a").count(), 2);
     assert.equal(await el('[data-action="write"]').count(), 0);
     const usage = await (await p.request.get(url + "api/v2/usage")).json();
-    assert.equal(usage.data.aiEnabled, false);
+    assert.equal(usage.data.aiEnabled, localAI);
     await el('[data-form="ai"]').check();
     await el("#v2-search .primary:enabled").waitFor();
     await el('[data-form="direction"]').fill("robotics");
     await el("#v2-search .primary").click();
     await el(".v2-score").first().waitFor();
+    if (localAI) assert.match(await el(".v2-score").first().textContent(), /共同方向为机器人研究/);
     await el('[data-form="preset"]').selectOption("research");
     await Promise.all([
       p.waitForResponse((res) => res.url().endsWith("/matches/reorder")),
@@ -50,6 +52,11 @@ async function run() {
     assert.equal(calls.filter((x) => x === "/api/v1/drafts").length, 3);
     await el('[data-do="edit"]').first().click();
     assert.match(await el("#draft-body").inputValue(), /Synthetic research/);
+    if (localAI) {
+      assert.match(await el("#draft-body").inputValue(), /via local model/);
+      const after = await (await p.request.get(url + "api/v2/usage")).json();
+      assert.equal(usage.data.remaining - after.data.remaining, 4);
+    }
     await p.keyboard.press("Escape");
     for (const width of [390, 1280]) {
       await p.setViewportSize({ width, height: 900 });
