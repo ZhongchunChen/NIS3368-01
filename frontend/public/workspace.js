@@ -238,6 +238,7 @@ window.createWorkspace = function createWorkspace(ui) {
           throw Error("请输入研究方向或项目摘要。");
         data = await api.personalize(
           {
+            releaseId: catalog.releaseId,
             disciplineIds: form.discipline,
             filters: {
               ...(form.strictAdmission ? {degree: p.degree, entryYear: p.entryYear} : {}),
@@ -274,7 +275,11 @@ window.createWorkspace = function createWorkspace(ui) {
         handleAuthOrQuotaError(error);
         return;
       }
-      message = [409, 410].includes(error.status) ? "匹配条件或版本已变化，请重新搜索。" : error.message;
+      message = error.code === "scope_too_large"
+        ? "筛选范围超过 2 万条任职，请先限定学科、院校或研究领域。"
+        : [409, 410].includes(error.status)
+          ? "匹配会话或数据版本已变化，请刷新页面并重新搜索。"
+          : error.message;
       if (action !== "reorder" || [409, 410].includes(error.status)) result = empty();
     } finally {
       if (!signal.aborted) {
@@ -411,7 +416,7 @@ window.createWorkspace = function createWorkspace(ui) {
         ${!saved() && !result.matchId ? sorts.map(([k, title]) => button("sort", title + (k === form.sort ? (form.order === "asc" ? " ↑" : " ↓") : " ↕"), loading, k)).join("") : ""}
       </div>
       <div class="v2-status" role="status">${esc(catalog.snapshotDate)} · ${!saved() && !form.ai && form.period === "recent" ? "最近两年" : "快照五年"}
-        ${mode ? ` · ${mode} · 筛选 ${result.filteredTotal} 人 · 召回 ${result.candidateCount} 人 · 评分 ${result.evaluatedTotal} 人` : ""}
+        ${mode ? ` · ${mode} · 筛选 ${result.filteredTotal} 条任职 · 评分 ${result.evaluatedTotal} 条 · 保留 ${result.candidateCount} 条候选` : ""}
         <p id="v2-message">${loading ? "正在读取…" : esc(message)}</p></div>
       ${result.items.map(item).join("") || (!loading ? '<p class="empty">暂无符合条件的导师</p>' : "")}
       ${pagination("directory", result.page, result.total, result.pageSize)}

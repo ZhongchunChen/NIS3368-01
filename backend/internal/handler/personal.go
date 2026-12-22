@@ -27,6 +27,7 @@ import (
 )
 
 type profile struct {
+	Release     string        `json:"releaseId"`
 	Disciplines []string      `json:"disciplineIds"`
 	Filters     filters       `json:"filters"`
 	Direction   string        `json:"direction"`
@@ -48,12 +49,12 @@ type candidate struct {
 }
 
 type session struct {
-	Subjects          []string
-	Disabled          []string
-	ID, Release, Mode string
-	Expires           int64
-	Filtered          int
-	Rows              []candidate
+	Subjects            []string
+	Disabled            []string
+	ID, Release, Mode   string
+	Expires             int64
+	Filtered, Evaluated int
+	Rows                []candidate
 }
 
 type ranked struct {
@@ -134,7 +135,16 @@ func (s session) respond(c *gin.Context, dir *directory, w r.Weights, page int) 
 		item["reason"] = row.Reason
 		items = append(items, item)
 	}
-	response.OK(c, gin.H{"items": items, "page": page, "pageSize": 30, "total": len(rankedRows), "evaluatedTotal": len(rankedRows), "candidateCount": len(s.Rows), "filteredTotal": s.Filtered, "releaseId": dir.ID, "snapshotDate": dir.Date, "indexVersion": "jl_" + dir.ID, "rankingVersion": dir.Version, "mode": s.Mode, "matchId": s.ID, "expiresAt": s.Expires})
+	evaluated := s.Evaluated
+	if evaluated == 0 {
+		evaluated = len(s.Rows)
+	} // Compatible with sessions created before this counter.
+	response.OK(c, gin.H{
+		"items": items, "page": page, "pageSize": 30, "total": len(rankedRows),
+		"evaluatedTotal": evaluated, "candidateCount": len(s.Rows), "filteredTotal": s.Filtered,
+		"releaseId": dir.ID, "snapshotDate": dir.Date, "indexVersion": "jl_" + dir.ID,
+		"rankingVersion": dir.Version, "mode": s.Mode, "matchId": s.ID, "expiresAt": s.Expires,
+	})
 }
 
 var handle = regexp.MustCompile("^[a-f0-9]{48}$")
@@ -204,6 +214,10 @@ func (h *V2) Match(c *gin.Context) {
 	if dir == nil {
 		return
 	}
+	if req.Release != "" && req.Release != dir.ID {
+		response.Conflict(c, "release changed")
+		return
+	}
 	direction, ok := ValidateText(c, req.Direction, "direction", 200, true)
 	if !ok {
 		return
@@ -214,11 +228,15 @@ func (h *V2) Match(c *gin.Context) {
 	}
 	text := strings.TrimSpace(direction + "\n" + summary)
 	p := req.Preferences
+	if req.Filters.Degree != "" && p.Degree != "" && (req.Filters.Degree != p.Degree || req.Filters.Year != p.Year) {
+		response.BadRequest(c, response.CodeInvalidField, "inconsistent admission targets")
+		return
+	}
 	if req.Weights == nil {
 		req.Weights = r.Weights{"semantic": 55, "admission": 15, "activity": 10, "citations": 10, "school": 10}
 	}
 	w := req.Weights
-	if !w.Valid() || !dir.valid(req.Filters, req.Disciplines) || !distinct(append(slices.Clone(p.First), p.Other...), func(k string) bool { return dir.schools[k] != "" }) || !validDegree(p.Degree, p.Year) || w["semantic"] > 0 && len(r.Terms(text)) == 0 {
+	if !w.Valid() || !dir.valid(req.Filters, req.Disciplines) || !distinct(append(slices.Clone(p.First), p.Other...), func(k string) bool { return dir.schools[k] != "" }) || !validDegree(p.Degree, p.Year) {
 		bad(c)
 		return
 	}
@@ -242,7 +260,8 @@ func (h *V2) Match(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
 	defer cancel()
-	if len(r.Terms(text)) > 256 {
+	terms := r.Terms(text)
+	if len(terms) > 256 || (w["semantic"] > 0 && len(terms) == 0) {
 		bad(c)
 		return
 	}
@@ -285,7 +304,7 @@ func (h *V2) Match(c *gin.Context) {
 	entries := dir.selectEntries(req.Filters, nil, req.Disciplines)
 	s.Filtered = len(entries)
 	if len(entries) > 20000 {
-		bad(c)
+		response.BadRequest(c, "scope_too_large", "please narrow the filters")
 		return
 	}
 	if w["semantic"] > 0 {
@@ -329,7 +348,6 @@ func (h *V2) Match(c *gin.Context) {
 
 		}
 	}
-	terms := r.Terms(text)
 	for _, e := range entries {
 		research := float64(r.Unknown)
 		switch s.Mode {
@@ -353,6 +371,7 @@ func (h *V2) Match(c *gin.Context) {
 		})
 	}
 	if s.Mode == "structured" {
+		s.Evaluated = len(s.Rows)
 		sorted := rank(s.Rows, dir, w, s.Mode)
 		s.Rows = nil
 		for _, v := range sorted[:min(100, len(sorted))] {
@@ -360,6 +379,9 @@ func (h *V2) Match(c *gin.Context) {
 		}
 	}
 	s.Rows = s.Rows[:min(len(s.Rows), 100)]
+	if s.Mode != "structured" {
+		s.Evaluated = len(s.Rows)
+	}
 	if s.Mode == "semantic" && len(s.Rows) > 0 {
 		evidenceMap := map[string]string{}
 		for _, v := range pageOf(rank(s.Rows, dir, w, s.Mode), 1, 5) {

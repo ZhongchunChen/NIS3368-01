@@ -127,6 +127,9 @@ func (h *V2) Usage(c *gin.Context) {
 		return
 	}
 	gen := h.Generation
+	if _, ok := middleware.GetAuthUser(c); !ok {
+		h.owner(c)
+	} // Establish the guest session before the first billable request.
 	ip := c.ClientIP()
 	mask := "unknown"
 	if a, err := netip.ParseAddr(ip); err == nil {

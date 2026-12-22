@@ -105,6 +105,11 @@ func TestPrivateReorder(t *testing.T) {
 		return w.Body.String()
 	}
 	body := `{"direction":"robotics","preferences":{"firstSchools":["b"]}}`
+	post("/matches", `{"releaseId":"expired","direction":"robotics"}`, "test-key", 409)
+	post("/matches", `{"direction":"robotics","filters":{"degree":"ms","entryYear":2027},"preferences":{"degree":"phd","entryYear":2027}}`, "test-key", 400)
+	if ai.calls != 0 || cookie != nil {
+		t.Fatal("invalid version or conflicting targets should fail before AI and session creation")
+	}
 	raw := post("/matches", body, "test-key", 200)
 	var got struct{ Data struct{ MatchID string } }
 	if json.Unmarshal([]byte(raw), &got) != nil || got.Data.MatchID == "" || !cookie.HttpOnly || !strings.Contains(raw, "fit") {
@@ -207,5 +212,42 @@ func TestDirectoryIndexIntersection(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), fmt.Sprintf(`"total":%d`, want)) {
 			t.Error(url, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestStructuredEvaluationCounts(t *testing.T) {
+	socket := os.Getenv("JL_TEST_REDIS_SOCKET")
+	if socket == "" {
+		t.Skip("requires disposable redis socket")
+	}
+	client := redis.NewClient(&redis.Options{Network: "unix", Addr: socket})
+	defer client.Close()
+	h := fixtureV2()
+	h.Redis = client
+	cat := h.Source.(fakeRelease).cat
+	for i := 0; i < 120; i++ {
+		id := fmt.Sprintf("cs__extra%d", i)
+		e := d.Entry{ID: id, Discipline: "cs", School: "a", Advisor: cat.Entries[0].Advisor}
+		cat.Entries = append(cat.Entries, e)
+		cat.ByID[id] = &e
+	}
+	g := gin.New()
+	g.POST("/", h.Match)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/", strings.NewReader(`{"releaseId":"test","preferences":{"firstSchools":["a"]},"weights":{"semantic":0,"school":100,"activity":0,"admission":0,"citations":0}}`))
+	req.Header.Set("Content-Type", "application/json")
+	g.ServeHTTP(w, req)
+	var res struct {
+		Data struct {
+			EvaluatedTotal, CandidateCount, Total, FilteredTotal int
+			Items                                                []json.RawMessage
+		}
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &res) != nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	stats := res.Data
+	if stats.EvaluatedTotal != 122 || stats.FilteredTotal != 122 || stats.CandidateCount != 100 || stats.Total != 100 || len(stats.Items) != 30 {
+		t.Fatalf("unexpected totals %d %d %d %d %d", stats.EvaluatedTotal, stats.FilteredTotal, stats.CandidateCount, stats.Total, len(stats.Items))
 	}
 }

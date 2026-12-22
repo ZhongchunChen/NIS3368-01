@@ -50,6 +50,7 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     assert.match(await hint.textContent(), /指定院校/);
     await primary.click();
     await page.locator('[data-do="reorder"]:enabled').waitFor();
+    assert.equal(calls[0].body.releaseId, "r1");
     assert.deepEqual(calls[0].body.filters.schoolKeys, []);
     assert.deepEqual(calls[0].body.preferences.firstSchools, ["s"]);
     await weight(0, 0);
