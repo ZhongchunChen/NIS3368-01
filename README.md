@@ -82,10 +82,10 @@ sudo docker compose exec -T mysql \
 - **方式 B：采集真实院校资料，校验并合并到 MySQL**
 
 ```bash
-docker compose run --rm data-update run
+sudo docker compose run --rm data-update run
 ```
 
-每日 23:59（Asia/Shanghai），Compose 的 `data-update` 服务自动执行同一流程。已有日期的历史快照保留，同一天重复导入按唯一键合并。已有发布包可用 `docker compose run --rm data-update sync` 补导入。见 [采集与定时更新](data_update/README.md)。
+每日 23:59（Asia/Shanghai），Compose 的 `data-update` 服务自动执行同一流程。已有日期的历史快照保留，同一天重复导入按唯一键合并。已有发布包可用 `sudo docker compose run --rm data-update sync` 补导入。见 [采集与定时更新](data_update/README.md)。
 
 - **触发立即可用的 Chroma 向量同步**（AI 服务每 `VECTOR_SYNC_INTERVAL_SECONDS=300` 秒也会自动在进程内轮询同步）：
 

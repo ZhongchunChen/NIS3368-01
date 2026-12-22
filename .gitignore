@@ -14,6 +14,7 @@ __pycache__/
 .导师脚本安装锁
 # secrets
 .env
+compose.override.yaml
 
 # Faculty crawler runtime
 faculty_data/
