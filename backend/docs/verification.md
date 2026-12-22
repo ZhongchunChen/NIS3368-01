@@ -182,3 +182,65 @@ sudo docker compose start ai
 
 ### 3.6 Snapshot Switching & Cache Invalidation
 When a newer `snapshot_date` row is inserted into `faculty_snapshots` (e.g., via `database/init_mysql.py`), `/api/v1/health` reports the new `snapshotDate` and snapshot-scoped Redis cache keys (`jiaoliu:cache:<snapshot_date>:...`) switch immediately without requiring a Redis flush or backend restart.
+
+---
+
+## 4. v2 Release-Backed Directory, Personalized Matching & Rollout Verification
+
+### 4.1 Immutable Release Migration, Roles & Offline Indexing
+For existing databases, apply `database/migrations/001_releases.sql` (fresh databases include `data_releases` and `active_release` in `database/schema.sql`) and least-privilege roles from `database/roles.sql`:
+```bash
+mysql -h 127.0.0.1 -P 3307 -u root -p jiaoliu < database/migrations/001_releases.sql
+mysql -h 127.0.0.1 -P 3307 -u root -p < database/roles.sql
+```
+Stage, index (using the locked Python 3.12 AI environment), and atomically activate a verified snapshot release (see `database/README.md` for full rollback steps with `001_rollback.sql`):
+```bash
+python3 -m database.releases --source "$SNAPSHOT_DIR" --revision r1 --output "$PRIVATE/release.json" > "$PRIVATE/stage.sql"
+mysql -h 127.0.0.1 -P 3307 -u root -p jiaoliu < "$PRIVATE/stage.sql"
+(cd ai && ANONYMIZED_TELEMETRY=FALSE python -m worker.index_release "$PRIVATE/release.json")
+python3 -m database.releases --activate "$RELEASE_ID" | mysql -h 127.0.0.1 -P 3307 -u root -p jiaoliu
+```
+
+### 4.2 Automated v2 Unit, Redis, MySQL & Recall Diagnostics
+```bash
+# Go format, race tests (with disposable Redis socket for sliding-window & private reorder tests), and MySQL integration:
+redis-server --port 0 --unixsocket /tmp/jl-test.sock --daemonize yes --save ""
+(cd backend && test -z "$(gofmt -l cmd internal pkg)" && go vet ./... && \
+  JL_TEST_REDIS_SOCKET=/tmp/jl-test.sock go test -race ./... && \
+  TEST_MYSQL_DSN="$TEST_MYSQL_DSN" go test -tags=integration -race ./internal/repository -run MySQLIntegration && \
+  go build ./...)
+
+# Offline recall sensitivity (k=50/100/200/mixed100) and opt-in 300k synthetic load test:
+(cd backend && go test -v ./internal/handler -run TestRecallSensitivity)
+(cd backend && JL_LOAD_DURATION=10s JL_TEST_REDIS_SOCKET=/tmp/jl-test.sock go test -v ./internal/handler -run TestCatalogLoad)
+
+# Locked Python AI tests (including persisted Chroma retrieval & evidence checks) and DB release tests:
+(cd ai && ANONYMIZED_TELEMETRY=FALSE python -m pytest -q tests)
+MYSQL_TEST_COMMAND="$MYSQL_TEST_COMMAND" python3 -B -m unittest database.test_snapshot_merge database.test_releases
+
+# Locked data_update tests:
+PYTHONPATH=data_update python3 -B -m unittest discover -s data_update/tests
+```
+
+### 4.3 v2 Endpoints, Rollout Flags & Browser/Quota End-to-End Checks (`http://127.0.0.1:8080`)
+Verify the v2 endpoints behind Nginx (`/api/v2/` proxied alongside `/api/v1/`):
+```bash
+# Published catalog, appointments, and read-only usage (no quota deduction):
+curl -sS "$BASE/api/v2/disciplines"
+curl -sS "$BASE/api/v2/advisors?discipline=cs&sort=rank&order=asc&page=1&page_size=30"
+curl -sS "$BASE/api/v2/usage"
+
+# Rollout feature gates (set in .env / compose.yaml and restart backend):
+#   V2_WORKSPACE_ENABLED=false  -> frontend falls back to v1 workspace while keeping v2 APIs testable
+#   V2_MATCHING_ENABLED=false   -> unmounts /api/v2/matches and /api/v2/matches/reorder (returns 404)
+```
+Against a disposable loopback stack with `database/mock/v2_fixture.py` and `ai/tests/offline_server.py`:
+```bash
+# Scoped semantic match, guest cookie isolation (410 cross-guest), Idempotency-Key replay/conflict (409),
+# stale X-Release-ID draft rejection (409), and middle-draft template fallback refund:
+JL_TEST_URL="http://127.0.0.1:29863" JL_LOCAL_MODEL=1 node frontend/v2-quota.cjs
+
+# Headless browser E2E (merged two-tab nav, reorder without re-charging, grouping, sequential drafts, 390px/1280px layout):
+JL_TEST_URL="http://127.0.0.1:29863" JL_LOCAL_MODEL=1 CHROME_BIN=/path/to/chrome node frontend/v2-smoke.cjs
+```
+Security review records, residual production risks (TLS termination, trusted proxy CIDR narrowing, log retention, and external provider terms), and incident response steps are maintained in `docs/security_review.md`.
