@@ -344,7 +344,27 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 }
 
 func (c Config) validate() error {
+	for _, proxy := range c.Security.TrustedProxies {
+		if net.ParseIP(proxy) != nil {
+			continue
+		}
+		_, network, err := net.ParseCIDR(proxy)
+		if err != nil {
+			return errors.New("invalid TRUSTED_PROXIES address")
+		}
+		prefix, bits := network.Mask.Size()
+		if c.AppEnv == "production" && prefix != bits {
+			return errors.New("production TRUSTED_PROXIES must identify individual gateway addresses")
+		}
+	}
 	if c.AppEnv == "production" {
+		for _, origin := range c.Security.AllowedOrigins {
+			u, err := url.Parse(origin)
+			if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.Contains(u.Host, "*") || origin != "https://"+u.Host {
+				return errors.New("production ALLOWED_ORIGINS requires exact HTTPS origins")
+			}
+		}
+
 		if isInsecureSecretPlaceholder(c.JWT.Secret) || len(strings.TrimSpace(c.JWT.Secret)) < 32 {
 			return errors.New("JWT_SECRET must be a strong non-placeholder secret (>= 32 chars) when APP_ENV=production")
 		}
