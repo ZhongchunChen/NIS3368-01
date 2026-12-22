@@ -48,6 +48,7 @@ jobs:
           mysql -h127.0.0.1 -P3307 -uroot < database/mock/seed.sql
           mysql -h127.0.0.1 -P3307 -uroot < database/roles.sql
           docker compose config -q
+          docker compose -f compose.yaml -f compose.math.yaml --profile math config -q
       - working-directory: backend
         run: |
           test -z "$(gofmt -l cmd internal pkg)"
@@ -70,6 +71,7 @@ jobs:
           "$RUNNER_TEMP/crawl/bin/pip" install -r data_update/requirements.lock
           "$RUNNER_TEMP/crawl/bin/pip" check
           PYTHONPATH=data_update "$RUNNER_TEMP/crawl/bin/python" -m unittest discover -s data_update/tests
+          "$RUNNER_TEMP/crawl/bin/python" -m unittest database.test_math_release
   scan:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

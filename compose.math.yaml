@@ -6,13 +6,17 @@ services:
       dockerfile: data_update/Dockerfile
     entrypoint: [python, -m, data_update.math_pilot]
     command: [schedule, --output, /workspace/faculty_data, --interval-hours, "168"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    pids_limit: 512
+    mem_limit: ${FACULTY_MEMORY_LIMIT:-4g}
     environment:
       TZ: Asia/Shanghai
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
-      MYSQL_USER: ${MYSQL_USER:-jiaoliu}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change-me-mysql-password}
+      MYSQL_USER: ${MATH_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
+      MYSQL_PASSWORD: ${MATH_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
     depends_on:
       mysql:
