@@ -268,3 +268,16 @@ func TestNewLogger(t *testing.T) {
 	}
 	defer func() { _ = logger.Sync() }()
 }
+
+func TestProductionGateway(t *testing.T) {
+	for _, origin := range []string{"http://example.test", "https://*.example.test", "https://example.test/path"} {
+		cfg := Config{AppEnv: "production"}
+		cfg.Security.AllowedOrigins = []string{origin}
+		if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+			t.Fatalf("%s %v", origin, err)
+		}
+	}
+	if !hasInsecureDSNPassword("root@tcp(mysql:3306)/jiaoliu") {
+		t.Fatal("empty db password")
+	}
+}

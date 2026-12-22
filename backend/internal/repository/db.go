@@ -58,7 +58,7 @@ func OpenMySQL(ctx context.Context, cfg config.Config, log *zap.Logger) (*gorm.D
 
 	gormLogMode := gormlogger.Warn
 	if cfg.AppEnv == "production" {
-		gormLogMode = gormlogger.Error
+		gormLogMode = gormlogger.Silent
 	} else if cfg.AppEnv == "test" {
 		gormLogMode = gormlogger.Silent
 	}

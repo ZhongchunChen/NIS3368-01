@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -408,13 +409,8 @@ func isInsecureSecretPlaceholder(raw string) bool {
 }
 
 func hasInsecureDSNPassword(dsn string) bool {
-	lower := strings.ToLower(dsn)
-	for _, marker := range []string{"change-me", "replace-with", "mock-password"} {
-		if strings.Contains(lower, marker) {
-			return true
-		}
-	}
-	return false
+	parsed, err := mysql.ParseDSN(dsn)
+	return err != nil || isInsecureSecretPlaceholder(parsed.Passwd)
 }
 
 func parseCSVLower(raw string) []string {
