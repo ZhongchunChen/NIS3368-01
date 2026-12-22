@@ -1,0 +1,73 @@
+// Chromium contract test. All network requests are fulfilled from local fixtures.
+const assert = require("node:assert/strict");
+const { join } = require("node:path");
+const { test } = require("node:test");
+const { chromium } = require("playwright-core");
+
+test("偏好只在可用范围生效，重排失败保留原匹配", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    const errors = [], calls = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const subject = { id: "cs", name: "计算机", schools: { s: "示例学院" }, fields: [],
+      common: ["school", "semantic"], presets: { balanced: [55, 15, 10, 10, 10], research: [80, 5, 5, 5, 5] } };
+    const rows = { items: [], total: 0, page: 1, pageSize: 30, releaseId: "r1" };
+    let fail = true;
+    await page.route("**/*", async (route) => {
+      const request = route.request(), path = new URL(request.url()).pathname;
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+        return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
+      const ok = (data) => route.fulfill({ json: { data } });
+      if (path === "/api/v2/disciplines") return ok({ releaseId: "r1", snapshotDate: "2026-12-07",
+        items: [subject, { ...subject, id: "history", name: "历史" }] });
+      if (path === "/api/v2/usage") return ok({ remaining: 3, limit: 3, ipMasked: "127.0.0.0/24" });
+      if (path === "/api/v2/advisors") return ok(rows);
+      if (request.method() !== "POST") return route.abort();
+      const body = request.postDataJSON();
+      calls.push({ path, body });
+      if (path.endsWith("/reorder") && fail) {
+        fail = false;
+        return route.fulfill({ status: 503, json: { error: { message: "临时不可用" } } });
+      }
+      return ok({ ...rows, matchId: "example", mode: body.weights.semantic ? "semantic" : "structured",
+        filteredTotal: 300, candidateCount: 100, evaluatedTotal: 100 });
+    });
+    await page.goto("http://127.0.0.1/#match");
+    const el = (key) => page.locator('[data-form="' + key + '"]');
+    const weight = (i, n) => page.locator('[data-weight="' + i + '"]').evaluate((input, value) => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, n);
+    const primary = page.locator("#v2-search .primary");
+    const reorder = page.locator('[data-do="reorder"]');
+    const hint = page.locator("#v2-weight-hint");
+    await page.locator("#v2-search .primary:enabled").waitFor();
+    await el("direction").fill("robotics");
+    await el("first").selectOption("s");
+    await weight(4, 90);
+    assert.match(await hint.textContent(), /指定院校/);
+    await primary.click();
+    await page.locator('[data-do="reorder"]:enabled').waitFor();
+    assert.deepEqual(calls[0].body.filters.schoolKeys, []);
+    assert.deepEqual(calls[0].body.preferences.firstSchools, ["s"]);
+    await weight(0, 0);
+    assert.ok(await reorder.isDisabled());
+    assert.match(await hint.textContent(), /候选范围/);
+    await weight(0, 55);
+    await reorder.click();
+    await page.getByText("临时不可用", { exact: true }).waitFor();
+    await reorder.click();
+    await page.locator('[data-do="reorder"]:enabled').waitFor();
+    assert.deepEqual(calls.map((x) => x.path), ["/api/v2/matches", "/api/v2/matches/reorder", "/api/v2/matches/reorder"]);
+    await el("discipline").nth(1).check();
+    await page.locator("#v2-search .primary:enabled").waitFor();
+    assert.ok(await page.locator('[data-weight="2"]').isDisabled());
+    await weight(0, 0);
+    assert.ok(await primary.isDisabled());
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

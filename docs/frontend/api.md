@@ -74,3 +74,9 @@
 目录返回 workspaceEnabled 和 matchingEnabled。后端环境变量 V2_WORKSPACE_ENABLED=false 让新加载的页面使用 v1，V2_MATCHING_ENABLED=false 还会撤下 v2 匹配及重排路由，保留目录和起草。两项默认开启，改动后重建后端并刷新浏览器。生产首次迁移可先同时关闭。
 
 列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾选「只看明确招收」才将偏好复制到硬条件。没有对应入学年明确开放记录的导师会被过滤。仅设置 preferences 时保留缺少招生证据的导师。
+
+### 候选范围与调权
+
+研究权重大于零时，先在筛选范围内按研究相关性取最多 100 个候选，再计算综合分。院校偏好只改变候选内的顺序。需要限制院校时使用「院校」筛选。研究权重为零时改为结构化评分。跨这两种模式须重新匹配。当前学科不可比的指标、未填写目标的招生与院校项不计分，剩余可用权重总和必须大于零。
+
+重排临时失败时保留原结果和句柄，允许手动重试。版本冲突或会话过期后重新匹配。可在装有 playwright-core 的环境运行 `CHROME_BIN=/path/to/chrome node --test frontend/preferences.test.cjs`，所有请求由本地测试样例响应。

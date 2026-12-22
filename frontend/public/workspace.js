@@ -42,7 +42,7 @@ window.createWorkspace = function createWorkspace(ui) {
     first: "",
     other: "",
     preset: "balanced",
-    weights: [55, 15, 10, 10, 10],
+    weights: [...catalog.items[0].presets.balanced],
   });
   const empty = () => ({ items: [], total: 0, page: 1, pageSize: 30 });
   let form = initial(),
@@ -75,6 +75,35 @@ window.createWorkspace = function createWorkspace(ui) {
   const common = (key) => subjects().length === 1 || subjects().every((x) => x.common.includes(key));
   const weights = () =>
     Object.fromEntries(Object.keys(metrics).map((k, i) => [k, common(k) ? form.weights[i] : 0]));
+  const activeWeights = () => {
+    const w = weights();
+    if (!form.degree || !form.year) w.admission = 0;
+    if (!form.first && !form.other) w.school = 0;
+    return w;
+  };
+  function weightProblem(reordering) {
+    const w = activeWeights();
+    if (!Object.values(w).some((v) => v > 0)) return "请给至少一个有可用条件的指标设置正权重。";
+    if (reordering && result.matchId && (w.semantic === 0) !== (result.mode === "structured"))
+      return "研究权重跨过零值，候选范围会变化。请点击「开始匹配」重新搜索。";
+    return "";
+  }
+  function weightHint() {
+    const problem = weightProblem(true);
+    if (problem) return problem;
+    const w = activeWeights();
+    if (w.semantic === 0) return "按结构化条件评分，免费。调权只重排本次候选。";
+    if (w.school > w.semantic)
+      return "院校偏好只影响候选内排序。必须包含指定院校时，请在上方「院校」筛选后重新匹配。";
+    return "先按研究方向召回最多 100 位候选，再按偏好排序。免费调权不会增加候选。";
+  }
+  function updateWeightControls() {
+    const hint = main.querySelector("#v2-weight-hint");
+    if (!hint) return;
+    hint.textContent = weightHint();
+    main.querySelector('[data-do="reorder"]').disabled = loading || !result.matchId || !!weightProblem(true);
+    main.querySelector("#v2-search .primary").disabled = loading || !!weightProblem(false);
+  }
   const list = () =>
     [...state.favorites].filter(
       (id) =>
@@ -204,7 +233,8 @@ window.createWorkspace = function createWorkspace(ui) {
         if (form.strictAdmission && !p.degree) throw Error("限定招生时请填写目标学位和入学年。");
         if (!!p.degree !== !!p.entryYear || (form.first && form.first === form.other))
           throw Error("请同时填写学位和入学年，且首选、备选院校不能相同。");
-        if (form.weights[0] && !form.direction.trim() && !form.summary.trim())
+        if (weightProblem(false)) throw Error(weightProblem(false));
+        if (activeWeights().semantic && !form.direction.trim() && !form.summary.trim())
           throw Error("请输入研究方向或项目摘要。");
         data = await api.personalize(
           {
@@ -223,6 +253,10 @@ window.createWorkspace = function createWorkspace(ui) {
           signal,
         );
       } else if (action === "reorder") {
+        if (weightProblem(true)) {
+          message = weightProblem(true);
+          return;
+        }
         data = await api.reorder({ matchId: result.matchId, weights: weights(), page }, signal);
       } else {
         const { q, school, field, period, sort, order, discipline } = form;
@@ -241,7 +275,7 @@ window.createWorkspace = function createWorkspace(ui) {
         return;
       }
       message = [409, 410].includes(error.status) ? "匹配条件或版本已变化，请重新搜索。" : error.message;
-      result = empty();
+      if (action !== "reorder" || [409, 410].includes(error.status)) result = empty();
     } finally {
       if (!signal.aborted) {
         loading = false;
@@ -282,6 +316,7 @@ window.createWorkspace = function createWorkspace(ui) {
           ["", "不限"],
           ["phd", "博士"],
           ["ms", "硕士"],
+          ["summer", "暑期项目"],
         ])}
         <label>入学年<input class="field" type="number" min="1900" max="2200" data-form="year" value="${esc(form.year)}"></label>
         <label class="v2-toggle"><input type="checkbox" data-form="strictAdmission" ${form.strictAdmission ? "checked" : ""}> 只看明确招收该学位和入学年的导师</label>
@@ -298,11 +333,12 @@ window.createWorkspace = function createWorkspace(ui) {
           <input type="range" min="0" max="100" data-weight="${i}" value="${form.weights[i]}" ${common(Object.keys(metrics)[i]) ? "" : "disabled"}></label>`,
           )
           .join("")}
-        ${button("reorder", "仅调权重排 · 免费", loading || !result.matchId)}
-        <p class="supporting">研究权重为零时仅按结构化条件排序。语义检索会将脱敏后的方向和摘要发送给模型服务，最多消耗 1 次额度。</p>`
+        <p id="v2-weight-hint" class="supporting" aria-live="polite">${esc(weightHint())}</p>
+        ${button("reorder", "仅调权重排 · 免费", loading || !result.matchId || !!weightProblem(true))}
+        <p class="supporting">未填写目标学位与入学年或意向院校时，对应指标不计分。语义检索会将脱敏后的方向和摘要发送给模型服务，每次匹配最多消耗 1 次额度。</p>`
           : ""
       }
-      <button class="primary" ${loading ? "disabled" : ""}>${form.ai ? "开始匹配" : "搜索"}</button>
+      <button class="primary" ${loading || (form.ai && weightProblem(false)) ? "disabled" : ""}>${form.ai ? "开始匹配" : "搜索"}</button>
       ${button("reset", "恢复默认")}
     </form>`;
   }
@@ -469,6 +505,7 @@ window.createWorkspace = function createWorkspace(ui) {
         return void load();
       case "reset":
         form = initial();
+        result = empty();
         return void load();
       case "reorder":
         return void load(1, "reorder");
@@ -510,10 +547,15 @@ window.createWorkspace = function createWorkspace(ui) {
   main.addEventListener("input", ({ target: t }) => {
     if (t.id === "v2-experience") experience = t.value;
     if (t.dataset.weight !== undefined) {
+      if (loading) {
+        controller?.abort();
+        loading = false;
+      }
       form.weights[Number(t.dataset.weight)] = Number(t.value);
       t.parentElement.querySelector("output").textContent = t.value;
       form.preset = "custom";
       main.querySelector('[data-form="preset"]').value = "custom";
+      updateWeightControls();
     }
     const key = t.dataset.form;
     if (!key) return;
@@ -543,6 +585,7 @@ window.createWorkspace = function createWorkspace(ui) {
       void load();
       return;
     }
+    if (form.ai) updateWeightControls();
     if (result.matchId) {
       result.matchId = null;
       const reweight = main.querySelector('[data-do="reorder"]');
@@ -581,5 +624,8 @@ window.createWorkspace = function createWorkspace(ui) {
       event.returnValue = "";
     }
   });
-  return { identity, open, html, save, queue, page: (n) => load(n, result.matchId ? "reorder" : "browse") };
+  return { identity, open, html, save, queue, page: (n) => {
+    if (!saved() && result.mode && !result.matchId) return notify("条件有变，请重新匹配。");
+    return load(n, result.matchId ? "reorder" : "browse");
+  } };
 };
