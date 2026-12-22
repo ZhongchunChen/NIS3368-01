@@ -17,6 +17,7 @@ __pycache__/
 
 # Faculty crawler runtime
 faculty_data/
+math_data/
 bundle-version.txt
 .bundle-install.lock
 baseline/
