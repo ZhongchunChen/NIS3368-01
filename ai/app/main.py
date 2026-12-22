@@ -42,7 +42,7 @@ async def _vector_sync_loop(sync_service: VectorSyncService, interval_seconds: i
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning("vector sync deferred/failed (will retry in %ds): %s", interval_seconds, exc)
+            logger.warning("vector sync deferred/failed (will retry in %ds): %s", interval_seconds, type(exc).__name__)
         await asyncio.sleep(interval_seconds)
 
 

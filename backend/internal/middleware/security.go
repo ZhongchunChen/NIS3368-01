@@ -171,6 +171,10 @@ func DecodeStrictJSON(c *gin.Context, maxBytes int64, dst any) bool {
 		return false
 	}
 
+	if !uniqueFields(json.NewDecoder(bytes.NewReader(trimmed)), 0) {
+		response.BadRequest(c, response.CodeInvalidJSON, "invalid or duplicate JSON fields")
+		return false
+	}
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
@@ -191,4 +195,40 @@ func DecodeStrictJSON(c *gin.Context, maxBytes int64, dst any) bool {
 	}
 
 	return true
+}
+
+// uniqueFields rejects duplicate keys (including case aliases accepted by
+// encoding/json) before binding. Bound nesting independently of request size.
+func uniqueFields(d *json.Decoder, depth int) bool {
+	if depth > 24 {
+		return false
+	}
+	tok, err := d.Token()
+	if err != nil {
+		return false
+	}
+	open, ok := tok.(json.Delim)
+	if !ok {
+		return true
+	}
+	if open != '{' && open != '[' {
+		return false
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		if open == '{' {
+			key, err := d.Token()
+			name, ok := key.(string)
+			name = strings.ToLower(name)
+			if err != nil || !ok || seen[name] {
+				return false
+			}
+			seen[name] = true
+		}
+		if !uniqueFields(d, depth+1) {
+			return false
+		}
+	}
+	_, err = d.Token()
+	return err == nil
 }

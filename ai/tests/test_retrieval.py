@@ -51,5 +51,5 @@ def test_recall_and_explanation_contract(monkeypatch):
     text = "robotics private@example.org"
     payload = retrieval.Recall(text=text, release="a"*32, ids=["cs__z"])
     assert retrieval.recall(payload, request)["data"]["hits"] == {"cs__z": .8}
-    payload = retrieval.Explain(text=text, evidence={"cs__a": "biology", "cs__z": "robotics"})
+    payload = retrieval.Explain(text=text, evidence={"cs__a": "biology private@example.org", "cs__z": "robotics"})
     assert retrieval.explain(payload, request)["data"] == {"cs__z": "robotics match"}

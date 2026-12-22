@@ -54,6 +54,8 @@ services:
       context: ./ai
       dockerfile: Dockerfile
     container_name: jiaoliu-ai
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     environment:
       APP_ENV: ${APP_ENV:-development}
       TZ: Asia/Shanghai
@@ -75,8 +77,8 @@ services:
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
-      MYSQL_USER: ${MYSQL_USER:-jiaoliu}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change-me-mysql-password}
+      MYSQL_USER: ${AI_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
+      MYSQL_PASSWORD: ${AI_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
     volumes:
       - chroma_data:/data/chroma
     depends_on:
@@ -97,6 +99,8 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: jiaoliu-backend
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     environment:
       APP_ENV: ${APP_ENV:-development}
       TZ: Asia/Shanghai
@@ -109,8 +113,8 @@ services:
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
-      MYSQL_USER: ${MYSQL_USER:-jiaoliu}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change-me-mysql-password}
+      MYSQL_USER: ${APP_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
+      MYSQL_PASSWORD: ${APP_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis-password}
@@ -148,6 +152,10 @@ services:
       context: .
       dockerfile: data_update/Dockerfile
     container_name: jiaoliu-data-update
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    pids_limit: 512
+    mem_limit: ${FACULTY_MEMORY_LIMIT:-4g}
     environment:
       TZ: Asia/Shanghai
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
@@ -155,8 +163,8 @@ services:
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
-      MYSQL_USER: ${MYSQL_USER:-jiaoliu}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change-me-mysql-password}
+      MYSQL_USER: ${IMPORT_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
+      MYSQL_PASSWORD: ${IMPORT_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
     volumes:
       - ${FACULTY_DATA_DIR:-faculty_data}:/workspace/faculty_data
     user: "${FACULTY_DATA_UID:-10001}:${FACULTY_DATA_GID:-10001}"

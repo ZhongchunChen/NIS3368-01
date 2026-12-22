@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,21 +18,22 @@ const (
 	queryCacheKeyPrefix = "jiaoliu:cache:"
 )
 
-// rateLimitScript atomically increments a fixed-window counter, sets PEXPIRE on
-// the first request in the window, and returns {current_count, pttl_ms}.
+// Use Redis time for all instances. Only allowed requests consume space,
+// so the sorted set is bounded even when callers repeatedly hit the limit.
 var rateLimitScript = redis.NewScript(`
 local key = KEYS[1]
-local windowMs = tonumber(ARGV[1])
-local count = redis.call("INCR", key)
-if count == 1 then
-  redis.call("PEXPIRE", key, windowMs)
+local window, limit = tonumber(ARGV[1]), tonumber(ARGV[2])
+local clock = redis.call("TIME")
+local now = clock[1]*1000 + math.floor(clock[2]/1000)
+redis.call("ZREMRANGEBYSCORE", key, "-inf", now-window)
+local count = redis.call("ZCARD",key)
+if count >= limit then
+  local first = redis.call("ZRANGE",key,0,0,"WITHSCORES")
+  return {limit+1, tonumber(first[2])+window-now}
 end
-local pttl = redis.call("PTTL", key)
-if pttl < 0 then
-  redis.call("PEXPIRE", key, windowMs)
-  pttl = windowMs
-end
-return {count, pttl}
+redis.call("ZADD",key,now,ARGV[3])
+redis.call("PEXPIRE",key,window)
+return {count+1,0}
 `)
 
 // quotaConsumeScript atomically checks daily AI quota and increments only when
@@ -61,7 +63,7 @@ end
 return redis.call("DECR", key)
 `)
 
-// RedisRateLimiter implements fixed-window IP/scope rate limiting in Redis.
+// RedisRateLimiter implements sliding-window IP/scope rate limiting in Redis.
 type RedisRateLimiter struct {
 	client *redis.Client
 }
@@ -74,7 +76,10 @@ func (r *RedisRateLimiter) Allow(ctx context.Context, key string, limit int, win
 	if limit <= 0 || window <= 0 {
 		return true, limit, 0, nil
 	}
-	res, err := rateLimitScript.Run(ctx, r.client, []string{rateLimitKeyPrefix + key}, window.Milliseconds()).Int64Slice()
+	var nonce [16]byte
+	rand.Read(nonce[:])
+	bucket := fmt.Sprintf("%ssliding:%x", rateLimitKeyPrefix, sha256.Sum256([]byte(key)))
+	res, err := rateLimitScript.Run(ctx, r.client, []string{bucket}, max(1, window.Milliseconds()), limit, nonce[:]).Int64Slice()
 	if err != nil {
 		return false, 0, 0, fmt.Errorf("run rate limit script: %w", err)
 	}
