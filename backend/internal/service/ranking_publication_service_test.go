@@ -13,11 +13,11 @@ import (
 )
 
 type fakeRankingStore struct {
-	rows       []repository.FacultyRankingRow
-	evidence   map[string][]model.FacultyResearchEvidence
-	lastFrom   uint16
-	lastTo     uint16
-	periodFn   func(facultyID string, from, to uint16) int
+	rows     []repository.FacultyRankingRow
+	evidence map[string][]model.FacultyResearchEvidence
+	lastFrom uint16
+	lastTo   uint16
+	periodFn func(facultyID string, from, to uint16) int
 }
 
 func (f *fakeRankingStore) ListFacultyForRanking(ctx context.Context, snapshotDate time.Time, periodFrom, periodTo uint16) ([]repository.FacultyRankingRow, map[string][]model.FacultyResearchEvidence, error) {

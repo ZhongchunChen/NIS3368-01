@@ -11,7 +11,7 @@ RUN apt-get update \
 COPY --from=mysql-client /usr/bin/mysql /usr/local/bin/mysql
 
 WORKDIR /workspace
-COPY data_update/requirements.txt /tmp/requirements.txt
+COPY data_update/requirements.lock /tmp/requirements.txt
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/academic-browsers
 RUN pip install --no-cache-dir -r /tmp/requirements.txt \
     && python -m playwright install --with-deps --only-shell chromium

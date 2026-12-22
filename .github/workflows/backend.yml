@@ -1,0 +1,89 @@
+name: Backend integration
+on:
+  pull_request:
+    branches: [dev-backend]
+  push:
+    branches: [dev-backend]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4
+        ports: ["3307:3306"]
+        env:
+          MYSQL_ROOT_PASSWORD: disposable-ci
+          MYSQL_ROOT_HOST: "%"
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      MYSQL_PWD: disposable-ci
+      MYSQL_TEST_COMMAND: '["mysql","--host=127.0.0.1","--port=3307","--user=root","--default-character-set=utf8mb4"]'
+      TEST_MYSQL_DSN: "root:disposable-ci@tcp(127.0.0.1:3307)/jiaoliu"
+      JL_TEST_REDIS_SOCKET: /tmp/jl-test.sock
+      ANONYMIZED_TELEMETRY: "FALSE"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y redis-server mysql-client
+          redis-server --port 0 --unixsocket "$JL_TEST_REDIS_SOCKET" --daemonize yes --save ""
+          mysql -h127.0.0.1 -P3307 -uroot < database/schema.sql
+          mysql -h127.0.0.1 -P3307 -uroot < database/mock/seed.sql
+          mysql -h127.0.0.1 -P3307 -uroot < database/roles.sql
+          docker compose config -q
+      - working-directory: backend
+        run: |
+          test -z "$(gofmt -l cmd internal pkg)"
+          go mod verify
+          go vet ./...
+          go test -race ./...
+          go test -tags=integration ./internal/repository -run MySQLIntegration
+          go build ./...
+      - run: |
+          python -m pip install -r ai/requirements.lock
+          python -m pip check
+          (cd ai && python -m pytest -q tests)
+          python -m unittest database.test_snapshot_merge database.test_releases
+          node frontend/test.cjs
+          node frontend/smoke.cjs
+          python -m unittest discover -s frontend -p 'test_*.py'
+          python -m venv "$RUNNER_TEMP/crawl"
+          "$RUNNER_TEMP/crawl/bin/pip" install -r data_update/requirements.lock
+          "$RUNNER_TEMP/crawl/bin/pip" check
+          PYTHONPATH=data_update "$RUNNER_TEMP/crawl/bin/python" -m unittest discover -s data_update/tests
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Scan tracked files and built service images
+        run: |
+          set -eu
+          scanner=aquasec/trivy:0.65.0
+          docker run --rm -v "$PWD:/src:ro" "$scanner" fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 /src
+          for service in backend ai data_update; do
+            context="$service"
+            if [ "$service" = data_update ]; then context=.; fi
+            docker build -f "$service/Dockerfile" -t "jl-ci-$service" "$context"
+            docker save -o "$RUNNER_TEMP/service.tar" "jl-ci-$service"
+            docker run --rm -v "$RUNNER_TEMP/service.tar:/service.tar:ro" "$scanner" image --input /service.tar --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
+          done

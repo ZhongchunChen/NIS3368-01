@@ -17,10 +17,10 @@ import (
 )
 
 const (
-	minPasswordBytes     = 8
-	maxPasswordBytes     = 72 // bcrypt maximum input length
-	maxEmailLen          = 128
-	maxIPLen             = 45
+	minPasswordBytes      = 8
+	maxPasswordBytes      = 72 // bcrypt maximum input length
+	maxEmailLen           = 128
+	maxIPLen              = 45
 	userAuthStateCacheTTL = 5 * time.Minute
 )
 
