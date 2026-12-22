@@ -248,3 +248,24 @@ Security review records, residual production risks (TLS termination, trusted pro
 ### 4.4 Offline recommendation review
 
 See the [blind review protocol and synthetic recall measurements](../evaluation/README.md) for ranking inputs, randomized grading, eligibility checks, repeat labels and metric denominators. Run `python3 -B -m unittest backend.evaluation.test_blind` from the repository root.
+
+### 4.5 Reproducing the synthetic concurrency test
+
+Use a disposable Redis Unix socket dedicated to this run. The optional test allocates a synthetic catalog of 300,000 appointments across five test disciplines and 100 schools. Fifty concurrent workers issue approximately four filtered list requests for each keyword match. A single school selects 3,000 appointments. The cold pair prepares the directory and runs the first two requests before timed sampling.
+
+```sh
+cd backend
+GOMAXPROCS=2 GIN_MODE=release JL_LOAD_DURATION=15m JL_TEST_REDIS_SOCKET="$REDIS_SOCKET" \
+  nice -n 10 go test -timeout=18m -count=1 -v ./internal/handler -run '^TestCatalogLoad$'
+```
+
+The test uses the actual Go handlers and Redis session writes, an in-memory catalog, and local keyword recall. It bypasses MySQL, HTTP transport, authentication middleware, Nginx, the embedding service and the LLM. Do not use these measurements as production latency guarantees. For a deployed test, compare wall time with the [stage measurements](../../docs/security_review.md) and include quota, provider errors and anonymized resource usage in the report.
+
+Local runs on 2026-12-22 used Go 1.27.5, Redis 8.0.6 and GOMAXPROCS=2. Both completed without failed requests.
+
+| Revision | Duration | Cold pair | Browse count | Browse p95 | Keyword count | Keyword p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| 40d6bab | 15 min | 23.61 ms | 3,179,868 | 0.367 ms | 794,992 | 80.71 ms |
+| 70b08e2 | 10 s | 23.97 ms | 35,263 | 0.367 ms | 8,840 | 79.09 ms |
+
+The short run checks the later code with the same workload. Only the first revision completed the full 15-minute interval.

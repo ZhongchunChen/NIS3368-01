@@ -8,13 +8,13 @@
 
 ```text
 浏览器 ──▶ Nginx 同源网关 (127.0.0.1:8080 -> :80，唯一对外入口)
-             ├── 静态白名单资源 (frontend/public: /, /app.css, /app.js, /api-client.js, /assets/*)
-             └── /api/v1/* ──▶ Go/Gin 核心后端 (:8080，容器内网)
+             ├── 静态白名单资源 (frontend/public: /, /app.css, /app.js, /api-client.js, /workspace.js, /assets/*)
+             └── /api/v1/* 与 /api/v2/* ──▶ Go/Gin 核心后端 (:8080，容器内网)
                                  ├── MySQL 8.4 (:3306，导师快照、论文、招生公告、用户表)
                                  ├── Redis 7 (:6379，JWT 吊销、滑窗限流、每日 AI 配额、快照缓存)
-                                 └── /internal/v1/* ──▶ Python FastAPI AI 微服务 (:8000，容器内网)
+                                 └── /internal/v1/* 与 /internal/v2/* ──▶ Python FastAPI AI 微服务 (:8000，容器内网)
                                                           ├── Chroma 本地向量库 (/data/chroma，进程内定时同步)
-                                                          ├── Chat LLM Provider (套磁信与重排)
+                                                          ├── Chat LLM Provider (套磁信、v1 重排与 v2 推荐理由)
                                                           └── Embedding Provider (语义向量检索)
 ```
 
@@ -92,7 +92,15 @@ docker compose run --rm data-update run
 sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
 ```
 
-完成后在浏览器访问 `http://127.0.0.1:8080/`，即可使用导师库、学术排名、智能匹配、套磁信起草及右上角「登录 / 注册」个人配额管理。完整端到端验收命令见 [backend/docs/verification.md](backend/docs/verification.md)。
+完成后访问 `http://127.0.0.1:8080/`。尚未激活 v2 发布版本时，浏览器使用原有四个入口。上述定时同步和手动触发仅更新 v1 向量集合。
+
+### 4. 启用新版导师信息与我的收藏
+
+已有数据库先运行增量迁移。按[发布与回滚说明](database/README.md#v2-不可变发布)用完整归档构建投影和独立向量集合，核验后激活。每天导入快照不会自动切换 v2。生产首次迁移可先将 V2_WORKSPACE_ENABLED 和 V2_MATCHING_ENABLED 同时设为 false，重建后端后分别放开。V2_DISCIPLINES 默认只开放 cs，开放其他学科前须注册策略并核验来源。未获授权的来源不要发送给供应商。
+
+- **导师信息** 合并检索和学术排序。AI 搜索先按硬条件筛选，最多召回 100 条任职。Go 按研究、招生、活跃度、引用和院校偏好计算分数与覆盖率，模型仅解释初排前五项。已有候选调权和翻页免费。
+- **我的收藏** 支持分组、跨组勾选、粘贴经历或本地读取 TXT。一次确认最大额度，逐封生成，失败时停止队列。收藏按身份保存在本机，素材和草稿仅在页面内存中保存。
+- **运维验收** 参阅[接口与用量](docs/frontend/api.md)、[集成验收](backend/docs/verification.md)、[排序盲评](backend/evaluation/README.md)和[安全检查记录](docs/security_review.md)。
 
 ---
 
@@ -101,7 +109,7 @@ sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
 | 模块 | 命令 |
 | --- | --- |
 | Go 后端单测（竞态检测） | `cd backend && go vet ./... && go test -race ./... && go build ./...` |
-| Python AI 离线单测 | `cd ai && pytest -o cache_dir=/tmp/ai-pytest-cache -v tests/test_pii_redactor.py tests/test_prompt_guard.py tests/test_pdf_parser.py tests/test_sync_vectors.py tests/test_llm_client.py tests/test_match_pipeline.py tests/test_draft_pipeline.py` |
+| Python AI 离线单测 | Python 3.12 独立环境安装 `ai/requirements.lock` 后执行 `cd ai && ANONYMIZED_TELEMETRY=FALSE python -m pytest -q tests` |
 | 前端契约与账号弹窗测试 | `node --test frontend/test.cjs && python3 -B -m unittest discover -s frontend -p "test_*.py"` |
 | 前端本地无库联调服务 | `node frontend/server.cjs`（访问 `http://127.0.0.1:4173/`） |
 | 导师采集脚本回归测试 | `PYTHONPATH=data_update python3 -B -m unittest discover -s data_update/tests` |
@@ -120,7 +128,7 @@ sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
 ### 后续阶段（Phase 2 / 专项验收）
 - 课程安全验收专项（OWASP ZAP 扫描、静态代码安全审计、生产 TLS 终端部署）。
 - 高校 `.edu` 邮箱自动认证与管理员后台页面（当前后端已提供 `POST /api/v1/admin/users/:public_id/status` 接口，初始管理员及 Tier 2 升级需通过运维/数据库完成）。
-- 服务端收藏夹与草稿云端同步（当前由浏览器 `localStorage` 本地持有）。
+- 服务端收藏夹与草稿云端同步（目前仅收藏持久化到浏览器）。
 - 简历 PDF 上传解析接口打通（当前 AI 侧已实现内存态 `pdf_parser.py`，按 `SR-01` 最小化要求暂未开放浏览器文件直传）。
 - Go 侧 SSE 流式套磁信转发接口 `/api/v1/drafts/stream`（Nginx 配置中已预留注释模板）。
 
