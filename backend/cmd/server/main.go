@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
@@ -88,6 +89,8 @@ func run() error {
 	authSvc := service.NewAuthService(userRepo, authStateStore, jwtMgr, cfg.Location, log)
 	quotaSvc := service.NewQuotaService(quotaStore, cfg.Location, cfg.Quota.Tier1Daily, cfg.Quota.Tier2Daily)
 
+	generation := handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc, authSvc, log)
+	retrieval, _ := aiClient.(handler.Retrieval)
 	router := newRouter(cfg, log, RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
 			"mysql": repository.PingMySQL(db),
@@ -101,7 +104,8 @@ func run() error {
 		AdvisorHandler:     handler.NewAdvisorHandler(facultySvc),
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
-		GenerationHandler:  handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc, authSvc, log),
+		GenerationHandler:  generation,
+		V2:                 &handler.V2{Source: &discipline.Store{DB: db}, Redis: redisClient, Generation: generation, AI: retrieval, Production: cfg.AppEnv == "production"},
 		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc),
 	})
 

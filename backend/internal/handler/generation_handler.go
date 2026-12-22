@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -230,7 +231,7 @@ func (h *GenerationHandler) acquireAIQuota(c *gin.Context, aiEnabled bool) (serv
 		if h.log != nil {
 			h.log.Warn("quota check unavailable, degrading to local non-AI fallback",
 				zap.String("request_id", response.RequestID(c)),
-				zap.String("subject", subjectKey),
+
 				zap.Error(err),
 			)
 		}
@@ -244,7 +245,9 @@ func (h *GenerationHandler) finishAIQuota(c *gin.Context, consumed service.Quota
 		return
 	}
 	if !usedAI {
-		if err := h.quota.Refund(c.Request.Context(), consumed); err != nil && h.log != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 3*time.Second)
+		defer cancel()
+		if err := h.quota.Refund(ctx, consumed); err != nil && h.log != nil {
 			h.log.Warn("failed to refund unused AI quota unit",
 				zap.String("request_id", response.RequestID(c)),
 				zap.Error(err),

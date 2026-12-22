@@ -15,6 +15,7 @@ import (
 
 // RouterDeps bundles optional/wired handlers and probes injected into the HTTP router.
 type RouterDeps struct {
+	V2                 *handler.V2
 	ReadyChecks        map[string]handler.CheckFunc
 	SnapshotDateFn     handler.SnapshotDateFunc
 	Authenticator      middleware.TokenAuthenticator
@@ -79,6 +80,16 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 	}
 	sameOrigin := middleware.SameOrigin(cfg.Security.AllowedOrigins)
 
+	if h := deps.V2; h != nil {
+		v2 := r.Group("/api/v2")
+		v2.GET("/disciplines", h.Disciplines)
+		v2.GET("/advisors", h.Advisors)
+		v2.GET("/advisors/:appointmentId", h.Advisors)
+		auth := middleware.OptionalAuthenticate(deps.Authenticator)
+		v2.GET("/usage", auth, h.Usage)
+		v2.POST("/matches", sameOrigin, auth, middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute), h.Match)
+		v2.POST("/matches/reorder", sameOrigin, auth, middleware.RateLimit(deps.RateLimiter, "reorder", 60, time.Minute), h.Reorder)
+	}
 	if deps.GenerationHandler != nil {
 		genRateLimit := middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute)
 		optionalAuth := middleware.OptionalAuthenticate(deps.Authenticator)

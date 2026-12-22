@@ -1,0 +1,320 @@
+package handler
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
+	r "github.com/ZhongchunChen/NIS3368-01/backend/internal/recommendation"
+	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+type profile struct {
+	Disciplines []string      `json:"disciplineIds"`
+	Filters     filters       `json:"filters"`
+	Direction   string        `json:"direction"`
+	Summary     string        `json:"summary"`
+	Preferences r.Preferences `json:"preferences"`
+	Weights     r.Weights     `json:"weights"`
+}
+type reorder struct {
+	ID      string    `json:"matchId"`
+	Page    int       `json:"page"`
+	Weights r.Weights `json:"weights"`
+}
+type candidate struct {
+	ID     string
+	Values r.Values
+	Reason string `json:",omitempty"`
+}
+type session struct {
+	ID, Release, Mode string
+	Expires           int64
+	Filtered          int
+	Rows              []candidate
+}
+type ranked struct {
+	candidate
+	r.Result
+}
+
+func rank(rows []candidate, engine *r.Engine, weights r.Weights, mode string) []ranked {
+	out := make([]ranked, 0, len(rows))
+	for _, row := range rows {
+		if result, ok := engine.Score(row.Values, weights, mode); ok {
+			out = append(out, ranked{row, result})
+		}
+	}
+	slices.SortFunc(out, func(a, b ranked) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.Values[0], a.Values[0]), cmp.Compare(a.ID, b.ID))
+	})
+	return out
+}
+func evidence(e *d.Entry) string {
+	if strings.TrimSpace(e.Research) != "" {
+		return string([]rune(e.Research)[:min(450, len([]rune(e.Research)))])
+	}
+	for _, p := range e.Advisor.Papers {
+		if p.Kind != "other" {
+			return p.Title
+		}
+	}
+	return ""
+}
+func (s session) respond(c *gin.Context, dir *directory, w r.Weights, page int) {
+	if s.Release != dir.ID {
+		response.Conflict(c, "release changed")
+		return
+	}
+	if (w["semantic"] == 0) != (s.Mode == "structured") {
+		response.Conflict(c, "new recall required")
+		return
+	}
+	rankedRows := rank(s.Rows, dir.scoring, w, s.Mode)
+	items := []gin.H{}
+	for _, row := range pageOf(rankedRows, page, 30) {
+		e := dir.ByID[row.ID]
+		if e == nil {
+			response.Conflict(c, "unknown appointment")
+			return
+		}
+		item := public(e, dir.First, dir.Last)
+		item["matchScore"] = row.Score
+		item["coverage"] = row.Coverage
+		item["scoreBreakdown"] = row.Parts
+		item["evidence"] = evidence(e)
+		item["reason"] = row.Reason
+		items = append(items, item)
+	}
+	response.OK(c, gin.H{"items": items, "page": page, "pageSize": 30, "total": len(rankedRows), "evaluatedTotal": len(rankedRows), "candidateCount": len(s.Rows), "filteredTotal": s.Filtered, "releaseId": dir.ID, "snapshotDate": dir.Date, "indexVersion": "jl_" + dir.ID, "rankingVersion": dir.Version, "mode": s.Mode, "matchId": s.ID, "expiresAt": s.Expires})
+}
+
+var handle = regexp.MustCompile("^[a-f0-9]{48}$")
+var idemKey = regexp.MustCompile("^[A-Za-z0-9_-]{8,80}$")
+
+func opaque() string { var b [24]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
+func (h *V2) owner(c *gin.Context) string {
+	if user, ok := middleware.GetAuthUser(c); ok {
+		return fmt.Sprintf("jl:v2:%x:", sha256.Sum256([]byte(fmt.Sprint(user.PublicID, ":", user.TokenVersion, ":", user.JTI))))
+	}
+	id, _ := c.Cookie("jl_guest")
+	if !handle.MatchString(id) {
+		id = opaque()
+	}
+	c.SetSameSite(http.SameSiteStrictMode)
+	c.SetCookie("jl_guest", id, 1800, "/api/v2", "", h.Production, true)
+	return fmt.Sprintf("jl:v2:%x:", sha256.Sum256([]byte(id)))
+}
+func (h *V2) read(c *gin.Context, owner, id string, dir *directory, w r.Weights, page int) {
+	raw, err := h.Redis.Get(c.Request.Context(), owner+id).Bytes()
+	if errors.Is(err, redis.Nil) {
+		response.Error(c, 410, "expired", "match expired")
+		return
+	}
+	var s session
+	if err != nil || json.Unmarshal(raw, &s) != nil || s.ID != id {
+		response.ServiceUnavailable(c, "session unavailable")
+		return
+	}
+	s.respond(c, dir, w, page)
+}
+func (h *V2) Reorder(c *gin.Context) {
+	var req reorder
+	if !ValidateAllowedParams(c) || !middleware.DecodeStrictJSON(c, 16384, &req) {
+		return
+	}
+	if !req.Weights.Valid() || !handle.MatchString(req.ID) || req.Page < 0 || req.Page > 9999 {
+		bad(c)
+		return
+	}
+	dir := h.catalog(c)
+	if dir == nil {
+		return
+	}
+	h.read(c, h.owner(c), req.ID, dir, req.Weights, max(req.Page, 1))
+}
+
+const saveSession = `
+local evicted=redis.call('LRANGE',KEYS[2],9,-1)
+for _,key in ipairs(evicted) do redis.call('DEL',key) end
+redis.call('LTRIM',KEYS[2],0,8)
+redis.call('LPUSH',KEYS[2],KEYS[1])
+redis.call('EXPIRE',KEYS[2],900)
+redis.call('SET',KEYS[1],ARGV[1],'EX',900)
+if #KEYS==3 then redis.call('SET',KEYS[3],ARGV[2],'EX',900) end
+return 1`
+
+func (h *V2) Match(c *gin.Context) {
+	var req profile
+	if !ValidateAllowedParams(c) || !middleware.DecodeStrictJSON(c, 16384, &req) {
+		return
+	}
+	dir := h.catalog(c)
+	if dir == nil {
+		return
+	}
+	direction, ok := ValidateText(c, req.Direction, "direction", 200, true)
+	if !ok {
+		return
+	}
+	summary, ok := ValidateText(c, req.Summary, "summary", 4000, false)
+	if !ok {
+		return
+	}
+	text := strings.TrimSpace(direction + "\n" + summary)
+	p := req.Preferences
+	if req.Weights == nil {
+		req.Weights = r.Weights{"semantic": 55, "admission": 15, "activity": 10, "citations": 10, "school": 10}
+	}
+	w := req.Weights
+	if !w.Valid() || !dir.valid(req.Filters, req.Disciplines) || !distinct(append(slices.Clone(p.First), p.Other...), func(k string) bool { return dir.schools[k] != "" }) || !slices.Contains([]string{"", "phd", "master", "ms", "summer"}, p.Degree) || (p.Degree == "") != (p.Year == 0) || p.Year != 0 && (p.Year < 1900 || p.Year > 2200) || w["semantic"] > 0 && len(r.Terms(text)) == 0 {
+		bad(c)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
+	defer cancel()
+	owner := h.owner(c)
+	s := session{ID: opaque(), Release: dir.ID, Mode: "structured", Expires: time.Now().Add(15 * time.Minute).Unix()}
+	keys := []string{owner + s.ID, owner + "sessions"}
+	digest := ""
+	if k := c.GetHeader("Idempotency-Key"); k != "" {
+		if !idemKey.MatchString(k) {
+			bad(c)
+			return
+		}
+		raw, _ := json.Marshal(req)
+		digest = fmt.Sprintf("%x:", sha256.Sum256(raw))
+		key := owner + "idem:" + k
+		fresh, err := h.Redis.SetNX(ctx, key, digest+"pending", 15*time.Minute).Result()
+		if err != nil {
+			response.ServiceUnavailable(c, "session unavailable")
+			return
+		}
+		if !fresh {
+			prior, err := h.Redis.Get(ctx, key).Result()
+			id := strings.TrimPrefix(prior, digest)
+			if err != nil || !handle.MatchString(id) {
+				response.Conflict(c, "duplicate request, pending or failed")
+				return
+			}
+			h.read(c, owner, id, dir, w, 1)
+			return
+		}
+		keys = append(keys, key)
+	}
+	entries := dir.selectEntries(req.Filters, nil)
+	s.Filtered = len(entries)
+	if len(entries) > 20000 {
+		bad(c)
+		return
+	}
+	if w["semantic"] > 0 {
+		s.Mode = "keywords"
+	}
+	var hits map[string]float64
+	var done bool
+	var confirm func()
+	if len(entries) > 0 && w["semantic"] > 0 && h.AI != nil {
+		quota, charged, skip, aborted := h.Generation.acquireAIQuota(c, true)
+		if aborted {
+			return
+		}
+		defer func() {
+			if !done {
+				h.Generation.finishAIQuota(c, quota, charged, false)
+			}
+		}()
+		confirm = func() { setQuotaHeaders(c, quota) }
+		if !skip && charged {
+			ids := make([]string, len(entries))
+			for i, e := range entries {
+				ids[i] = e.ID
+			}
+			stage, stop := context.WithTimeout(ctx, 12*time.Second)
+			observed, err := h.AI.RecallV2(stage, dir.ID, text, ids)
+			stop()
+			if err == nil && len(observed) > 0 && len(observed) <= 100 {
+				valid := true
+				for key, x := range observed {
+					if !slices.Contains(ids, key) || x < 0 || x > 1 {
+						valid = false
+						break
+					}
+				}
+				if valid {
+					hits = observed
+					s.Mode = "semantic"
+				}
+			}
+
+		}
+	}
+	terms := r.Terms(text)
+	for _, e := range entries {
+		research := float64(r.Unknown)
+		switch s.Mode {
+		case "semantic":
+			var found bool
+			research, found = hits[e.ID]
+			if !found || evidence(e) == "" {
+				continue
+			}
+		case "keywords":
+			research = r.Keywords(e, terms)
+			if research <= 0 {
+				continue
+			}
+		}
+		s.Rows = append(s.Rows, candidate{ID: e.ID, Values: dir.scoring.Observe(e, p, research)})
+	}
+	if s.Mode == "keywords" {
+		slices.SortFunc(s.Rows, func(a, b candidate) int {
+			return cmp.Or(cmp.Compare(b.Values[0], a.Values[0]), cmp.Compare(a.ID, b.ID))
+		})
+	}
+	if s.Mode == "structured" {
+		sorted := rank(s.Rows, dir.scoring, w, s.Mode)
+		s.Rows = nil
+		for _, v := range sorted[:min(100, len(sorted))] {
+			s.Rows = append(s.Rows, v.candidate)
+		}
+	}
+	s.Rows = s.Rows[:min(len(s.Rows), 100)]
+	if s.Mode == "semantic" && len(s.Rows) > 0 {
+		evidenceMap := map[string]string{}
+		for _, v := range pageOf(rank(s.Rows, dir.scoring, w, s.Mode), 1, 5) {
+			evidenceMap[v.ID] = evidence(dir.ByID[v.ID])
+		}
+		stage, stop := context.WithTimeout(ctx, 9*time.Second)
+		reasons := h.AI.ExplainV2(stage, text, evidenceMap)
+		stop()
+		for i, v := range s.Rows {
+			if x := reasons[v.ID]; evidenceMap[v.ID] != "" && len([]rune(x)) <= 160 && !strings.ContainsAny(x, "<>\r\n") {
+				s.Rows[i].Reason = x
+			}
+		}
+	}
+	raw, err := json.Marshal(s)
+	if err != nil || len(raw) > 65536 || h.Redis.Eval(ctx, saveSession, keys, raw, digest+s.ID).Err() != nil {
+		response.ServiceUnavailable(c, "cannot save match")
+		return
+	}
+	done = s.Mode == "semantic" && len(s.Rows) > 0
+	if done {
+		confirm()
+	}
+	s.respond(c, dir, w, 1)
+}
