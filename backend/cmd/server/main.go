@@ -77,7 +77,11 @@ func run() error {
 	authStateStore := repository.NewRedisAuthStateStore(redisClient)
 	rateLimiter := repository.NewRedisRateLimiter(redisClient)
 	quotaStore := repository.NewRedisQuotaStore(redisClient)
-	queryCache := repository.NewRedisQueryCache(redisClient)
+	resultRedis := repository.ResultCache(redisClient, cfg.ResultRedis)
+	if resultRedis != redisClient {
+		defer resultRedis.Close()
+	}
+	queryCache := repository.NewRedisQueryCache(resultRedis)
 
 	jwtMgr, err := service.NewJWTManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL)
 	if err != nil {
@@ -113,7 +117,7 @@ func run() error {
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 		GenerationHandler:  generation,
-		V2:                 &handler.V2{Registry: registry, Source: generation.Releases, Redis: redisClient, Generation: generation, AI: retrieval, Production: cfg.AppEnv == "production"},
+		V2:                 &handler.V2{Registry: registry, Source: generation.Releases, Redis: resultRedis, Generation: generation, AI: retrieval, Production: cfg.AppEnv == "production"},
 		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc),
 	})
 

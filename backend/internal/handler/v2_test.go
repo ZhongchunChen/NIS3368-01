@@ -309,3 +309,29 @@ func TestReorderRejectsDisabledDiscipline(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestResultStoreFailureDoesNotStartAI(t *testing.T) {
+	h := fixtureV2()
+	ai := &testRetrieval{}
+	h.AI = ai
+	h.Redis = redis.NewClient(&redis.Options{Addr: "unused:0"})
+	h.Redis.Close()
+	g := gin.New()
+	g.POST("/matches", h.Match)
+	g.GET("/advisors", h.Advisors)
+	for _, key := range []string{"", "some-test-key"} {
+		req := httptest.NewRequest("POST", "/matches", strings.NewReader(`{"direction":"robotics"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, req)
+		if w.Code != 503 || ai.calls != 0 {
+			t.Fatal(w.Code, ai.calls)
+		}
+	}
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, httptest.NewRequest("GET", "/advisors", nil))
+	if w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+}

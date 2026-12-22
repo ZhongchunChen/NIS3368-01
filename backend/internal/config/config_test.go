@@ -319,3 +319,20 @@ func TestV2DisciplineAllowlist(t *testing.T) {
 		t.Fatal("empty list accepted")
 	}
 }
+
+func TestResultCacheConfig(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:6379", "missing-port", "cache:0", "cache:65536"} {
+		if _, err := LoadFromEnv(mapLookup(map[string]string{"RESULT_REDIS_ADDR": addr})); err == nil {
+			t.Error(addr)
+		}
+	}
+	for _, env := range []map[string]string{{"RESULT_REDIS_PASSWORD": "orphan"}, {"APP_ENV": "production", "RESULT_REDIS_ADDR": "secondary:6379", "RESULT_REDIS_PASSWORD": "change-me"}} {
+		if _, err := LoadFromEnv(mapLookup(env)); err == nil || !strings.Contains(err.Error(), "RESULT_REDIS_PASSWORD") {
+			t.Error(err)
+		}
+	}
+	cfg, err := LoadFromEnv(mapLookup(map[string]string{"RESULT_REDIS_ADDR": "secondary:6379", "RESULT_REDIS_PASSWORD": "test-only"}))
+	if err != nil || cfg.ResultRedis.Addr != "secondary:6379" || cfg.ResultRedis.Password != "test-only" || cfg.Redis.Password == "test-only" {
+		t.Fatal(err)
+	}
+}

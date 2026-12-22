@@ -23,6 +23,7 @@ const (
 
 // Config holds all runtime configuration for the backend service.
 type Config struct {
+	ResultRedis                       RedisConfig
 	AppEnv                            string
 	DisableWorkspace, DisableMatching bool
 	V2Disciplines                     []string
@@ -303,7 +304,22 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 	if len(disciplines) == 0 {
 		return Config{}, errors.New("V2_DISCIPLINES requires at least one discipline")
 	}
+	resultAddr := getStr("RESULT_REDIS_ADDR", "")
+	resultPassword := getStr("RESULT_REDIS_PASSWORD", "")
+	if resultAddr != "" {
+		host, port, err := net.SplitHostPort(resultAddr)
+		n, portError := strconv.Atoi(port)
+		if err != nil || host == "" || portError != nil || n < 1 || n > 65535 || resultAddr == redisAddr {
+			return Config{}, errors.New("RESULT_REDIS_ADDR must identify a separate host:port")
+		}
+		if appEnv == "production" && isInsecureSecretPlaceholder(resultPassword) {
+			return Config{}, errors.New("RESULT_REDIS_PASSWORD required for separate result cache")
+		}
+	} else if resultPassword != "" {
+		return Config{}, errors.New("RESULT_REDIS_PASSWORD requires RESULT_REDIS_ADDR")
+	}
 	cfg := Config{
+		ResultRedis:      RedisConfig{Addr: resultAddr, Password: resultPassword},
 		AppEnv:           appEnv,
 		DisableWorkspace: !workspace,
 		DisableMatching:  !matching,

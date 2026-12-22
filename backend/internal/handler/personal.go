@@ -344,6 +344,11 @@ func (h *V2) Match(c *gin.Context) {
 	var done bool
 	var confirm func()
 	if len(entries) > 0 && w["semantic"] > 0 && h.AI != nil {
+		// SetNX already probed the session store for callers with an idempotency key.
+		if digest == "" && h.Redis.Ping(ctx).Err() != nil {
+			response.ServiceUnavailable(c, "session unavailable")
+			return
+		}
 		quota, charged, skip, aborted := h.Generation.acquireAIQuota(c, true)
 		if aborted {
 			return

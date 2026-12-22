@@ -123,6 +123,8 @@ services:
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis-password}
       REDIS_DB: ${REDIS_DB:-0}
+      RESULT_REDIS_ADDR: ${RESULT_REDIS_ADDR:-}
+      RESULT_REDIS_PASSWORD: ${RESULT_REDIS_PASSWORD:-}
       JWT_SECRET: ${JWT_SECRET:-dev-insecure-jwt-secret-change-me}
       JWT_ISSUER: ${JWT_ISSUER:-jiaoliu-backend}
       JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-120}

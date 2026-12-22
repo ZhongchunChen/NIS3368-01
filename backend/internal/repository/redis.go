@@ -55,6 +55,20 @@ redis.call("SET", key, payload, "PX", ttlMs)
 return 1
 `)
 
+// ResultCache returns the existing client when no separate instance is configured.
+// The optional instance connects lazily. Its outage must not block authentication
+// or redirect private result writes into the security state store.
+func ResultCache(primary *redis.Client, cfg config.RedisConfig) *redis.Client {
+	if cfg.Addr == "" {
+		return primary
+	}
+	return redis.NewClient(&redis.Options{
+		Addr: cfg.Addr, Password: cfg.Password, DB: cfg.DB, PoolSize: redisPoolSize,
+		DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second,
+		MaxRetries: -1, DialerRetries: 1,
+	})
+}
+
 // OpenRedis initializes a go-redis/v9 client and verifies connectivity with Ping.
 func OpenRedis(ctx context.Context, cfg config.RedisConfig, log *zap.Logger) (*redis.Client, error) {
 	client := redis.NewClient(&redis.Options{
