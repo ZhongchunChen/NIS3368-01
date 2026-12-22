@@ -46,6 +46,14 @@ def project(profile, school, works, years):
         if not multi or work["kind"] == "published":
             counts[work["year"]] += 1
     advisor = public_profile(profile, school, works, *years)
+    # A named intake term is usable. Academic cycles and undated guidance
+    # deliberately remain outside entry-year scoring.
+    notices = (profile.get("admissions") or {}).get("verified_notices", [])
+    for notice, original in zip(advisor["admissions"], (n for n in notices if type(n.get("year")) is int)):
+        if (not notice["yearBasis"] and original.get("method") == "dated_first_party_statement"
+                and re.fullmatch(r"(Fall|Spring|Summer|Winter|Intake) " + str(notice["year"]),
+                                 original.get("term_label") or "", re.I)):
+            notice["yearBasis"] = "entry"
     for p, work in zip(advisor["papers"], sorted(works, key=lambda x: (-x["year"], x["work_id"]))):
         p["workId"] = work["work_id"]
     text = advisor.pop("searchEvidence")

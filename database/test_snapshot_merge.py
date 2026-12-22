@@ -90,6 +90,21 @@ class SnapshotMergeTest(unittest.TestCase):
         self.assertEqual(self.query("SELECT COUNT(*) FROM faculty_research_evidence"), "3")
         self.assertEqual(self.query("SELECT COUNT(*) FROM faculty_admission_notices"), "3")
 
+    def test_release_activation_and_rollback(self):
+        from database.releases import encode, activate
+        day = "2035-01-01"
+        self.merge(self.snapshot(day))
+        for revision in ("a", "b"):
+            key = revision * 32
+            checksum, blob = encode({"records": ["work:old"] if revision == "a" else []})
+            self.query(f"INSERT INTO data_releases (release_id,snapshot_date,batch_revision,ranking_version,"
+                       f"index_collection,projection_checksum,projection) VALUES "
+                       f"('{key}','{day}','{revision}','cs-v2.0','jl_{key}','{checksum}',X'{blob.hex()}')")
+            self.assertEqual(self.query(activate(key)), key)
+        self.assertEqual(self.query(activate("c" * 32)), "b" * 32)
+        self.assertEqual(self.query(activate("a" * 32)), "a" * 32)
+        self.assertEqual(self.query("SELECT count(*) FROM data_releases"), "2")
+
     def merge(self, snapshot):
         import_to_mysql(self.command, self.database, snapshot, initialize_schema=False)
 
