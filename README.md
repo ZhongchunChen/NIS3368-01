@@ -35,6 +35,7 @@
 | `database/` | MySQL 8.4 权威建表脚本 `schema.sql`、快照校验导入工具 `init_mysql.py`、本地 Mock 测试数据 | [database/README.md](database/README.md) |
 | `nginx/` | Nginx 同源网关配置（`S11` 安全响应头、`S12` 静态资源白名单、防伪造 `X-Forwarded-For`） | [nginx/nginx.conf](nginx/nginx.conf) |
 | `data_update/` | 30 校公开数据采集、发布校验和每日 23:59 MySQL 更新 | [采集与定时更新](data_update/README.md) |
+| `data_update/math_pilot/` | 五校数学项目、导师名录和分研究方向的论文统计，含质检与 MySQL 定时入库 | [数学数据试点](data_update/math_pilot/README.md) |
 | `compose.yaml` | 生产/集成全栈 Docker Compose 编排（Nginx + Go + AI + MySQL + Redis） | [backend/docs/verification.md](backend/docs/verification.md) |
 | `.env.example` | 环境变量配置模板（包含 Chat 与 Embedding 解耦配置及生产密钥校验说明） | [.env.example](.env.example) |
 

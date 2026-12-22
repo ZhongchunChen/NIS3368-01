@@ -1,0 +1,142 @@
+{
+  "schools": {
+    "mit": {"name": "Massachusetts Institute of Technology", "ror": "https://ror.org/042nb2s44", "openalex": "I63966007"},
+    "princeton": {"name": "Princeton University", "ror": "https://ror.org/00hx57361", "openalex": "I20089843"},
+    "berkeley": {"name": "University of California, Berkeley", "ror": "https://ror.org/01an7q238", "openalex": "I95457486"},
+    "brown": {"name": "Brown University", "ror": "https://ror.org/05gq02987", "openalex": "I27804330"},
+    "uw": {"name": "University of Washington (Seattle)", "ror": "https://ror.org/00cvxb145", "openalex": "I201448701"}
+  },
+  "profile_aliases": {
+    "https://www.pacm.princeton.edu/people/yakov-sinai-professor-emeritus": "https://www.math.princeton.edu/people/yakov-sinai",
+    "https://www.pacm.princeton.edu/people/ramon-van-handel": "https://www.math.princeton.edu/people/ramon-van-handel-0",
+    "https://appliedmath.brown.edu/people/walter-strauss": "https://www.math.brown.edu/wstrauss/"
+  },
+  "departments": {
+    "mit-math": {
+      "school": "mit", "roster_parser": "mit", "roster": "https://math.mit.edu/directory/faculty/?show=detail",
+      "pages": {
+        "admissions": "https://math.mit.edu/academics/grad/phd/admission/",
+        "graduate_office": "https://oge.mit.edu/programs/mathematics/",
+        "degree": "https://math.mit.edu/academics/grad/phd/",
+        "advising": "https://math.mit.edu/academics/grad/phd/timeline/",
+        "funding": "https://math.mit.edu/academics/grad/phd/financial/"
+      },
+      "programs": [
+        {"key": "mit-pure-phd", "name": "Pure Mathematics", "degree": "PhD/ScD", "track": "pure", "deadline_rule": "mit"},
+        {"key": "mit-applied-phd", "name": "Applied Mathematics", "degree": "PhD/ScD", "track": "applied", "deadline_rule": "mit"}
+      ]
+    },
+    "princeton-math": {
+      "school": "princeton", "roster_parser": "princeton", "roster": "https://www.math.princeton.edu/people",
+      "research": "https://www.math.princeton.edu/graduate/faculty-research",
+      "pages": {
+        "admissions": "https://www.math.princeton.edu/graduate/admissions",
+        "cycle": "https://gradschool.princeton.edu/academics/degrees-requirements/fields-study/mathematics",
+        "degree": "https://www.math.princeton.edu/graduate/requirements",
+        "funding": "https://www.math.princeton.edu/graduate/financial-support"
+      },
+      "programs": [
+        {"key": "princeton-math-phd", "name": "Mathematics", "degree": "PhD", "track": "pure", "deadline_rule": "princeton",
+         "reviewed_deadline": {"date": "2026-12-15", "entry_year": 2027, "time": "23:59", "timezone": "America/New_York",
+          "observed_at": "2026-12-22", "source_url": "https://gradschool.princeton.edu/academics/degrees-requirements/fields-study/mathematics"},
+         "reviewed_evidence": [
+           {"kind": "tests", "scope": "cycle", "heading": "Fall 2027 application", "evidence": "The general GRE and Mathematics Subject GRE are both optional.", "observed_at": "2026-12-22", "source_url": "https://gradschool.princeton.edu/academics/degrees-requirements/fields-study/mathematics"},
+           {"kind": "advisor_selection", "scope": "cycle", "heading": "Selection of a Research Adviser", "evidence": "Students are expected to select their thesis adviser after passing the general exam.", "observed_at": "2026-12-22", "source_url": "https://gradschool.princeton.edu/academics/degrees-requirements/fields-study/mathematics"}
+         ]}
+      ]
+    },
+    "princeton-pacm": {
+      "school": "princeton", "roster_parser": "pacm", "roster": "https://www.pacm.princeton.edu/directory/all-faculty/list",
+      "core_roster": "https://www.pacm.princeton.edu/directory/5/list",
+      "research_pdf": "https://www.pacm.princeton.edu/sites/default/files/2026-05/Faculty%20Research%20Interests_2026.pdf",
+      "pages": {
+        "admissions": "https://www.pacm.princeton.edu/graduate/graduate-training-opportunities",
+        "cycle": "https://gradschool.princeton.edu/academics/degrees-requirements/fields-study/applied-and-computational-math",
+        "degree": "https://www.pacm.princeton.edu/graduate",
+        "handbook_2025_26": "https://www.pacm.princeton.edu/sites/default/files/2025-07/PACM%20Graduate%20Student%20Guidelines%202025-26.pdf",
+        "funding_policy": "https://gradschool.princeton.edu/student-experience/student-support-overview"
+      },
+      "programs": [
+        {"key": "princeton-pacm-phd", "name": "Applied and Computational Mathematics (PACM)", "degree": "PhD", "track": "applied", "deadline_rule": "pacm",
+         "reviewed_deadline": {"date": "2026-12-15", "entry_year": 2027, "time": "23:59", "timezone": "America/New_York",
+          "observed_at": "2026-12-22", "source_url": "https://gradschool.princeton.edu/academics/degrees-requirements/fields-study/applied-and-computational-math"},
+         "reviewed_evidence": [
+           {"kind": "tests", "scope": "cycle", "heading": "Fall 2027 application", "evidence": "The general GRE is required. A Mathematics, Physics, or related Subject GRE is optional.", "observed_at": "2026-12-22", "source_url": "https://gradschool.princeton.edu/academics/degrees-requirements/fields-study/applied-and-computational-math"},
+           {"kind": "advisor_selection", "scope": "cycle", "heading": "Pre-generals requirements", "evidence": "The director of graduate studies consults the student and appoints advisers for the selected topics.", "observed_at": "2026-12-22", "source_url": "https://gradschool.princeton.edu/academics/degrees-requirements/fields-study/applied-and-computational-math"},
+           {"kind": "funding", "scope": "funding_policy", "heading": "University-wide doctoral policy", "evidence": "Princeton supports degree-seeking Ph.D. students financially during regular enrollment.", "observed_at": "2026-12-22", "source_url": "https://gradschool.princeton.edu/student-experience/student-support-overview"}
+         ]}
+      ]
+    },
+    "berkeley-math": {
+      "school": "berkeley", "roster_parser": "berkeley", "roster": "https://math.berkeley.edu/people/faculty",
+      "pages": {
+        "admissions": "https://math.berkeley.edu/graduate/admissions",
+        "funding": "https://math.berkeley.edu/graduate/funding",
+        "degree": "https://math.berkeley.edu/sites/default/files/graduate_student_handbook_revised_march_2026.pdf"
+      },
+      "programs": [
+        {"key": "berkeley-math-phd", "name": "Mathematics", "degree": "PhD", "track": "pure", "deadline_rule": "berkeley"},
+        {"key": "berkeley-applied-phd", "name": "Applied Mathematics", "degree": "PhD", "track": "applied", "deadline_rule": "berkeley"}
+      ]
+    },
+    "brown-math": {
+      "school": "brown", "roster_parser": "brown_math", "roster": "https://mathematics.brown.edu/dsf_people",
+      "research": ["https://mathematics.brown.edu/research/algebra", "https://mathematics.brown.edu/research/analysis", "https://mathematics.brown.edu/research/geometry-and-topology"],
+      "pages": {
+        "admissions": "https://mathematics.brown.edu/graduate/graduate-program-admission",
+        "portal": "https://apply.graduateschool.brown.edu/portal/program_explorer",
+        "degree": "https://mathematics.brown.edu/graduate/phd-program-description"
+      },
+      "programs": [
+        {"key": "brown-math-phd", "name": "Mathematics", "degree": "PhD", "track": "pure", "deadline_rule": "brown_math"}
+      ]
+    },
+    "brown-applied": {
+      "school": "brown", "roster_parser": "brown", "roster": "https://appliedmath.brown.edu/people/faculty",
+      "research": "https://appliedmath.brown.edu/research/research-areas",
+      "pages": {
+        "admissions": "https://appliedmath.brown.edu/academics/graduate-program/prospective-phd-students",
+        "portal": "https://apply.graduateschool.brown.edu/portal/program_explorer",
+        "degree": "https://appliedmath.brown.edu/graduate",
+        "masters_scope": "https://appliedmath.brown.edu/academics/graduate-program/prospective-masters-students",
+        "handbook": "https://appliedmath.brown.edu/sites/default/files/Applied%20Mathematics%20Graduate%20Handbook_2026-27.pdf"
+      },
+      "programs": [
+        {"key": "brown-applied-phd", "name": "Applied Mathematics", "degree": "PhD", "track": "applied", "deadline_rule": "brown_applied"}
+      ]
+    },
+    "uw-math": {
+      "school": "uw", "roster_parser": "uw_math", "roster": "https://math.washington.edu/people/faculty",
+      "research": "https://math.washington.edu/research-fields",
+      "pages": {
+        "admissions": "https://math.washington.edu/graduate-admissions",
+        "phd_degree": "https://math.washington.edu/phd-degree-requirements",
+        "advising": "https://math.washington.edu/handbook-instructors-and-advisors-first-year-students",
+        "ms_degree": "https://math.washington.edu/masters-degree-requirements"
+      },
+      "programs": [
+        {"key": "uw-math-phd", "name": "Mathematics", "degree": "PhD", "track": "pure", "deadline_rule": "uw_math_phd"},
+        {"key": "uw-math-ms", "name": "Mathematics", "degree": "MS", "track": "pure", "deadline_rule": "uw_math_ms"}
+      ]
+    },
+    "uw-applied": {
+      "school": "uw", "roster_parser": "uw_applied", "roster": "https://amath.washington.edu/people/faculty",
+      "pages": {
+        "admissions": "https://amath.washington.edu/graduate-admissions",
+        "funding_campus": "https://amath.washington.edu/funding-and-financial-support",
+        "phd_degree": "https://amath.washington.edu/phd",
+        "ms_degree": "https://amath.washington.edu/masters-programs",
+        "programs": "https://amath.washington.edu/graduate-programs"
+      },
+      "programs": [
+        {"key": "uw-applied-phd", "name": "Applied Mathematics", "degree": "PhD", "track": "applied", "deadline_rule": "uw_applied_phd"},
+        {"key": "uw-applied-ms", "name": "Applied Mathematics", "degree": "MS", "track": "applied", "deadline_rule": "uw_applied_ms",
+         "specific_page": "https://amath.washington.edu/master-science-applied-mathematics-campus"},
+        {"key": "uw-acm-ms-campus", "name": "Applied and Computational Mathematics", "degree": "MS", "track": "applied", "deadline_rule": "uw_applied_ms",
+         "specific_page": "https://amath.washington.edu/master-science-applied-and-computational-mathematics-campus"},
+        {"key": "uw-acm-ms-online", "name": "Applied and Computational Mathematics", "degree": "MS", "track": "applied", "delivery": "online", "deadline_rule": "uw_online",
+         "specific_page": "https://amath.washington.edu/master-science-applied-and-computational-mathematics-online"}
+      ]
+    }
+  }
+}
