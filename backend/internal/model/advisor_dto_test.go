@@ -244,3 +244,11 @@ func TestJSONRaw_ScanAndValue(t *testing.T) {
 		t.Fatalf("Value() after nil Scan = (%v, %v), want (nil, nil)", v, err)
 	}
 }
+
+func TestMultiSourceCount(t *testing.T) {
+	pubs := []Publication{{DBLPKey: "work:a", Kind: "preprint"}, {DBLPKey: "work:b", Kind: "published"}, {DBLPKey: "work:c", Kind: "other"}}
+	got := BuildAdvisorDTO(Faculty{}, "Test", nil, nil, pubs)
+	if *got.Publications != 1 || len(got.Papers) != 3 || got.Papers[0].Kind != "preprint" {
+		t.Fatal(got)
+	}
+}

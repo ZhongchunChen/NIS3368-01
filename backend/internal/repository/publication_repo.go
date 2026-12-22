@@ -217,7 +217,7 @@ func (r *PublicationRepository) ListFacultyForRanking(ctx context.Context, snaps
 		Select(
 			"fp.faculty_id, "+
 				"COUNT(DISTINCT fp.dblp_key) AS total_snapshot_pubs, "+
-				"COUNT(DISTINCT CASE WHEN p.publication_year BETWEEN ? AND ? THEN fp.dblp_key ELSE NULL END) AS period_pubs",
+				"COUNT(DISTINCT CASE WHEN COALESCE(fp.source_metadata->>'$.kind','published')='published' AND COALESCE(JSON_VALUE(fp.source_metadata,'$.year' RETURNING UNSIGNED),p.publication_year) BETWEEN ? AND ? THEN fp.dblp_key ELSE NULL END) AS period_pubs",
 			periodFrom, periodTo,
 		).
 		Joins("JOIN publications AS p ON p.snapshot_date = fp.snapshot_date AND p.dblp_key = fp.dblp_key").

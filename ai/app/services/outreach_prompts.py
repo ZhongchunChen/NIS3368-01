@@ -22,7 +22,7 @@ Subject pattern: [intended start term] PhD inquiry — <research_topic>
 Structure:
 1. Salutation: Dear <advisor_title> <advisor_surname>,
 2. Brief intro with placeholders [Your name], [current role], [your institution], [target program], [intended start term].
-3. Connect a specific verified topic or DBLP paper title of the advisor to the applicant's experience.
+3. Connect a specific verified topic or attributed paper title of the advisor to the applicant's experience.
 4. End with one clear question asking about PhD openings for [intended start term].
 5. Sign off with Best regards, [Your name].""",
     TEMPLATE_ADVERTISED_PROJECT: """Template: advertised_project (Inquiry about an advertised project — UBC/Cambridge style)
@@ -85,7 +85,7 @@ Return STRICT JSON with exactly these fields:
 Mandatory rules (docs/frontend/outreach_templates.md):
 - Write in clear, concise, professional English plain text (no HTML, no Markdown).
 - Keep subject strictly single-line (no line breaks).
-- Ground all advisor references strictly in the verified topics and DBLP paper titles provided; never invent papers, funding, or admission status.
+- Ground all advisor references strictly in the verified topics and attributed paper titles provided; label preprints explicitly and never assume peer review or publication for other or legacy records; never invent papers, funding, or admission status.
 - {salutation_rule}
 - Never guess the applicant's target program, name, role, institution, or start term; keep explicit placeholders such as [target program], [Your name], [intended start term] and list them in missing_fields.
 - {cv_rule}
@@ -96,7 +96,7 @@ Mandatory rules (docs/frontend/outreach_templates.md):
 
     redacted_experience = redact_pii(experience).text.strip()
     papers_text = (
-        "\n".join(f"- {p.title} ({p.venue}, {p.year})" for p in ctx.papers[:8])
+        "\n".join(f"- [{p.kind}] {p.title} ({p.venue}, {p.year})" for p in ctx.papers[:8])
         if ctx.papers
         else "None listed"
     )
@@ -107,7 +107,7 @@ Mandatory rules (docs/frontend/outreach_templates.md):
         f"School: {ctx.school_name_en}\n"
         f"Verified topics: {', '.join(ctx.topics[:12]) or 'Not listed'}\n"
         f"Research statements: {' '.join(ctx.statements[:2])[:1000] or 'Not listed'}\n"
-        f"Verified DBLP papers:\n{papers_text}"
+        f"Verified papers:\n{papers_text}"
     )
 
     user_prompt = (

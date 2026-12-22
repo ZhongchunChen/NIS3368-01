@@ -176,7 +176,7 @@ func (r *FacultyRepository) ListFaculty(ctx context.Context, filter FacultyFilte
 		query = query.Order("f.scholar_total_citations IS NULL ASC, f.scholar_total_citations DESC, f.name ASC, f.faculty_id ASC")
 	case "publications":
 		pubCountSubquery := r.db.Table("faculty_publications").
-			Select("faculty_id, COUNT(DISTINCT dblp_key) AS pub_cnt").
+			Select("faculty_id, COUNT(DISTINCT CASE WHEN COALESCE(source_metadata->>'$.kind','published')='published' THEN dblp_key END) AS pub_cnt").
 			Where("snapshot_date = ?", dateStr).
 			Group("faculty_id")
 		query = query.
@@ -254,7 +254,7 @@ func (r *FacultyRepository) HydrateFaculty(ctx context.Context, snapshotDate tim
 	var joinedPubs []joinedPublication
 	if err := r.db.WithContext(ctx).
 		Table("faculty_publications AS fp").
-		Select("fp.faculty_id, p.snapshot_date, p.dblp_key, p.publication_year, p.title, p.venue, p.url").
+		Select("fp.faculty_id, p.snapshot_date, p.dblp_key, COALESCE(JSON_VALUE(fp.source_metadata,'$.year' RETURNING UNSIGNED),p.publication_year) AS publication_year, COALESCE(fp.source_metadata->>'$.title',p.title) AS title, COALESCE(fp.source_metadata->>'$.venue',p.venue) AS venue, IF(fp.source_metadata IS NULL,p.url,JSON_VALUE(fp.source_metadata,'$.url' RETURNING CHAR(2048))) AS url, COALESCE(fp.source_metadata->>'$.kind','') AS work_kind").
 		Joins("JOIN publications AS p ON p.snapshot_date = fp.snapshot_date AND p.dblp_key = fp.dblp_key").
 		Where("fp.snapshot_date = ? AND fp.faculty_id IN ?", dateStr, facultyIDs).
 		Order("fp.faculty_id ASC, p.publication_year DESC, p.dblp_key ASC").

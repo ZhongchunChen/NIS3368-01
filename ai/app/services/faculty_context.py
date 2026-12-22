@@ -41,7 +41,7 @@ def extract_surname(name: str) -> str:
 
 
 class FacultyContextLoader:
-    """Loads verified read-only advisor metadata and DBLP titles from MySQL."""
+    """Loads verified read-only advisor metadata and attributed titles from MySQL."""
 
     def __init__(self, repo: FacultyReadRepository) -> None:
         self._repo = repo

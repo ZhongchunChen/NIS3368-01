@@ -4,6 +4,7 @@ import "time"
 
 // Publication maps to the `publications` table in database/schema.sql.
 type Publication struct {
+	Kind            string    `gorm:"column:work_kind;->;-:migration"`
 	SnapshotDate    time.Time `gorm:"column:snapshot_date;type:date;primaryKey"`
 	DBLPKey         string    `gorm:"column:dblp_key;type:varchar(255);primaryKey"`
 	PublicationYear uint16    `gorm:"column:publication_year;not null"`

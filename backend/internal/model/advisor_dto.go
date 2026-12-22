@@ -61,9 +61,11 @@ var AcademicFieldAliases = map[string][]string{
 
 // AdvisorPaperDTO represents a recent paper entry inside AdvisorDTO.
 type AdvisorPaperDTO struct {
-	Title string  `json:"title"`
-	Year  int     `json:"year"`
-	URL   *string `json:"url"`
+	Kind   string  `json:"kind,omitempty"`
+	WorkID string  `json:"workId,omitempty"`
+	Title  string  `json:"title"`
+	Year   int     `json:"year"`
+	URL    *string `json:"url"`
 }
 
 // AdvisorAdmissionDTO represents a verified admission notice inside AdvisorDTO.
@@ -285,7 +287,12 @@ func BuildAdvisorDTO(
 
 	var pubCount *int
 	if len(dedupPubs) > 0 || f.DBLPIndexedTotal != nil {
-		c := len(dedupPubs)
+		c := 0
+		for _, p := range dedupPubs {
+			if p.Kind == "" || p.Kind == "published" {
+				c++
+			}
+		}
 		pubCount = &c
 	}
 
@@ -297,9 +304,9 @@ func BuildAdvisorDTO(
 	for i := 0; i < recentLimit; i++ {
 		p := dedupPubs[i]
 		papers = append(papers, AdvisorPaperDTO{
-			Title: CleanText(p.Title, 512),
-			Year:  int(p.PublicationYear),
-			URL:   SanitizeHTTPSURL(p.URL),
+			Kind: p.Kind, WorkID: p.DBLPKey, Title: CleanText(p.Title, 512),
+			Year: int(p.PublicationYear),
+			URL:  SanitizeHTTPSURL(p.URL),
 		})
 	}
 
