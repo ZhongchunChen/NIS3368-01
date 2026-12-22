@@ -56,7 +56,7 @@ func TestV2Catalog(t *testing.T) {
 
 type testRetrieval struct{ calls int }
 
-func (m *testRetrieval) RecallV2(ctx context.Context, release, text string, ids []string) (map[string]float64, error) {
+func (m *testRetrieval) RecallV2(ctx context.Context, release, text string, ids []string, requestID string) (map[string]float64, error) {
 	m.calls++
 	if text == "bad" {
 		return map[string]float64{"outside": 1}, nil
@@ -64,7 +64,7 @@ func (m *testRetrieval) RecallV2(ctx context.Context, release, text string, ids 
 	return map[string]float64{"cs__a": .9, "cs__b": .6}, nil
 }
 
-func (m *testRetrieval) ExplainV2(context.Context, string, map[string]string) map[string]string {
+func (m *testRetrieval) ExplainV2(context.Context, string, map[string]string, string) map[string]string {
 	return map[string]string{"cs__a": "fit", "cs__b": "<script>"}
 }
 
@@ -249,5 +249,18 @@ func TestStructuredEvaluationCounts(t *testing.T) {
 	stats := res.Data
 	if stats.EvaluatedTotal != 122 || stats.FilteredTotal != 122 || stats.CandidateCount != 100 || stats.Total != 100 || len(stats.Items) != 30 {
 		t.Fatalf("unexpected totals %d %d %d %d %d", stats.EvaluatedTotal, stats.FilteredTotal, stats.CandidateCount, stats.Total, len(stats.Items))
+	}
+}
+
+func TestExplanationBudget(t *testing.T) {
+	for _, tc := range []struct {
+		timeout time.Duration
+		want    bool
+	}{{time.Second, false}, {5 * time.Second, true}} {
+		ctx, cancel := context.WithTimeout(context.Background(), tc.timeout)
+		if explanationFits(ctx) != tc.want {
+			t.Errorf("budget %v", tc.timeout)
+		}
+		cancel()
 	}
 }

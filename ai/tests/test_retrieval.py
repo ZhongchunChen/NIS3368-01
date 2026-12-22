@@ -43,8 +43,9 @@ def test_recall_and_explanation_contract(monkeypatch):
                 dict(id="cs__z", quote="robotics", text="robotics match"),
             ]}))
 
-    cfg = SimpleNamespace(chroma_persist_dir="/unused", llm_embedding_model="fake")
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=cfg)))
+    from app.config import load_settings
+    cfg = load_settings({"CHROMA_PERSIST_DIR": "/unused", "EMBEDDING_MODEL": "fake"})
+    request = SimpleNamespace(state=SimpleNamespace(ai_deadline=None), app=SimpleNamespace(state=SimpleNamespace(settings=cfg)))
     monkeypatch.setattr(retrieval, "_client", lambda cfg: Model())
     db = SimpleNamespace(get_collection=lambda name: Collection())
     monkeypatch.setitem(sys.modules, "chromadb", SimpleNamespace(PersistentClient=lambda path: db))
@@ -98,6 +99,8 @@ def test_persistent_release(tmp_path, monkeypatch):
         payload = dict(ids=["cs__art", "cs__math"], release=key, text="robotics")
         assert client.post(url, json=payload).status_code == 401
         headers = {"X-Internal-Token": cfg.internal_api_token}
+        for budget, code in [("1", 504), ("bad", 400), ("60001", 400)]:
+            assert client.post(url, json=payload, headers={**headers, "X-AI-Budget-Ms": budget}).status_code == code
         resp = client.post(url, json=payload, headers=headers)
         assert resp.status_code == 200, resp.text
         assert resp.json()["data"]["hits"] == pytest.approx({"cs__art": .8, "cs__math": 0.})
@@ -117,9 +120,32 @@ def test_draft_uses_only_projection(monkeypatch):
             return validator(json.dumps(dict(subject="Inquiry", body="Hello", template_id="first_contact")))
 
     monkeypatch.setattr(release_drafts, "OpenAICompatibleLLMClient", lambda *a, **kw: Chat())
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=load_settings({}))))
+    request = SimpleNamespace(state=SimpleNamespace(ai_deadline=None), app=SimpleNamespace(state=SimpleNamespace(settings=load_settings({}))))
     data = ReleasedDraft(snapshot_date="2026-12-07", advisor_id="alice", experience="private@example.org",
                          profile=dict(release="a"*32, name="Alice Lee", title="Professor", school="Example",
                                       research="robotics private@example.org", works=[
                                           dict(kind="preprint", year=2026, title="Verified title")]))
     assert release_drafts.released_draft(data, request)["data"]["advisor_id"] == "alice"
+
+
+def test_budget_stops_followup_blocks(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.services import request_budget
+    from app.config import load_settings
+
+    clock = [0.]
+    monkeypatch.setattr(request_budget, "monotonic", lambda: clock[0])
+    request = SimpleNamespace(state=SimpleNamespace(ai_deadline=3.5),
+                              app=SimpleNamespace(state=SimpleNamespace(settings=load_settings({}))))
+    assert request_budget.bounded_settings(request).llm_timeout_seconds == 3
+
+    class Collection:
+        def query(self, **kwargs):
+            assert clock[0] == 0
+            clock[0] += 4
+            return {"ids": [["a"]], "distances": [[.3]]}
+
+    with pytest.raises(HTTPException) as error:
+        scoped(Collection(), ["a", "b"], [1], 1, deadline=3.5)
+    assert error.value.status_code == 504

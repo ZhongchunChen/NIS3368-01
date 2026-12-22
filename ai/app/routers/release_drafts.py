@@ -1,10 +1,9 @@
 """Generate only from the immutable evidence passed by the authenticated backend."""
 
-from dataclasses import replace
-
 from fastapi import APIRouter, HTTPException, Request
 
 from app.schemas import DraftResponse, ReleasedDraft
+from app.services.request_budget import bounded_settings
 from app.services.draft_pipeline import OutreachDraftService
 from app.services.faculty_context import AdvisorContext, extract_surname, extract_verified_salutation_title
 from app.services.faculty_repo import PaperRef
@@ -24,9 +23,7 @@ def released_draft(payload: ReleasedDraft, request: Request):
         school_name_en=p.school, topics=(), statements=(p.research,),
         papers=tuple(PaperRef("", w.title, w.year, "", w.kind) for w in p.works),
     )
-    cfg = request.app.state.settings
-    client = OpenAICompatibleLLMClient(replace(cfg, llm_timeout_seconds=min(cfg.llm_timeout_seconds, 7)),
-                                       max_retries=0)
+    client = OpenAICompatibleLLMClient(bounded_settings(request), max_retries=0)
     service = OutreachDraftService(context_loader=None, llm_client=client)
     try:
         result = service.generate_from_context(

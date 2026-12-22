@@ -293,3 +293,15 @@ func TestWorkspaceSwitches(t *testing.T) {
 		}
 	}
 }
+
+func TestAILimit(t *testing.T) {
+	for _, invalid := range []string{"0", "129", "bad"} {
+		if _, err := LoadFromEnv(mapLookup(map[string]string{"AI_MAX_IN_FLIGHT": invalid})); err == nil {
+			t.Fatal(invalid)
+		}
+	}
+	cfg, err := LoadFromEnv(mapLookup(map[string]string{"AI_MAX_IN_FLIGHT": "3"}))
+	if err != nil || cfg.AI.MaxInFlight != 3 {
+		t.Fatal(err, cfg.AI.MaxInFlight)
+	}
+}

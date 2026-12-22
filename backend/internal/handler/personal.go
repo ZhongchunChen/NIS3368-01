@@ -205,7 +205,15 @@ redis.call('SET',KEYS[1],ARGV[1],'EX',900)
 if #KEYS==3 then redis.call('SET',KEYS[3],ARGV[2],'EX',900) end
 return 1`
 
+func explanationFits(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) > 2*time.Second
+}
+
 func (h *V2) Match(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
+	defer cancel()
+	c.Request = c.Request.WithContext(ctx)
 	var req profile
 	if !ValidateAllowedParams(c) || !middleware.DecodeStrictJSON(c, 16384, &req) {
 		return
@@ -258,15 +266,13 @@ func (h *V2) Match(c *gin.Context) {
 		bad(c)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
-	defer cancel()
 	terms := r.Terms(text)
 	if len(terms) > 256 || (w["semantic"] > 0 && len(terms) == 0) {
 		bad(c)
 		return
 	}
 	owner := h.owner(c)
-	s := session{Subjects: subjects, Disabled: disabled, ID: opaque(), Release: dir.ID, Mode: "structured", Expires: time.Now().Add(15 * time.Minute).Unix()}
+	s := session{Subjects: subjects, Disabled: disabled, ID: opaque(), Release: dir.ID, Mode: "structured"}
 	keys := []string{owner + s.ID, owner + "sessions"}
 	digest := ""
 	if k := c.GetHeader("Idempotency-Key"); k != "" {
@@ -330,7 +336,7 @@ func (h *V2) Match(c *gin.Context) {
 				ids[i] = e.ID
 			}
 			stage, stop := context.WithTimeout(ctx, 12*time.Second)
-			observed, err := h.AI.RecallV2(stage, dir.ID, text, ids)
+			observed, err := h.AI.RecallV2(stage, dir.ID, text, ids, response.RequestID(c))
 			stop()
 			if err == nil && len(observed) > 0 && len(observed) <= 100 {
 				valid := true
@@ -348,7 +354,11 @@ func (h *V2) Match(c *gin.Context) {
 
 		}
 	}
-	for _, e := range entries {
+	for i, e := range entries {
+		if i%128 == 0 && ctx.Err() != nil {
+			response.ServiceUnavailable(c, "match deadline reached")
+			return
+		}
 		research := float64(r.Unknown)
 		switch s.Mode {
 		case "semantic":
@@ -382,13 +392,15 @@ func (h *V2) Match(c *gin.Context) {
 	if s.Mode != "structured" {
 		s.Evaluated = len(s.Rows)
 	}
-	if s.Mode == "semantic" && len(s.Rows) > 0 {
+	if s.Mode == "semantic" && len(s.Rows) > 0 && explanationFits(ctx) {
 		evidenceMap := map[string]string{}
 		for _, v := range pageOf(rank(s.Rows, dir, w, s.Mode), 1, 5) {
 			evidenceMap[v.ID] = evidence(dir.ByID[v.ID])
 		}
-		stage, stop := context.WithTimeout(ctx, 9*time.Second)
-		reasons := h.AI.ExplainV2(stage, text, evidenceMap)
+		// Leave a full second for committing the private result.
+		deadline, _ := ctx.Deadline()
+		stage, stop := context.WithTimeout(ctx, min(9*time.Second, time.Until(deadline)-time.Second))
+		reasons := h.AI.ExplainV2(stage, text, evidenceMap, response.RequestID(c))
 		stop()
 		for i, v := range s.Rows {
 			if x := reasons[v.ID]; evidenceMap[v.ID] != "" && len([]rune(x)) <= 160 && !strings.ContainsAny(x, "<>\r\n") {
@@ -396,6 +408,7 @@ func (h *V2) Match(c *gin.Context) {
 			}
 		}
 	}
+	s.Expires = time.Now().Add(15 * time.Minute).Unix()
 	raw, err := json.Marshal(s)
 	if err != nil || len(raw) > 65536 || h.Redis.Eval(ctx, saveSession, keys, raw, digest+s.ID).Err() != nil {
 		response.ServiceUnavailable(c, "cannot save match")

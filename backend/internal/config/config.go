@@ -91,6 +91,7 @@ type JWTConfig struct {
 }
 
 type AIConfig struct {
+	MaxInFlight   int
 	ServiceURL    string
 	InternalToken string
 	MaxUploadMB   int
@@ -240,6 +241,10 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("invalid AI_MAX_UPLOAD_MB %d: must be between 1 and 50", maxUploadMB)
 	}
 
+	aiLimit, err := getInt("AI_MAX_IN_FLIGHT", 8)
+	if err != nil || aiLimit < 1 || aiLimit > 128 {
+		return Config{}, errors.New("AI_MAX_IN_FLIGHT must be between 1 and 128")
+	}
 	aiTimeoutSec, err := getInt("AI_SERVICE_TIMEOUT_SECONDS", 20)
 	if err != nil {
 		return Config{}, err
@@ -340,6 +345,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 			AccessTTL: time.Duration(jwtTTLMinutes) * time.Minute,
 		},
 		AI: AIConfig{
+			MaxInFlight:   aiLimit,
 			ServiceURL:    getStr("AI_SERVICE_URL", "http://127.0.0.1:8000"),
 			InternalToken: getStr("INTERNAL_API_TOKEN", ""),
 			MaxUploadMB:   maxUploadMB,

@@ -25,8 +25,8 @@ type ReleaseSource interface {
 }
 
 type Retrieval interface {
-	RecallV2(context.Context, string, string, []string) (map[string]float64, error)
-	ExplainV2(context.Context, string, map[string]string) map[string]string
+	RecallV2(context.Context, string, string, []string, string) (map[string]float64, error)
+	ExplainV2(context.Context, string, map[string]string, string) map[string]string
 }
 
 type V2 struct {

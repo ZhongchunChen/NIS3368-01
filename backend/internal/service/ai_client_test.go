@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -290,5 +291,44 @@ func TestReleasedDraftNeedsNoLiveRows(t *testing.T) {
 	draft, err := svc.CreateDraft(context.Background(), input)
 	if err != nil || draft.Mode != DraftModeVerifiedTemplate || !strings.Contains(draft.Body, "Professor Doe") {
 		t.Fatal(draft, err)
+	}
+}
+
+func TestV2BudgetAndSaturation(t *testing.T) {
+	started := make(chan struct{}, 1)
+	unblock := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ms, err := strconv.Atoi(r.Header.Get("X-AI-Budget-Ms"))
+		if err != nil || ms < 1 || ms > 1500 || r.Header.Get("X-Request-ID") != "test-request" {
+			t.Error("invalid deadline or request id")
+		}
+		started <- struct{}{}
+		<-unblock
+		w.Write([]byte(`{"data":{"release":"r","hits":{"cs__a":0.5}}}`))
+	}))
+	defer srv.Close()
+	defer close(unblock)
+	client := NewBoundedHTTPAIClient(srv.URL, "test", 3*time.Second, 1).(*HTTPAIClient)
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := client.RecallV2(ctx, "r", "robotics", []string{"cs__a"}, "test-request")
+		result <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("request did not reach server")
+	}
+	if _, err := client.CreateDraft(ctx, AIDraftRequest{}); !errors.Is(err, ErrAIUnavailable) {
+		t.Fatal("expected immediate overload fallback")
+	}
+	unblock <- struct{}{}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if len(client.slots) != 0 {
+		t.Fatal("leaked AI slot")
 	}
 }

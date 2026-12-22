@@ -77,7 +77,7 @@ func run() error {
 		return fmt.Errorf("init jwt manager: %w", err)
 	}
 
-	aiClient := service.NewHTTPAIClient(cfg.AI.ServiceURL, cfg.AI.InternalToken, cfg.AI.Timeout)
+	aiClient := service.NewBoundedHTTPAIClient(cfg.AI.ServiceURL, cfg.AI.InternalToken, cfg.AI.Timeout, cfg.AI.MaxInFlight)
 
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
 	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo).WithCache(queryCache, cfg.Cache.QueryTTL)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -95,11 +96,17 @@ type HTTPAIClient struct {
 	baseURL       string
 	internalToken string
 	httpClient    *http.Client
+	slots         chan struct{}
 }
 
 // NewHTTPAIClient returns an internal AI HTTP client, or an untyped nil AIClient
 // when baseURL or internalToken is unset (disabling AI calls cleanly in local/offline runs).
 func NewHTTPAIClient(baseURL, internalToken string, timeout time.Duration) AIClient {
+	return NewBoundedHTTPAIClient(baseURL, internalToken, timeout, 8)
+}
+
+// NewBoundedHTTPAIClient shares one in-flight limit across matching and drafting.
+func NewBoundedHTTPAIClient(baseURL, internalToken string, timeout time.Duration, maxInFlight int) AIClient {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	token := strings.TrimSpace(internalToken)
 	if base == "" || token == "" {
@@ -108,7 +115,11 @@ func NewHTTPAIClient(baseURL, internalToken string, timeout time.Duration) AICli
 	if timeout <= 0 {
 		timeout = DefaultAITimeout
 	}
+	if maxInFlight <= 0 {
+		maxInFlight = 8
+	}
 	return &HTTPAIClient{
+		slots:         make(chan struct{}, maxInFlight),
 		baseURL:       base,
 		internalToken: token,
 		httpClient:    &http.Client{Timeout: timeout},
@@ -157,6 +168,13 @@ func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, bod
 		return ErrAIUnavailable
 	}
 
+	// Bound outbound work without queuing user profiles in memory.
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	default:
+		return ErrAIUnavailable
+	}
 	rawReq, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("%w: marshal request: %v", ErrAIUnavailable, err)
@@ -168,6 +186,16 @@ func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, bod
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
+	if strings.HasPrefix(path, "/internal/v2/") {
+		budget := c.httpClient.Timeout
+		if end, ok := ctx.Deadline(); ok {
+			budget = min(budget, time.Until(end))
+		}
+		if budget < time.Millisecond {
+			return ErrAIUnavailable
+		}
+		httpReq.Header.Set("X-AI-Budget-Ms", strconv.FormatInt(budget.Milliseconds(), 10))
+	}
 	httpReq.Header.Set(internalTokenHeader, c.internalToken)
 	if strings.TrimSpace(requestID) != "" {
 		httpReq.Header.Set(requestIDHeader, strings.TrimSpace(requestID))
@@ -210,20 +238,20 @@ func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, bod
 }
 
 // RecallV2 never broadens the eligibility set provided by the caller.
-func (c *HTTPAIClient) RecallV2(ctx context.Context, release, text string, ids []string) (map[string]float64, error) {
+func (c *HTTPAIClient) RecallV2(ctx context.Context, release, text string, ids []string, requestID string) (map[string]float64, error) {
 	var out struct {
 		Release string
 		Hits    map[string]float64
 	}
-	err := c.postJSON(ctx, "/internal/v2/recall", "", map[string]any{"release": release, "text": text, "ids": ids}, &out)
+	err := c.postJSON(ctx, "/internal/v2/recall", requestID, map[string]any{"release": release, "text": text, "ids": ids}, &out)
 	if err != nil || out.Release != release || len(out.Hits) > 100 {
 		return nil, ErrAIUnavailable
 	}
 	return out.Hits, nil
 }
-func (c *HTTPAIClient) ExplainV2(ctx context.Context, text string, evidence map[string]string) map[string]string {
+func (c *HTTPAIClient) ExplainV2(ctx context.Context, text string, evidence map[string]string, requestID string) map[string]string {
 	var out map[string]string
-	if c.postJSON(ctx, "/internal/v2/explain", "", map[string]any{"text": text, "evidence": evidence}, &out) != nil {
+	if c.postJSON(ctx, "/internal/v2/explain", requestID, map[string]any{"text": text, "evidence": evidence}, &out) != nil {
 		return nil
 	}
 	return out

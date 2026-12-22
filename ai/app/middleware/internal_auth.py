@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import re
 import uuid
+from time import monotonic
 from typing import Callable
 
 from fastapi import Request
@@ -53,6 +54,12 @@ class InternalAuthMiddleware(BaseHTTPMiddleware):
                     "invalid internal authentication token",
                     request_id,
                 )
+
+        if request.url.path.startswith("/internal/v2/"):
+            budget = request.headers.get("X-AI-Budget-Ms", "25000")
+            if not re.fullmatch(r"[1-9][0-9]{0,4}", budget) or int(budget) > 60000:
+                return _error_response(400, "invalid_budget", "invalid request budget", request_id)
+            request.state.ai_deadline = monotonic() + int(budget) / 1000
 
         response = await call_next(request)
         response.headers[REQUEST_ID_HEADER] = request_id
