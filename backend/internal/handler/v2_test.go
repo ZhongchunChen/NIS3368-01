@@ -14,6 +14,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
 
 	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	r "github.com/ZhongchunChen/NIS3368-01/backend/internal/recommendation"
@@ -82,6 +86,8 @@ func TestPrivateReorder(t *testing.T) {
 	q := service.NewQuotaService(repository.NewRedisQuotaStore(client), time.UTC, 3, 10)
 	h.Generation = &GenerationHandler{quota: q}
 	g := gin.New()
+	core, logs := observer.New(zap.InfoLevel)
+	g.Use(middleware.Logger(zap.New(core)))
 	g.POST("/matches", h.Match)
 	g.POST("/reorder", h.Reorder)
 	var cookie *http.Cookie
@@ -128,6 +134,30 @@ func TestPrivateReorder(t *testing.T) {
 	cookie = nil
 	post("/reorder", reorder, "", 410)
 	post("/matches", `{"direction":"bad"}`, "", 200)
+	var charged, replayed, keyword int
+	for _, entry := range logs.All() {
+		fields := entry.ContextMap()
+		for _, private := range []string{"robotics", "test-key", got.Data.MatchID, "192.0.2.1", "cs__a", "fit"} {
+			if strings.Contains(fmt.Sprint(fields), private) {
+				t.Fatalf("private match data in request log: %s", private)
+			}
+		}
+		if fields["match_charged"] == true {
+			charged++
+			if fields["match_semantic"] != true || fields["match_candidates"] != int64(2) || fields["match_reasons"] != int64(1) {
+				t.Fatal(fields)
+			}
+		}
+		if fields["match_keywords"] == true {
+			keyword++
+		}
+		if fields["match_replay"] == true {
+			replayed++
+		}
+	}
+	if charged != 1 || replayed != 1 || keyword != 1 {
+		t.Errorf("charged %d replay %d keyword %d", charged, replayed, keyword)
+	}
 	status, err := q.Status(context.Background(), "anon:192.0.2.1", 1)
 	if err != nil || status.Used != 1 {
 		t.Fatal(status, err)

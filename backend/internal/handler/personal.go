@@ -119,7 +119,13 @@ func (s session) respond(c *gin.Context, dir *directory, w r.Weights, page int) 
 		response.Conflict(c, "new recall required")
 		return
 	}
+	stats := middleware.TrackMatch(c)
+	stats.Eligible, stats.Candidates, stats.Evaluated = s.Filtered, len(s.Rows), s.Evaluated
+	stats.Semantic, stats.Keywords = s.Mode == "semantic", s.Mode == "keywords"
+	start := time.Now()
 	rankedRows := rank(s.Rows, dir, w, s.Mode)
+	stats.Score += time.Since(start)
+	stats.Returned = len(rankedRows)
 	items := []gin.H{}
 	for _, row := range pageOf(rankedRows, page, 30) {
 		e := dir.ByID[row.ID]
@@ -166,7 +172,9 @@ func (h *V2) owner(c *gin.Context) string {
 }
 
 func (h *V2) read(c *gin.Context, owner, id string, dir *directory, w r.Weights, page int) {
+	start := time.Now()
 	raw, err := h.Redis.Get(c.Request.Context(), owner+id).Bytes()
+	middleware.TrackMatch(c).Cache = time.Since(start)
 	if errors.Is(err, redis.Nil) {
 		response.Error(c, 410, "expired", "match expired")
 		return
@@ -188,7 +196,10 @@ func (h *V2) Reorder(c *gin.Context) {
 		bad(c)
 		return
 	}
+	startCatalog := time.Now()
 	dir := h.catalog(c)
+	stats := middleware.TrackMatch(c)
+	stats.Catalog = time.Since(startCatalog)
 	if dir == nil {
 		return
 	}
@@ -218,7 +229,10 @@ func (h *V2) Match(c *gin.Context) {
 	if !ValidateAllowedParams(c) || !middleware.DecodeStrictJSON(c, 16384, &req) {
 		return
 	}
+	startCatalog := time.Now()
 	dir := h.catalog(c)
+	stats := middleware.TrackMatch(c)
+	stats.Catalog = time.Since(startCatalog)
 	if dir == nil {
 		return
 	}
@@ -295,6 +309,7 @@ func (h *V2) Match(c *gin.Context) {
 				response.Conflict(c, "duplicate request, pending or failed")
 				return
 			}
+			stats.Replay = true
 			h.read(c, owner, id, dir, w, 1)
 			return
 		}
@@ -307,7 +322,10 @@ func (h *V2) Match(c *gin.Context) {
 			}
 		}()
 	}
+	start := time.Now()
 	entries := dir.selectEntries(req.Filters, nil, req.Disciplines)
+	stats.Filter = time.Since(start)
+	stats.Eligible = len(entries)
 	s.Filtered = len(entries)
 	if len(entries) > 20000 {
 		response.BadRequest(c, "scope_too_large", "please narrow the filters")
@@ -336,7 +354,9 @@ func (h *V2) Match(c *gin.Context) {
 				ids[i] = e.ID
 			}
 			stage, stop := context.WithTimeout(ctx, 12*time.Second)
+			start = time.Now()
 			observed, err := h.AI.RecallV2(stage, dir.ID, text, ids, response.RequestID(c))
+			stats.Recall = time.Since(start)
 			stop()
 			if err == nil && len(observed) > 0 && len(observed) <= 100 {
 				valid := true
@@ -354,6 +374,7 @@ func (h *V2) Match(c *gin.Context) {
 
 		}
 	}
+	start = time.Now()
 	for i, e := range entries {
 		if i%128 == 0 && ctx.Err() != nil {
 			response.ServiceUnavailable(c, "match deadline reached")
@@ -399,23 +420,32 @@ func (h *V2) Match(c *gin.Context) {
 		}
 		// Leave a full second for committing the private result.
 		deadline, _ := ctx.Deadline()
+		stats.Score = time.Since(start)
+		start = time.Now()
 		stage, stop := context.WithTimeout(ctx, min(9*time.Second, time.Until(deadline)-time.Second))
 		reasons := h.AI.ExplainV2(stage, text, evidenceMap, response.RequestID(c))
 		stop()
+		stats.Explain = time.Since(start)
 		for i, v := range s.Rows {
-			if x := reasons[v.ID]; evidenceMap[v.ID] != "" && len([]rune(x)) <= 160 && !strings.ContainsAny(x, "<>\r\n") {
+			if x := reasons[v.ID]; x != "" && evidenceMap[v.ID] != "" && len([]rune(x)) <= 160 && !strings.ContainsAny(x, "<>\r\n") {
+				stats.Reasons++
 				s.Rows[i].Reason = x
 			}
 		}
+	} else {
+		stats.Score = time.Since(start)
 	}
+	start = time.Now()
 	s.Expires = time.Now().Add(15 * time.Minute).Unix()
 	raw, err := json.Marshal(s)
 	if err != nil || len(raw) > 65536 || h.Redis.Eval(ctx, saveSession, keys, raw, digest+s.ID).Err() != nil {
 		response.ServiceUnavailable(c, "cannot save match")
 		return
 	}
+	stats.Cache = time.Since(start)
 	done = s.Mode == "semantic" && len(s.Rows) > 0
 	if done {
+		stats.Charged = true
 		confirm()
 	}
 	s.respond(c, dir, w, 1)
