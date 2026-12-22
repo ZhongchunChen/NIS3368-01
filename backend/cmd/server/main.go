@@ -33,7 +33,7 @@ func run() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	registry := recommendation.CS()
+	registry := recommendation.Registered()
 	for _, id := range cfg.V2Disciplines {
 		if _, ok := registry[id]; !ok {
 			return fmt.Errorf("unregistered V2_DISCIPLINES entry %q", id)

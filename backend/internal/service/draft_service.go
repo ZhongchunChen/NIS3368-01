@@ -153,6 +153,14 @@ func (s *DraftService) CreateDraft(ctx context.Context, input DraftInput) (Draft
 
 // VerifiedTemplate never loads mutable database state.
 func VerifiedTemplate(dto model.AdvisorDTO, title, date, rawExperience string, variant int) DraftResultDTO {
+	return ProgramTemplate(dto, title, date, rawExperience, variant, false)
+}
+
+func ProgramTemplate(dto model.AdvisorDTO, title, date, rawExperience string, variant int, masters bool) DraftResultDTO {
+	degree := "PhD"
+	if masters {
+		degree = "MS"
+	}
 	advisorTitle, titleVerified := resolveSalutationTitle(title)
 	surname := extractSurname(dto.Name)
 	topic := dto.AcademicField
@@ -189,26 +197,28 @@ func VerifiedTemplate(dto model.AdvisorDTO, title, date, rawExperience string, v
 	var templateID, subject, body string
 	if variant == 1 {
 		templateID = TemplateFirstContact
-		subject = fmt.Sprintf("PhD inquiry — %s", topicSingleLine)
+		subject = fmt.Sprintf("%s inquiry — %s", degree, topicSingleLine)
 		body = fmt.Sprintf(
 			"Dear %s %s,\n\n"+
-				"I'm [Your name], a [current role] at [your institution]. I plan to apply to the %s PhD program for [intended start term].\n\n"+
+				"I'm [Your name], a [current role] at [your institution]. I plan to apply to the %s %s program for [intended start term].\n\n"+
 				"I was interested in your work on %s. %s\n\n"+
-				"Are you considering new PhD students for [intended start term]?\n\n"+
+				"Are you considering new %s students for [intended start term]?\n\n"+
 				"Best regards,\n"+
 				"[Your name]",
 			advisorTitle,
 			surname,
 			targetProgramPlaceholder,
+			degree,
 			workRef,
 			experience,
+			degree,
 		)
 	} else {
 		templateID = TemplateExploratoryFit
-		subject = fmt.Sprintf("PhD research fit enquiry — %s", topicSingleLine)
+		subject = fmt.Sprintf("%s research fit enquiry — %s", degree, topicSingleLine)
 		body = fmt.Sprintf(
 			"Dear %s %s,\n\n"+
-				"I'm [Your name], a [current role] at [your institution], and I'm exploring %s PhD options for [intended start term].\n\n"+
+				"I'm [Your name], a [current role] at [your institution], and I'm exploring %s %s options for [intended start term].\n\n"+
 				"%s Your work on %s made me wonder whether my background could connect with the directions your group plans to pursue.\n\n"+
 				"Would a research direction along these lines fit your group's upcoming plans?\n\n"+
 				"Best regards,\n"+
@@ -216,6 +226,7 @@ func VerifiedTemplate(dto model.AdvisorDTO, title, date, rawExperience string, v
 			advisorTitle,
 			surname,
 			targetProgramPlaceholder,
+			degree,
 			experience,
 			workRef,
 		)

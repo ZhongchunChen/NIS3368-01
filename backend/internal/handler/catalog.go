@@ -64,7 +64,7 @@ func (h *V2) catalog(c *gin.Context) *directory {
 	}
 	registry := h.Registry
 	if registry == nil {
-		registry = r.CS()
+		registry = r.Registered()
 	}
 	engines, err := registry.Build(cat)
 	if err != nil {
@@ -116,8 +116,9 @@ func (h *V2) Disciplines(c *gin.Context) {
 			}
 		}
 		slices.Sort(fields)
-		items = append(items, gin.H{"id": id, "name": dir.registry[id].Name, "schools": schools, "fields": fields, "metrics": r.Names, "common": dir.registry[id].Comparable,
-			"presets": gin.H{"balanced": []int{55, 15, 10, 10, 10}, "research": []int{80, 5, 5, 5, 5}, "activity": []int{35, 10, 35, 15, 5}}})
+		def := dir.registry[id]
+		window := dir.WindowFor(id)
+		items = append(items, gin.H{"id": id, "name": def.Name, "schools": schools, "fields": fields, "metrics": def.Policy.Metrics(), "common": def.Comparable, "presets": def.Policy.Presets(), "snapshotDate": window.Date, "firstYear": window.First, "lastYear": window.Last})
 	}
 	response.OK(c, gin.H{"workspaceEnabled": !h.DisableWorkspace, "matchingEnabled": !h.DisableMatching, "releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "items": items})
 }
@@ -181,6 +182,13 @@ func distinct(values []string, valid func(string) bool) bool {
 }
 
 func (dir *directory) valid(f filters, disc []string) bool {
+	active := disc
+	if len(active) == 0 {
+		active = dir.subjects
+	}
+	if f.Degree != "" && slices.Contains(active, "math") {
+		return false
+	}
 	return validDegree(f.Degree, f.Year) && distinct(disc, func(id string) bool { return dir.engines[id] != nil }) && distinct(f.Schools, func(k string) bool { return dir.schools[k] != "" }) && distinct(f.Fields, func(k string) bool { return slices.Contains(dir.fields, k) }) && len([]rune(f.Query)) <= 200
 }
 
@@ -230,7 +238,19 @@ func (dir *directory) selectEntries(f filters, ids, subjects []string) []*d.Entr
 	return out
 }
 
-func public(e *d.Entry, from, to int) gin.H {
+func (dir *directory) snapshotDate(subjects []string) string {
+	if len(subjects) == 1 {
+		return dir.WindowFor(subjects[0]).Date
+	}
+	return dir.Date
+}
+
+func (dir *directory) public(e *d.Entry, recent bool) gin.H {
+	w := dir.WindowFor(e.Discipline)
+	from, to := w.First, w.Last
+	if recent {
+		from = max(from, to-1)
+	}
 	a := e.Advisor
 	if a.Publications != nil {
 		n := 0
@@ -241,7 +261,14 @@ func public(e *d.Entry, from, to int) gin.H {
 		}
 		a.Publications = &n
 	}
-	return gin.H{"appointmentId": e.ID, "disciplineId": e.Discipline, "schoolKey": e.School, "schoolRank": e.Rank, "advisor": a, "multiSource": e.Multi, "campus": e.Campus}
+	row := gin.H{"appointmentId": e.ID, "disciplineId": e.Discipline, "schoolKey": e.School, "schoolRank": e.Rank, "advisor": a, "multiSource": e.Multi, "campus": e.Campus, "snapshotDate": w.Date}
+	if e.Math != nil {
+		meta := *e.Math
+		meta.AnnualCredit = nil
+		row["math"] = meta
+		delete(row, "schoolRank")
+	}
+	return row
 }
 
 func pageOf[T any](items []T, page, size int) []T {
@@ -267,7 +294,7 @@ func (h *V2) Advisors(c *gin.Context) {
 			response.NotFound(c, response.CodeNotFound, "not found")
 			return
 		}
-		row := public(e, dir.First, dir.Last)
+		row := dir.public(e, false)
 		row["releaseId"] = dir.ID
 		response.OK(c, row)
 		return
@@ -302,11 +329,11 @@ func (h *V2) Advisors(c *gin.Context) {
 	if !ok {
 		return
 	}
-	from := dir.First
+	recent := false
 	switch q.Get("period") {
 	case "", "all":
 	case "recent":
-		from = max(from, dir.Last-1)
+		recent = true
 	default:
 		bad(c)
 		return
@@ -320,6 +347,15 @@ func (h *V2) Advisors(c *gin.Context) {
 	subjects := q["discipline"]
 	if len(subjects) == 0 {
 		subjects = dir.subjects
+	}
+	if len(subjects) == 1 && subjects[0] == "math" {
+		if key == "rank" || key == "citations" {
+			bad(c)
+			return
+		}
+		if key == "" {
+			key = "name"
+		}
 	}
 	if len(subjects) > 1 {
 		if key != "" && key != "name" {
@@ -338,8 +374,13 @@ func (h *V2) Advisors(c *gin.Context) {
 				return nil
 			}
 			n := 0
+			w := dir.WindowFor(e.Discipline)
+			from := w.First
+			if recent {
+				from = max(from, w.Last-1)
+			}
 			for year, count := range e.Annual {
-				if year >= from && year <= dir.Last {
+				if year >= from && year <= w.Last {
 					n += count
 				}
 			}
@@ -369,9 +410,9 @@ func (h *V2) Advisors(c *gin.Context) {
 	})
 	items := []gin.H{}
 	for _, e := range pageOf(rows, page, size) {
-		items = append(items, public(e, from, dir.Last))
+		items = append(items, dir.public(e, recent))
 	}
-	response.OK(c, gin.H{"items": items, "total": len(rows), "page": page, "pageSize": size, "releaseId": dir.ID, "snapshotDate": dir.Date})
+	response.OK(c, gin.H{"items": items, "total": len(rows), "page": page, "pageSize": size, "releaseId": dir.ID, "snapshotDate": dir.snapshotDate(subjects)})
 }
 
 // Template is the source-independent, unmetered drafting path.
@@ -408,7 +449,7 @@ func (h *V2) Template(c *gin.Context) {
 	}
 	dto := e.Advisor
 	dto.ID = e.ID
-	response.OK(c, service.VerifiedTemplate(dto, e.Title, dir.Date, text, req.Variant))
+	response.OK(c, service.ProgramTemplate(dto, e.Title, dir.WindowFor(e.Discipline).Date, text, req.Variant, e.Math != nil && e.Math.Degree == "ms"))
 }
 
 func validDegree(degree string, year int) bool {
