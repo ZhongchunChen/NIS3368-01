@@ -130,3 +130,11 @@ python3 -m database.releases --activate "$RELEASE_ID" | mysql --login-path=jiaol
 ```
 
 切换只改唯一活动指针。旧会话请求遇版本差异返回 409。保留旧投影和向量集合。停用 v2 后可用 001_rollback.sql 改名归档。日常服务只需读取发布表。主键直接定位版本，唯一索引限制日期和批次，年度计数在归档阶段预聚合。未取得真实 EXPLAIN 数据前不添加推测性业务索引。
+
+离线建索引前停用共享同一 Chroma 目录的进程，使用与线上一致的 Python 3.12 环境、嵌入模型和 CHROMA_PERSIST_DIR。建索引会向嵌入供应商发送脱敏研究文本并产生费用，仅对已批准来源和预算执行。发布 ID 取规范 JSON 字节与批次名拼接后 SHA-256 的前 32 位，独立于 gzip 实现。worker 会复算 ID 并拒绝篡改和重复任职。MySQL 另存压缩字节的校验值。旧版缺少 batchRevision 的中间 JSON 请从完整归档重新生成并使用新批次名。
+
+```sh
+(cd ai && python -m worker.index_release "$PRIVATE/release.json")
+```
+
+核对输出的 ID 与条数再重启读取服务。建库中断后保留旧活动指针，新建批次进行重试，禁止把不完整集合标记为已验收。切换 SQL 仅检查投影完整性，无法代替外部向量集合的抽样检查。

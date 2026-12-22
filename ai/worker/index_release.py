@@ -1,4 +1,5 @@
 """Offline publication step. Stop embedded Chroma readers before running."""
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -17,12 +18,23 @@ def documents(data):
             yield e["appointmentId"], text
 
 
+def verified_release(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    key = data.pop("releaseId")
+    revision = data.pop("batchRevision")
+    raw = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    if (not re.fullmatch("[a-z0-9_-]{1,64}", revision)
+            or hashlib.sha256(raw + revision.encode()).hexdigest()[:32] != key):
+        raise ValueError("invalid release")
+    ids = [e["appointmentId"] for e in data["entries"]]
+    if len(set(ids)) != len(ids) or not all(re.fullmatch("[a-z0-9_-]{1,96}", k) for k in ids):
+        raise ValueError("invalid appointment identifiers")
+    return key, data
+
+
 def main():
     import chromadb
-    data = json.loads(Path(sys.argv[1]).read_text())
-    key = data["releaseId"]
-    if not re.fullmatch("[a-f0-9]{32}", key):
-        raise ValueError("invalid release")
+    key, data = verified_release(Path(sys.argv[1]))
     cfg = load_settings()
     client = OpenAICompatibleLLMClient(cfg)
     docs = list(documents(data))

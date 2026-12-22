@@ -67,11 +67,15 @@ def project(profile, school, works, years):
                 annual=dict(counts), multi=multi, research=text[:2400])
 
 
-def encode(data):
+def canonical_bytes(data):
     raw = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     if len(raw) > 128 << 20:
         raise ValueError("projection too large")
-    blob = gzip.compress(raw, mtime=0)
+    return raw
+
+
+def encode(data):
+    blob = gzip.compress(canonical_bytes(data), mtime=0)
     return hashlib.sha256(blob).hexdigest(), blob
 
 
@@ -98,9 +102,9 @@ def main():
         parser.error("provide --source, --revision and --output")
     data = build(args.source)
     checksum, blob = encode(data)
-    key = hashlib.sha256((checksum + args.revision).encode()).hexdigest()[:32]
+    key = hashlib.sha256(canonical_bytes(data) + args.revision.encode()).hexdigest()[:32]
     with args.output.open("x") as out:
-        json.dump(dict(releaseId=key, **data), out, ensure_ascii=False)
+        json.dump(dict(releaseId=key, batchRevision=args.revision, **data), out, ensure_ascii=False)
     print(f"""INSERT INTO data_releases
  (release_id,snapshot_date,batch_revision,ranking_version,index_collection,projection_checksum,projection)
  VALUES ('{key}','{data["snapshotDate"]}','{args.revision}','cs-v2.0','jl_{key}','{checksum}',X'{blob.hex()}');""")

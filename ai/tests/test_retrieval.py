@@ -53,3 +53,51 @@ def test_recall_and_explanation_contract(monkeypatch):
     assert retrieval.recall(payload, request)["data"]["hits"] == {"cs__z": .8}
     payload = retrieval.Explain(text=text, evidence={"cs__a": "biology private@example.org", "cs__z": "robotics"})
     assert retrieval.explain(payload, request)["data"] == {"cs__z": "robotics match"}
+
+
+def test_persistent_release(tmp_path, monkeypatch):
+    """Exercise real Chroma storage, request auth and filters with local vectors."""
+    import hashlib
+    import json
+    import sys
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from app.config import load_settings
+    from app.routers import retrieval
+    from worker import index_release
+
+    monkeypatch.setenv("ANONYMIZED_TELEMETRY", "FALSE")
+    pytest.importorskip("chromadb")
+    cfg = load_settings({"CHROMA_PERSIST_DIR": str(tmp_path / "db"),
+                         "INTERNAL_API_TOKEN": "test-only-01234567890123456789",
+                         "VECTOR_SYNC_ENABLED": "false"})
+    entries = [dict(appointmentId="cs__" + k, research=k, advisor={"papers": []})
+               for k in ("robotics", "math", "art")]
+    data = dict(entries=entries)
+    raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+    key = hashlib.sha256(raw + b"r1").hexdigest()[:32]
+    path = tmp_path / "release.json"
+    path.write_text(json.dumps(dict(releaseId=key, batchRevision="r1", **data)))
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            return [{"robotics": [1., 0.], "math": [0., 1.], "art": [.8, .6]}[t] for t in texts]
+
+    monkeypatch.setattr(index_release, "load_settings", lambda: cfg)
+    monkeypatch.setattr(index_release, "OpenAICompatibleLLMClient", lambda cfg: LocalVectors())
+    monkeypatch.setattr(retrieval, "_client", lambda cfg: LocalVectors())
+    monkeypatch.setattr(sys, "argv", ["index_release", str(path)])
+    index_release.main()
+    path.write_text(path.read_text().replace("math", "changed"))
+    with pytest.raises(ValueError, match="invalid release"):
+        index_release.verified_release(path)
+
+    app = create_app(cfg, match_service=object(), draft_service=object(), sync_service=object())
+    with TestClient(app) as client:
+        url = "/internal/v2/recall"
+        payload = dict(ids=["cs__art", "cs__math"], release=key, text="robotics")
+        assert client.post(url, json=payload).status_code == 401
+        headers = {"X-Internal-Token": cfg.internal_api_token}
+        resp = client.post(url, json=payload, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["data"]["hits"] == pytest.approx({"cs__art": .8, "cs__math": 0.})
