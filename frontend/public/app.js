@@ -5,7 +5,8 @@
   const photos = new Map([["evelyn", "/assets/evelyn.png"], ["maya", "/assets/maya.png"]]);
   const advisors = new Map();
 
-  const navigation = [
+  let workspace;
+  let navigation = [
     ["directory", "导师库"], ["rank", "学术排名"], ["match", "智能匹配"],
     ["draft", "套磁信"], ["saved", "我的收藏"]
   ];
@@ -128,6 +129,16 @@
 
   async function boot() {
     try {
+      const catalog = window.createWorkspace && await api.catalog().catch(() => null);
+      if (catalog?.items?.length) {
+        if (api.hasToken?.()) await restoreSession();
+        navigation = [["directory", "导师信息"], ["saved", "我的收藏"]];
+        workspace = window.createWorkspace({ catalog, state, main, api, render, remember, renderAdvisor, pagination,
+          showPanel, draftFor, escapeHTML, option, notify, handleAuthOrQuotaError });
+        workspace.identity(false);
+        openPage(getRoute());
+        return;
+      }
       state.choices = await api.filters();
       if (state.choices.dataset === "faculty-snapshot") state.rank.field = state.choices.fields[0] || "";
       if (!state.choices.fields.includes(state.rank.field)) state.rank.field = state.choices.fields[0] || "";
@@ -142,6 +153,7 @@
 
   function getRoute() {
     const value = location.hash.slice(1);
+    if (workspace && value === "draft") return "saved";
     return navigation.some(([key]) => key === value) ? value : "directory";
   }
 
@@ -187,6 +199,7 @@
   }
 
   function openPage(page) {
+    if (workspace) return workspace.open(page);
     const needsDirectory = state.page === "saved" || page === "saved";
     state.page = page;
     state.college.open = false;
@@ -204,7 +217,7 @@
       return `<a class="nav-link${active ? " active" : ""}" href="#${key}"${active ? ' aria-current="page"' : ""}>${title}</a>`;
     }).join("");
     renderAccountBar();
-    const page = state.page === "rank" ? renderRank() : state.page === "match" ? renderMatch() : renderDirectory();
+    const page = workspace ? workspace.html() : state.page === "rank" ? renderRank() : state.page === "match" ? renderMatch() : renderDirectory();
     const drawerClass = state.panel?.type === "composer" ? " has-composer" : state.panel ? " has-drawer" : "";
     main.innerHTML = `<div class="workspace${drawerClass}"><div class="page">${page}</div>${state.panel ? renderPanel() : ""}</div>`;
   }
@@ -229,6 +242,7 @@
       state.account.user = null;
       state.account.quota = null;
       api.clearToken?.();
+      workspace?.identity();
     }
   }
 
@@ -366,6 +380,7 @@
       state.account.dialogView = "";
       if (typeof dialog.close === "function" && dialog.open) dialog.close();
       render();
+      workspace?.identity();
       notify(`已登录账号 ${accountDisplayName(result.user)}。`);
     } catch (error) {
       state.account.error = error.status === 404
@@ -394,6 +409,7 @@
       state.account.dialogView = "";
       if (typeof dialog.close === "function" && dialog.open) dialog.close();
       render();
+      workspace?.identity();
       notify("已退出登录。");
     }
   }
@@ -508,7 +524,7 @@
   }
 
   function renderAdvisor(advisor) {
-    const citation = advisor.citationSources?.find(item => Number.isFinite(item.total));
+    const citation = !workspace && advisor.citationSources?.find(item => Number.isFinite(item.total));
     const selected = state.panel?.id === advisor.id;
     const saved = state.favorites.has(advisor.id);
     return `<article class="advisor-row${selected ? " selected" : ""}" aria-label="${escapeHTML(advisor.name)}">
@@ -521,8 +537,8 @@
           ${advisor.hasProfile ? `<p class="profile-line">${profileLink(advisor)}</p>` : ""}
         </div>
       </div>
-      <dl class="metrics"><div><dt>论文</dt><dd>${count(advisor.publications)}</dd></div><div><dt>${escapeHTML(citation?.provider ?? "引用")}</dt><dd>${count(citation?.total ?? advisor.citations)}</dd></div></dl>
-      <div class="row-actions">${iconButton("write", "write", "写套磁信", advisor.id)}${iconButton("save", "bookmark", saved ? "取消收藏" : "收藏导师", advisor.id, saved)}</div>
+      <dl class="metrics"><div><dt>${workspace ? advisor.multiSource ? "已发表" : "收录" : "论文"}</dt><dd>${count(advisor.publications)}</dd></div><div><dt>${workspace ? "Scholar" : escapeHTML(citation?.provider ?? "引用")}</dt><dd>${count(citation?.total ?? advisor.citations)}</dd></div></dl>
+      <div class="row-actions">${workspace ? "" : iconButton("write", "write", "写套磁信", advisor.id)}${iconButton("save", "bookmark", saved ? "取消收藏" : "收藏导师", advisor.id, saved)}</div>
     </article>`;
   }
 
@@ -616,7 +632,7 @@
     state.returnFocus = trigger ? { action: trigger.dataset.action, id, className: trigger.classList[0] } : null;
     render();
     document.querySelector("#drawer-title").focus({ preventScroll: true });
-    if (type === "detail") {
+    if (type === "detail" && !workspace) {
       try {
         remember([await api.advisor(id)]);
         if (state.panel === panel) render();
@@ -656,13 +672,13 @@
     </div></div>
     <section class="detail-section"><h3>研究方向</h3><p>${escapeHTML(advisor.directions)}</p></section>
     <section class="detail-section"><h3>近期论文</h3>${advisor.papers?.length
-      ? `<ul class="detail-list">${advisor.papers.map(paper => `<li>${plainLink(paper.title, paper.url)} <span class="muted">${escapeHTML(paper.year)}</span></li>`).join("")}</ul>`
+      ? `<ul class="detail-list">${advisor.papers.map(paper => `<li>${plainLink(paper.title, paper.url)} <span class="muted">${escapeHTML(paper.year)} · ${({published:"已发表",preprint:"预印本",other:"状态未定"})[paper.kind] || "历史收录"}</span></li>`).join("")}</ul>`
       : advisor.paper ? `<p><button class="text-button" type="button" data-action="paper" data-id="${escapeHTML(advisor.id)}">${escapeHTML(advisor.paper)}</button></p>` : "<p>未收录</p>"}</section>
     <section class="detail-section"><h3>招生信息</h3>${advisor.admissions?.length
       ? `<ul class="detail-list">${advisor.admissions.map(notice => `<li>${admissionsLine(notice)} ${notice.url ? plainLink("查看公示", notice.url) : ""}</li>`).join("")}</ul>`
       : "<p>未公开</p>"}</section>
     ${advisor.citationSources?.length ? `<section class="detail-section"><h3>各来源总引用</h3><ul class="detail-list">${advisor.citationSources.map(item => `<li>${plainLink(item.provider,item.url)} · ${count(item.total)} <span class="muted">${escapeHTML(item.observedAt)}${item.status === "retained" ? "（历史读数）" : ""}</span></li>`).join("")}</ul><p class="supporting muted">各索引收录范围不同。引用排序与匹配仅使用 Google Scholar。</p></section>` : advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
-    <button class="primary detail-action" type="button" data-action="write" data-id="${escapeHTML(advisor.id)}">${icon("write")}写套磁信</button>`;
+    ${workspace ? iconButton("save","bookmark",state.favorites.has(advisor.id) ? "取消收藏" : "收藏导师",advisor.id,state.favorites.has(advisor.id)) : `<button class="primary detail-action" type="button" data-action="write" data-id="${escapeHTML(advisor.id)}">${icon("write")}写套磁信</button>`}`;
   }
 
   function plainLink(label, value) {
@@ -798,6 +814,7 @@
   }
 
   function toggleSaved(id) {
+    if (workspace) return workspace.save(id);
     const wasSaved = state.favorites.has(id);
     if (wasSaved) state.favorites.delete(id);
     else state.favorites.add(id);
@@ -830,7 +847,7 @@
     const { action, id, value } = button.dataset;
     switch (action) {
       case "detail": void showPanel("detail", id, button); break;
-      case "write": void showPanel("composer", id, button); break;
+      case "write": if (workspace) break; void showPanel("composer", id, button); break;
       case "save": toggleSaved(id); break;
       case "close-panel": closePanel(); break;
       case "close-dialog":
@@ -867,7 +884,7 @@
       case "retry": void boot(); break;
       case "retry-directory": void refreshDirectory(); break;
       case "retry-rank": void refreshRank(); break;
-      case "directory-page": state.filters.page = Number(value); void refreshDirectory(); break;
+      case "directory-page": if (workspace) return workspace.page(Number(value)); state.filters.page = Number(value); void refreshDirectory(); break;
       case "rank-page": state.rank.page = Number(value); void refreshRank(); break;
       case "go-directory": location.hash = "directory"; break;
       case "rank-sort":
@@ -911,7 +928,8 @@
         break;
       }
       case "draft-form":
-        void createDraft(state.panel.id);
+        if (workspace) void workspace.queue([state.panel.id]);
+        else void createDraft(state.panel.id);
         break;
     }
   });

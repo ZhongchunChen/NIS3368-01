@@ -52,3 +52,13 @@
 | `publications_YYYY_YYYY.jsonl` | 按导师与 `dblp_key` 去重计数，映射论文时间范围和近期论文列表。 |
 | `google_scholar.total_citations`、`observed_at` | 全时段引用量和观测日期。 |
 | `admissions.verified_notices` | 招生公告、年份口径和名额上下限。 |
+
+## 已发布目录与匹配 v2
+
+`GET /api/v2/disciplines` 返回 releaseId、snapshotDate、firstYear、lastYear 和学科目录。尚未激活时返回 503，页面继续使用 v1。目录有效后切换为导师信息和我的收藏。详情与列表中的 appointmentId 在 CS 为 cs__ 加原导师 ID。
+
+- `GET /api/v2/advisors` 支持多值 discipline、school、field、id，以及 q、period（all/recent）、sort（rank/name/publications/citations）、order（asc/desc）、page、page_size（1 到 50）。结果按任职封装 advisor。详情路径为 /api/v2/advisors/{appointmentId}。
+- `GET /api/v2/usage` 返回 ipMasked、quotaScope、limit、remaining、resetAt、aiEnabled。服务器识别的网络前缀只作提示。
+- `POST /api/v2/matches` 接受 disciplineIds、filters（query、schoolKeys、fieldCodes）、direction、summary、preferences（degree、entryYear、firstSchools、otherSchools）和 weights（semantic、admission、activity、citations、school）。可带 8 至 80 位字母数字及下划线、连字符组成的 Idempotency-Key。相同主体及键重试成功响应时复用会话。处理中或异参返回 409。保留同源 Cookie。禁止自动重试。
+- `POST /api/v2/matches/reorder` 只接受 matchId、完整 weights 和 page。候选固定，最多 100 人，每页 30 人。切换研究召回模式或数据版本返回 409，过期或不可读取的个人会话返回 410。会话有效 15 分钟，每主体最多 10 个。semantic 模式成功消费 1 次，keywords、structured、重排和空结果不收费。
+- CS 起草沿用 v1 及原始导师 ID。客户端先确认顺序和最大用量，逐封提交，失败或身份变化时停止。

@@ -1,0 +1,549 @@
+"use strict";
+
+// Only mounted after a verified release is visible to the gateway.
+window.createWorkspace = function createWorkspace(ui) {
+  const {
+    catalog,
+    state,
+    main,
+    api,
+    render,
+    remember,
+    renderAdvisor,
+    pagination,
+    showPanel,
+    draftFor,
+    escapeHTML: esc,
+    option,
+    notify,
+    handleAuthOrQuotaError,
+  } = ui;
+  const metrics = {
+    semantic: "研究契合",
+    admission: "招生匹配",
+    activity: "科研活跃",
+    citations: "学术影响",
+    school: "院校偏好",
+  };
+  const initial = () => ({
+    q: "",
+    school: "",
+    field: "",
+    period: "all",
+    sort: "rank",
+    order: "asc",
+    discipline: catalog.items[0].id,
+    ai: false,
+    direction: "",
+    summary: "",
+    degree: "",
+    year: "",
+    first: "",
+    other: "",
+    preset: "balanced",
+    weights: [55, 15, 10, 10, 10],
+  });
+  const empty = () => ({ items: [], total: 0, page: 1, pageSize: 30 });
+  let form = initial(),
+    result = empty(),
+    controller,
+    loading = false,
+    message = "",
+    usage;
+  let groups = new Map(),
+    selected = new Set(),
+    names = new Map(),
+    group = "",
+    experience = "";
+  let epoch = 0,
+    running = false,
+    paused = false,
+    retryAt = 0,
+    storageKey;
+  const saved = () => state.page === "saved";
+  const subject = () => catalog.items.find((item) => item.id === form.discipline) || catalog.items[0];
+  const weights = () => Object.fromEntries(Object.keys(metrics).map((k, i) => [k, form.weights[i]]));
+  const list = () =>
+    [...state.favorites].filter(
+      (id) =>
+        !group ||
+        (group === "*" ? ![...groups.values()].some((ids) => ids.has(id)) : groups.get(group)?.has(id)),
+    );
+
+  function persist() {
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          ids: [...state.favorites],
+          groups: [...groups].map(([key, ids]) => [key, [...ids]]),
+        }),
+      );
+      return true;
+    } catch {
+      notify("仅本次页面内保存收藏。");
+      return false;
+    }
+  }
+
+  function identity(start = true) {
+    ++epoch;
+    controller?.abort();
+    form = initial();
+    result = empty();
+    message = "";
+    usage = null;
+    state.panel = null;
+    state.drafts.clear();
+    state.favorites = new Set();
+    groups.clear();
+    selected.clear();
+    names.clear();
+    experience = "";
+    group = "";
+    running = paused = loading = false;
+    storageKey = "jiaoliu:v2:" + (state.account.user?.publicId || "visitor");
+    const valid = (id) => typeof id === "string" && /^[a-z0-9_-]{1,64}$/.test(id);
+    try {
+      const data = JSON.parse(localStorage.getItem(storageKey) || "{}");
+      state.favorites = new Set((data.ids || []).filter(valid));
+      for (const [key, ids] of data.groups || []) {
+        if (typeof key === "string" && key.length <= 32)
+          groups.set(key, new Set(ids.filter((id) => state.favorites.has(id))));
+      }
+      const legacy = JSON.parse(localStorage.getItem("jiaoliu-favorites") || "[]");
+      if (Array.isArray(legacy) && legacy.length && confirm("将浏览器中的旧收藏归入当前身份的未分组收藏？")) {
+        legacy.filter(valid).forEach((id) => state.favorites.add(id));
+        if (persist()) localStorage.removeItem("jiaoliu-favorites");
+      }
+    } catch {
+      notify("本机收藏不可用，仍可在本页收藏。");
+    }
+    void refreshUsage();
+    if (start) void load();
+  }
+  async function refreshUsage() {
+    const generation = epoch;
+    try {
+      const value = await api.usage();
+      if (generation !== epoch) return;
+      usage = state.account.quota = value;
+    } catch (error) {
+      if (generation !== epoch) return;
+      usage = state.account.quota = null;
+      if (error.status === 401 && state.account.user) {
+        handleAuthOrQuotaError(error);
+        return;
+      }
+    }
+    if (!main.contains(document.activeElement)) render();
+  }
+  function open(page) {
+    state.page = page;
+    state.panel = null;
+    if (location.hash === "#match") form.ai = true;
+    if (location.hash === "#rank") Object.assign(form, { sort: "publications", order: "desc", ai: false });
+    result = empty();
+    void load();
+  }
+  function save(id) {
+    if (state.favorites.has(id)) {
+      state.favorites.delete(id);
+      selected.delete(id);
+      groups.forEach((ids) => ids.delete(id));
+      if (saved()) state.panel = null;
+    } else state.favorites.add(id);
+    persist();
+    if (saved()) void load();
+    else render();
+  }
+
+  async function load(page = 1, action = "browse") {
+    controller?.abort();
+    controller = new AbortController();
+    const { signal } = controller;
+    loading = true;
+    message = "";
+    render();
+    try {
+      let data;
+      if (saved()) {
+        const all = list(),
+          ids = all.slice((page - 1) * 30, page * 30);
+        data = ids.length ? await api.browse({ id: ids.map((id) => "cs__" + id) }, signal) : empty();
+        data.page = page;
+        data.total = all.length;
+      } else if (action === "match") {
+        const p = {
+          degree: form.degree,
+          entryYear: Number(form.year),
+          firstSchools: form.first ? [form.first] : [],
+          otherSchools: form.other ? [form.other] : [],
+        };
+        if (!!p.degree !== !!p.entryYear || (form.first && form.first === form.other))
+          throw Error("请同时填写学位和入学年，且首选、备选院校不能相同。");
+        if (form.weights[0] && !form.direction.trim() && !form.summary.trim())
+          throw Error("请输入研究方向或项目摘要。");
+        data = await api.personalize(
+          {
+            disciplineIds: [form.discipline],
+            filters: {
+              query: form.q,
+              schoolKeys: form.school ? [form.school] : [],
+              fieldCodes: form.field ? [form.field] : [],
+            },
+            direction: form.direction,
+            summary: form.summary,
+            preferences: p,
+            weights: weights(),
+          },
+          signal,
+        );
+      } else if (action === "reorder") {
+        data = await api.reorder({ matchId: result.matchId, weights: weights(), page }, signal);
+      } else {
+        const { q, school, field, period, sort, order, discipline } = form;
+        data = await api.browse({ q, school, field, period, sort, order, discipline, page }, signal);
+      }
+      if (signal.aborted) return;
+      if (data.releaseId && data.releaseId !== catalog.releaseId) throw Error("数据已更新，请刷新页面。");
+      result = data;
+      for (const item of data.items) names.set(item.advisor.id, item.advisor.name);
+      remember(data.items.map((x) => ({ ...x.advisor, multiSource: x.multiSource })));
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error.status === 401 && state.account.user) {
+        handleAuthOrQuotaError(error);
+        return;
+      }
+      message = [409, 410].includes(error.status) ? "匹配条件或版本已变化，请重新搜索。" : error.message;
+      result = empty();
+    } finally {
+      if (!signal.aborted) {
+        loading = false;
+        render();
+        if (action === "match") void refreshUsage();
+      }
+    }
+  }
+
+  const control = (key, title, choices) => `<label>${title}<select class="field" data-form="${key}">
+    ${choices.map(([v, label]) => option(v, label, form[key])).join("")}</select></label>`;
+  const button = (key, label, disabled = false, value = "", primary = false) =>
+    `<button type="button" class="${primary ? "primary" : "outline"}" data-do="${key}" data-val="${esc(value)}"${disabled ? " disabled" : ""}>${esc(label)}</button>`;
+  function filters() {
+    const schools = [["", "不限"], ...Object.entries(subject().schools)];
+    return `<form id="v2-search" class="v2-stack">
+      <h3>筛选条件</h3>
+      ${control(
+        "discipline",
+        "学科",
+        catalog.items.map((d) => [d.id, d.name]),
+      )}
+      <label>关键词<input type="search" maxlength="120" class="field" data-form="q" value="${esc(form.q)}" placeholder="导师、学校或研究主题"></label>
+      ${control("school", "院校", schools)}
+      ${control("field", "领域", [["", "全部领域"], ...subject().fields.map((x) => [x, x])])}
+      ${
+        !form.ai
+          ? control("period", "统计区间", [
+              ["all", "快照五年"],
+              ["recent", "最近两年"],
+            ])
+          : ""
+      }
+      <label class="v2-toggle"><input type="checkbox" data-form="ai" ${form.ai ? "checked" : ""}> 启用 AI 搜索</label>
+      ${
+        form.ai
+          ? `<h3>推荐偏好</h3>
+        <label>研究方向<input class="field" data-form="direction" maxlength="200" value="${esc(form.direction)}"></label>
+        <label>项目摘要<textarea class="field" data-form="summary" maxlength="4000">${esc(form.summary)}</textarea></label>
+        ${control("degree", "目标学位", [
+          ["", "不限"],
+          ["phd", "博士"],
+          ["ms", "硕士"],
+        ])}
+        <label>入学年<input class="field" type="number" min="1900" max="2200" data-form="year" value="${esc(form.year)}"></label>
+        ${control("first", "首选院校", schools)}${control("other", "备选院校", schools)}
+        ${control("preset", "权重预设", [
+          ["balanced", "均衡"],
+          ["research", "研究优先"],
+          ["activity", "科研活跃优先"],
+          ["custom", "自定义"],
+        ])}
+        ${Object.values(metrics)
+          .map(
+            (name, i) => `<label>${name} <output>${form.weights[i]}</output>
+          <input type="range" min="0" max="100" data-weight="${i}" value="${form.weights[i]}"></label>`,
+          )
+          .join("")}
+        ${button("reorder", "仅调权重排 · 免费", loading || !result.matchId)}
+        <p class="supporting">研究权重为零时仅按结构化条件排序。语义检索会将脱敏后的方向和摘要发送给模型服务，最多消耗 1 次额度。</p>`
+          : ""
+      }
+      <button class="primary" ${loading ? "disabled" : ""}>${form.ai ? "开始匹配" : "搜索"}</button>
+      ${button("reset", "恢复默认")}
+    </form>`;
+  }
+
+  function collection() {
+    const editing = groups.has(group);
+    return `<section class="v2-stack"><h3>收藏夹</h3>
+      <select class="field" aria-label="收藏分组" id="v2-group">${option("", "全部收藏", group)}${option("*", "未分组", group)}
+      ${[...groups.keys()].map((k) => option(k, k, group)).join("")}</select>
+      <div class="v2-actions">${button("add", "新建")}${button("rename", "改名", !editing)}${button("delete", "删组", !editing)}</div>
+      ${editing ? `<div class="v2-actions">${button("join", "加入本组", !selected.size)}${button("leave", "移出本组", !selected.size)}</div>` : ""}
+      <h3>套磁信 · 已选 ${selected.size} 人</h3>
+      <p class="supporting">${esc([...selected].map((id) => names.get(id)).join("、")) || "可跨组勾选，按勾选顺序逐封生成。"}</p>
+      ${button("clear", "清空选择", running || !selected.size)}
+      <label>个人经历<textarea class="field" rows="6" maxlength="4000" id="v2-experience" placeholder="填写研究经历，或读取本地 TXT">${esc(experience)}</textarea></label>
+      <input type="file" accept=".txt,text/plain" aria-label="读取本地 TXT" id="v2-file">
+      <p class="supporting">仅提交上方预览文字。生成服务可能调用外部模型，请删除敏感信息。草稿仅保存在本页，需自行复制发送。</p>
+      ${running ? button("pause", paused ? "本封结束后暂停" : "暂停队列", paused) : button("generate", "确认名单并起草", !selected.size, "", true)}
+    </section>`;
+  }
+  function item(row) {
+    const a = row.advisor,
+      draft = state.drafts.get(a.id);
+    const meta = saved()
+      ? `<label><input type="checkbox" data-pick="${esc(a.id)}" ${selected.has(a.id) ? "checked" : ""} ${running ? "disabled" : ""}> 选择 ${esc(a.name)}</label>
+      ${draft?.version ? button("edit", "编辑草稿", running, a.id) : ""}
+      <span>${esc(draft?.status)}</span>`
+      : `<span>院校排名 ${row.schoolRank ? "#" + esc(row.schoolRank) : "—"} · 引用观测 ${esc(a.citationObservedAt || "—")}</span>`;
+    const score = Number.isFinite(row.matchScore)
+      ? `<details class="v2-score">
+      <summary>匹配 ${row.matchScore.toFixed(1)} 分 · 覆盖率 ${Math.round(row.coverage * 100)}%</summary>
+      ${row.scoreBreakdown
+        .map(
+          (p) =>
+            `<p>${esc(metrics[p.metricId])} · ${
+              p.value == null
+                ? "数据不足"
+                : "权重 " +
+                  (100 * p.effectiveWeight).toFixed(1) +
+                  "% · 贡献 " +
+                  p.contribution.toFixed(1) +
+                  " 分"
+            }</p>`,
+        )
+        .join("")}
+      <p>${esc(row.reason)}</p><p class="supporting">${esc(row.evidence)}</p></details>`
+      : "";
+    return `<div class="v2-row"><div class="v2-meta">${meta}</div>${renderAdvisor({ ...a, multiSource: row.multiSource })}${score}</div>`;
+  }
+  function html() {
+    const sorts = [
+      ["rank", "院校排名"],
+      ["name", "姓名"],
+      ["publications", "论文数"],
+      ["citations", "引用量"],
+    ];
+    const quota = usage
+      ? `${esc(usage.ipMasked)} · ${usage.quotaScope === "ip" ? "访客" : "个人"}剩余 ${usage.remaining}/${usage.limit} 次 · ${esc(usage.resetAt?.slice(0, 10))} 重置`
+      : "用量未知";
+    const mode = { keywords: "关键词降级 · 免费", structured: "结构化评分 · 免费", semantic: "语义匹配" }[
+      result.mode
+    ];
+    return `<section class="page-intro"><h1>${saved() ? "我的收藏" : "导师信息"}</h1><p class="supporting">${quota}</p></section>
+      <div class="directory-grid"><aside class="filters v2-side">${saved() ? collection() : filters()}</aside>
+      <section class="results" aria-label="导师列表" aria-busy="${loading}">
+      <div class="result-head v2-actions"><h2>${result.total} 位导师</h2>
+        ${!saved() && !result.matchId ? sorts.map(([k, title]) => button("sort", title + (k === form.sort ? (form.order === "asc" ? " ↑" : " ↓") : " ↕"), loading, k)).join("") : ""}
+      </div>
+      <div class="v2-status" role="status">${esc(catalog.snapshotDate)} · ${!saved() && !form.ai && form.period === "recent" ? "最近两年" : "快照五年"}
+        ${mode ? ` · ${mode} · 筛选 ${result.filteredTotal} 人 · 召回 ${result.candidateCount} 人 · 评分 ${result.evaluatedTotal} 人` : ""}
+        <p id="v2-message">${loading ? "正在读取…" : esc(message)}</p></div>
+      ${result.items.map(item).join("") || (!loading ? '<p class="empty">暂无符合条件的导师</p>' : "")}
+      ${pagination("directory", result.page, result.total, result.pageSize)}
+      </section></div>`;
+  }
+  async function queue(ids) {
+    if (running || !saved() || !ids.length || Date.now() < retryAt) return;
+    const batch = [...new Set(ids)].filter((id) => state.favorites.has(id));
+    const generation = epoch;
+    running = true;
+    paused = false;
+    const text = experience;
+    try {
+      const fresh = await api.usage();
+      if (generation !== epoch || !saved()) return;
+      usage = state.account.quota = fresh;
+      if (fresh.aiEnabled && batch.length > fresh.remaining) throw Error("剩余额度不足，请减少选择。");
+      if (
+        !confirm(
+          `按顺序为 ${batch.map((id) => names.get(id)).join("、")} 生成 ${batch.length} 封草稿，最多消耗 ${fresh.aiEnabled ? batch.length : 0} 次额度。已有草稿会被替换，不会自动发送。继续吗？`,
+        )
+      )
+        return;
+      for (const id of batch) {
+        if (generation !== epoch || paused || !saved() || !state.favorites.has(id)) break;
+        const draft = draftFor(id);
+        draft.pending = true;
+        draft.status = "生成中…";
+        render();
+        try {
+          const data = await api.draft({ advisorId: id, experience: text, variant: (draft.version % 2) + 1 });
+          if (generation !== epoch) return;
+          Object.assign(draft, {
+            subject: data.subject,
+            body: data.body,
+            version: draft.version + 1,
+            experience: text,
+            status: data.mode === "ai-template" ? "AI 草稿" : "模板草稿",
+          });
+          selected.delete(id);
+          await refreshUsage();
+        } finally {
+          draft.pending = false;
+          if (draft.status === "生成中…") draft.status = "未确认完成";
+        }
+      }
+      if (generation === epoch)
+        message = selected.size ? "已暂停，未完成项仍保留勾选。" : "起草完成，可逐封编辑。";
+    } catch (error) {
+      if (generation !== epoch) return;
+      if (error.status === 401 && state.account.user) {
+        handleAuthOrQuotaError(error);
+        return;
+      }
+      retryAt = Date.now() + 1000 * (error.retryAfter || 0);
+      message =
+        error.message +
+        (error.retryAfter ? ` 请等待 ${error.retryAfter} 秒。` : " 已停止队列，请核对用量后再操作。");
+      void refreshUsage();
+    } finally {
+      if (generation === epoch) {
+        running = false;
+        render();
+      }
+    }
+  }
+  main.addEventListener("submit", (event) => {
+    if (event.target.id !== "v2-search") return;
+    event.preventDefault();
+    if (!loading) void load(1, form.ai ? "match" : "browse");
+  });
+  main.addEventListener("click", (event) => {
+    const target = event.target.closest("[data-do]");
+    if (!target) return;
+    const { do: action, val } = target.dataset;
+    switch (action) {
+      case "sort":
+        form.order =
+          form.sort === val
+            ? form.order === "asc"
+              ? "desc"
+              : "asc"
+            : ["name", "rank"].includes(val)
+              ? "asc"
+              : "desc";
+        form.sort = val;
+        return void load();
+      case "reset":
+        form = initial();
+        return void load();
+      case "reorder":
+        return void load(1, "reorder");
+      case "edit":
+        return void showPanel("composer", val, target);
+      case "generate":
+        return void queue([...selected]);
+      case "pause":
+        paused = true;
+        return render();
+      case "clear":
+        selected.clear();
+        return render();
+      case "add":
+      case "rename": {
+        const name = prompt("分组名称（最多 32 字）", action === "rename" ? group : "")?.trim();
+        if (!name || name === "*" || name.length > 32 || groups.has(name)) return;
+        groups.set(name, action === "rename" ? groups.get(group) : new Set(selected));
+        if (action === "rename") groups.delete(group);
+        group = name;
+        break;
+      }
+      case "delete":
+        groups.delete(group);
+        group = "";
+        break;
+      case "join":
+        selected.forEach((id) => groups.get(group)?.add(id));
+        break;
+      case "leave":
+        selected.forEach((id) => groups.get(group)?.delete(id));
+        break;
+      default:
+        return;
+    }
+    persist();
+    void load();
+  });
+  main.addEventListener("input", ({ target: t }) => {
+    if (t.id === "v2-experience") experience = t.value;
+    if (t.dataset.weight !== undefined) {
+      form.weights[Number(t.dataset.weight)] = Number(t.value);
+      t.parentElement.querySelector("output").textContent = t.value;
+      form.preset = "custom";
+      main.querySelector('[data-form="preset"]').value = "custom";
+    }
+    const key = t.dataset.form;
+    if (!key) return;
+    form[key] = key === "ai" ? t.checked : t.value;
+    if (loading) {
+      controller?.abort();
+      loading = false;
+      main.querySelector("#v2-search .primary").disabled = false;
+    }
+    if (key === "preset") {
+      if (subject().presets[t.value]) form.weights = [...subject().presets[t.value]];
+      render();
+      return;
+    }
+    if (key === "discipline") {
+      form.field = form.school = form.first = form.other = "";
+    }
+    if (key === "ai" || key === "discipline") {
+      result = empty();
+      void load();
+      return;
+    }
+    if (result.matchId) {
+      result.matchId = null;
+      const reweight = main.querySelector('[data-do="reorder"]');
+      if (reweight) reweight.disabled = true;
+      main.querySelector("#v2-message").textContent = "条件有变，请重新匹配。";
+    }
+  });
+  main.addEventListener("change", async ({ target: t }) => {
+    if (t.dataset.pick) {
+      if (t.checked) selected.add(t.dataset.pick);
+      else selected.delete(t.dataset.pick);
+      render();
+    }
+    if (t.id === "v2-group") {
+      group = t.value;
+      void load();
+    }
+    if (t.id === "v2-file" && t.files[0]) {
+      const f = t.files[0],
+        generation = epoch;
+      try {
+        if (!/\.txt$/i.test(f.name) || f.size > 16000) throw Error("请选择 4000 字以内的 TXT。");
+        const text = await f.text();
+        if (generation !== epoch) return;
+        if (text.length > 4000 || text.includes("\0")) throw Error("请检查文件编码或减少文字。");
+        experience = text;
+      } catch (e) {
+        message = e.message;
+      }
+      render();
+    }
+  });
+  window.addEventListener("beforeunload", (event) => {
+    if (experience || running || state.drafts.size) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
+  return { identity, open, html, save, queue, page: (n) => load(n, result.matchId ? "reorder" : "browse") };
+};

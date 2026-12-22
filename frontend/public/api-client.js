@@ -60,7 +60,7 @@
     };
   }
 
-  async function request(route, { method, params, body, auth = true, timeoutMs = defaultTimeoutMs } = {}) {
+  async function request(route, { method, params, body, auth = true, v2 = false, requestKey, signal, timeoutMs = defaultTimeoutMs } = {}) {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params || {})) {
       const values = Array.isArray(value) ? value : [value];
@@ -68,12 +68,14 @@
         if (item !== "" && item != null) query.append(key, item);
       }
     }
-    const url = `${base}${route}${query.size ? "?" + query.toString() : ""}`;
+    const url = `${v2 ? "/api/v2" : base}${route}${query.size ? "?" + query.toString() : ""}`;
     const headers = { Accept: "application/json" };
     const token = auth ? readStoredToken() : "";
     if (token) headers.Authorization = `Bearer ${token}`;
 
     const controller = new AbortController();
+    if (requestKey) headers["Idempotency-Key"] = requestKey;
+    if (signal) signal.addEventListener("abort", () => controller.abort(), { once: true });
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const options = { headers, credentials: "same-origin", redirect: "error", signal: controller.signal };
     if (method) options.method = method;
@@ -90,6 +92,7 @@
         if (response.status === 401 && token) clearToken();
         const err = new Error(payload.error?.message || "服务暂时不可用。");
         err.status = response.status;
+        err.retryAfter = Number(response.headers?.get?.("Retry-After")) || 0;
         err.code = payload.error?.code || "";
         throw err;
       }
@@ -105,6 +108,11 @@
   }
 
   window.jiaoliuApi = Object.freeze({
+    catalog: () => request("/disciplines", { v2: true }),
+    usage: () => request("/usage", { v2: true }),
+    browse: (params, signal) => request("/advisors", { params, signal, v2: true }),
+    personalize: (body, signal) => request("/matches", { body, signal, v2: true, requestKey: globalThis.crypto?.randomUUID?.(), timeoutMs: 35000 }),
+    reorder: (body, signal) => request("/matches/reorder", { body, signal, v2: true }),
     filters: () => request("/filters"),
     advisors: ({ query, school, college, majors, sort, page, ids }) => request("/advisors", { params: { q: query, school, college, major: majors, sort, page, id: ids } }),
     advisor: id => request("/advisors/" + encodeURIComponent(id)),
