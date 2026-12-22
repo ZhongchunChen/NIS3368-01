@@ -187,3 +187,23 @@ func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, bod
 	}
 	return nil
 }
+
+// RecallV2 never broadens the eligibility set provided by the caller.
+func (c *HTTPAIClient) RecallV2(ctx context.Context, release, text string, ids []string) (map[string]float64, error) {
+	var out struct {
+		Release string
+		Hits    map[string]float64
+	}
+	err := c.postJSON(ctx, "/internal/v2/recall", "", map[string]any{"release": release, "text": text, "ids": ids}, &out)
+	if err != nil || out.Release != release || len(out.Hits) > 100 {
+		return nil, ErrAIUnavailable
+	}
+	return out.Hits, nil
+}
+func (c *HTTPAIClient) ExplainV2(ctx context.Context, text string, evidence map[string]string) map[string]string {
+	var out map[string]string
+	if c.postJSON(ctx, "/internal/v2/explain", "", map[string]any{"text": text, "evidence": evidence}, &out) != nil {
+		return nil
+	}
+	return out
+}
