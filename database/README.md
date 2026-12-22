@@ -113,3 +113,20 @@ WHERE a.snapshot_date = '2026-12-07'
   AND a.status IN ('looking', 'confirmed_recruiting')
 ORDER BY f.school_key, f.name;
 ```
+
+## v2 不可变发布
+
+旧库先在目标库执行 `database/migrations/001_releases.sql`。新库初始化已包含这两张表。使用已校验、完整、已导入同一 MySQL 实例的归档，确认质量报告和任职列表后从仓库根目录执行。输出文件放在仓库外的私有目录。以下示例使用已配置的 MySQL 登录路径。
+
+```sh
+python3 -m database.releases --source "$SNAPSHOT" --revision r1 --output "$PRIVATE/release.json" > "$PRIVATE/stage.sql"
+mysql --login-path=jiaoliu jiaoliu < "$PRIVATE/stage.sql"
+```
+
+记录命令打印的 32 位 release ID。在切换前用同一 JSON 构建独立向量集合，核对数量、抽样、模型与校验值，失败则停止。SQL 存储压缩投影，按实际文件大小检查 max_allowed_packet。禁止从累计合并行重建当日关联。激活和回退均用已验证的目标 ID，核对返回值。
+
+```sh
+python3 -m database.releases --activate "$RELEASE_ID" | mysql --login-path=jiaoliu jiaoliu
+```
+
+切换只改唯一活动指针。旧会话请求遇版本差异返回 409。保留旧投影和向量集合。停用 v2 后可用 001_rollback.sql 改名归档。日常服务只需读取发布表。主键直接定位版本，唯一索引限制日期和批次，年度计数在归档阶段预聚合。未取得真实 EXPLAIN 数据前不添加推测性业务索引。
