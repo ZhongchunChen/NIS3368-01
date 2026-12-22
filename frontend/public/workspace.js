@@ -24,13 +24,14 @@ window.createWorkspace = function createWorkspace(ui) {
     activity: "科研活跃",
     citations: "学术影响",
     school: "院校偏好",
+    program: "项目契合",
   };
   const initial = () => ({
     q: "",
     school: "",
     field: "",
     period: "all",
-    sort: "rank",
+    sort: catalog.items[0].id === "math" ? "name" : "rank",
     order: "asc",
     discipline: [catalog.items[0].id],
     ai: false,
@@ -39,6 +40,7 @@ window.createWorkspace = function createWorkspace(ui) {
     strictAdmission: false,
     degree: "",
     year: "",
+    track: "", mathDegree: "", delivery: "",
     first: "",
     other: "",
     preset: "balanced",
@@ -73,11 +75,15 @@ window.createWorkspace = function createWorkspace(ui) {
     };
   };
   const common = (key) => subjects().length === 1 || subjects().every((x) => x.common.includes(key));
+  const mathOnly = () => subjects().length === 1 && subject().id === "math";
+  const metricKeys = () => subject().metrics || Object.keys(metrics).slice(0, 5);
+  const periodLabel = () => mathOnly() ? "七个完整年度" : subjects().length > 1 ? "各学科统计期" : "快照五年";
   const weights = () =>
-    Object.fromEntries(Object.keys(metrics).map((k, i) => [k, common(k) ? form.weights[i] : 0]));
+    Object.fromEntries(metricKeys().map((k, i) => [k, common(k) ? form.weights[i] : 0]));
   const activeWeights = () => {
     const w = weights();
-    if (!form.degree || !form.year) w.admission = 0;
+    if ("admission" in w && (!form.degree || !form.year)) w.admission = 0;
+    if (mathOnly() && !form.track && !form.mathDegree && !form.delivery) w.program = 0;
     if (!form.first && !form.other) w.school = 0;
     return w;
   };
@@ -107,8 +113,8 @@ window.createWorkspace = function createWorkspace(ui) {
   const list = () =>
     [...state.favorites].filter(
       (id) =>
-        !group ||
-        (group === "*" ? ![...groups.values()].some((ids) => ids.has(id)) : groups.get(group)?.has(id)),
+        catalog.items.some((d) => id.startsWith(d.id + "__")) &&
+        (!group || (group === "*" ? ![...groups.values()].some((ids) => ids.has(id)) : groups.get(group)?.has(id))),
     );
 
   function persist() {
@@ -145,7 +151,7 @@ window.createWorkspace = function createWorkspace(ui) {
     running = paused = loading = false;
     storageKey = "jiaoliu:v2:" + (state.account.user?.publicId || "visitor");
     const valid = (id) => typeof id === "string" && /^[a-z0-9_-]{1,96}$/.test(id);
-    const upgrade = (id) => (catalog.items.some((d) => id.startsWith(d.id + "__")) ? id : "cs__" + id);
+    const upgrade = (id) => (id.includes("__") ? id : "cs__" + id);
     try {
       const data = JSON.parse(localStorage.getItem(storageKey) || "{}");
       state.favorites = new Set((data.ids || []).filter(valid).map(upgrade));
@@ -225,8 +231,8 @@ window.createWorkspace = function createWorkspace(ui) {
         data.total = all.length;
       } else if (action === "match") {
         const p = {
-          degree: form.degree,
-          entryYear: Number(form.year),
+          ...(mathOnly() ? {math: { track: form.track, degree: form.mathDegree, delivery: form.delivery }}
+            : {degree: form.degree, entryYear: Number(form.year)}),
           firstSchools: form.first ? [form.first] : [],
           otherSchools: form.other ? [form.other] : [],
         };
@@ -268,7 +274,7 @@ window.createWorkspace = function createWorkspace(ui) {
       for (const row of data.items) row.advisor.id = row.appointmentId;
       result = data;
       for (const item of data.items) names.set(item.advisor.id, item.advisor.name);
-      remember(data.items.map((x) => ({ ...x.advisor, multiSource: x.multiSource })));
+      remember(data.items.map((x) => ({ ...x.advisor, math: x.math, multiSource: x.multiSource })));
     } catch (error) {
       if (signal.aborted) return;
       if (error.status === 401 && state.account.user) {
@@ -306,7 +312,7 @@ window.createWorkspace = function createWorkspace(ui) {
       ${
         !form.ai
           ? control("period", "统计区间", [
-              ["all", "快照五年"],
+              ["all", periodLabel()],
               ["recent", "最近两年"],
             ])
           : ""
@@ -317,7 +323,12 @@ window.createWorkspace = function createWorkspace(ui) {
           ? `<h3>推荐偏好</h3>
         <label>研究方向<input class="field" data-form="direction" maxlength="200" value="${esc(form.direction)}"></label>
         <label>项目摘要<textarea class="field" data-form="summary" maxlength="4000">${esc(form.summary)}</textarea></label>
-        ${control("degree", "目标学位", [
+        ${mathOnly() ? `
+        ${control("track", "数学方向", [["", "不限"], ["pure", "纯数学"], ["applied", "应用数学"]])}
+        ${control("mathDegree", "项目学位", [["", "不限"], ["phd", "博士"], ["ms", "硕士"]])}
+        ${control("delivery", "授课方式", [["", "不限"], ["campus", "校内"], ["online", "线上"]])}
+        <p class="supporting">项目契合按已选条件的命中比例计分。项目开放申请不代表导师正在招生。</p>`
+        : common("admission") ? `${control("degree", "目标学位", [
           ["", "不限"],
           ["phd", "博士"],
           ["ms", "硕士"],
@@ -325,6 +336,7 @@ window.createWorkspace = function createWorkspace(ui) {
         ])}
         <label>入学年<input class="field" type="number" min="1900" max="2200" data-form="year" value="${esc(form.year)}"></label>
         <label class="v2-toggle"><input type="checkbox" data-form="strictAdmission" ${form.strictAdmission ? "checked" : ""}> 只看明确招收该学位和入学年的导师</label>
+        ` : ""}
         ${control("first", "首选院校", schools)}${control("other", "备选院校", schools)}
         ${control("preset", "权重预设", [
           ["balanced", "均衡"],
@@ -332,15 +344,15 @@ window.createWorkspace = function createWorkspace(ui) {
           ["activity", "科研活跃优先"],
           ["custom", "自定义"],
         ])}
-        ${Object.values(metrics)
+        ${metricKeys().map((k) => metrics[k])
           .map(
             (name, i) => `<label>${name} <output>${form.weights[i]}</output>
-          <input type="range" min="0" max="100" data-weight="${i}" value="${form.weights[i]}" ${common(Object.keys(metrics)[i]) ? "" : "disabled"}></label>`,
+          <input type="range" min="0" max="100" data-weight="${i}" value="${form.weights[i]}" ${common(metricKeys()[i]) ? "" : "disabled"}></label>`,
           )
           .join("")}
         <p id="v2-weight-hint" class="supporting" aria-live="polite">${esc(weightHint())}</p>
         ${button("reorder", "仅调权重排 · 免费", loading || !result.matchId || !!weightProblem(true))}
-        <p class="supporting">未填写目标学位与入学年或意向院校时，对应指标不计分。语义检索会将脱敏后的方向和摘要发送给模型服务，每次匹配最多消耗 1 次额度。</p>`
+        <p class="supporting">未填写的偏好不计分。语义检索会将脱敏后的方向和摘要发送给模型服务，每次匹配最多消耗 1 次额度。</p>`
           : ""
       }
       <button class="primary" ${loading || (form.ai && weightProblem(false)) ? "disabled" : ""}>${form.ai ? "开始匹配" : "搜索"}</button>
@@ -371,7 +383,10 @@ window.createWorkspace = function createWorkspace(ui) {
       ? `<label><input type="checkbox" data-pick="${esc(a.id)}" ${selected.has(a.id) ? "checked" : ""} ${running ? "disabled" : ""}> 选择 ${esc(a.name)}</label>
       ${draft?.version ? button("edit", "编辑草稿", running, a.id) : ""}
       <span>${esc(draft?.status)}</span>`
-      : `<span>院校排名 ${row.schoolRank ? "#" + esc(row.schoolRank) : "—"} · 引用观测 ${esc(a.citationObservedAt || "—")}</span>`;
+      : row.math ? "" : `<span>院校排名 ${row.schoolRank ? "#" + esc(row.schoolRank) : "—"} · 引用观测 ${esc(a.citationObservedAt || "—")}</span>`;
+    const m = row.math;
+    const role = {core:"核心教职", affiliate:"关联教职", emeritus:"荣休", other_appointment:"其他任职"}[m?.role] || "任职待核实";
+    const program = m ? `<span>${esc(m.programName)} · ${esc(role)} · ${m.track === "pure" ? "纯数学" : "应用数学"} · ${m.degree === "ms" ? "硕士" : "博士"} · ${m.delivery === "online" ? "线上" : "校内"} · OpenAlex ${m.scope === "openalex_sample" ? "样本" : "已完成查询"} · 招生未核实</span>` : "";
     const score = Number.isFinite(row.matchScore)
       ? `<details class="v2-score">
       <summary>匹配 ${row.matchScore.toFixed(1)} 分 · 覆盖率 ${Math.round(row.coverage * 100)}%</summary>
@@ -391,13 +406,13 @@ window.createWorkspace = function createWorkspace(ui) {
         .join("")}
       <p>${esc(row.reason)}</p><p class="supporting">${esc(row.evidence)}</p></details>`
       : "";
-    return `<div class="v2-row"><div class="v2-meta">${meta}</div>${renderAdvisor({ ...a, multiSource: row.multiSource })}${score}</div>`;
+    return `<div class="v2-row"><div class="v2-meta">${meta}${program}</div>${renderAdvisor({ ...a, math: m, multiSource: row.multiSource })}${score}</div>`;
   }
   function html() {
     const sorts =
       subjects().length > 1
         ? [["name", "姓名"]]
-        : [
+        : mathOnly() ? [["name", "姓名"], ["publications", "收录论文数"]] : [
             ["rank", "院校排名"],
             ["name", "姓名"],
             ["publications", "论文数"],
@@ -415,7 +430,7 @@ window.createWorkspace = function createWorkspace(ui) {
       <div class="result-head v2-actions"><h2>${result.total} 位导师</h2>
         ${!saved() && !result.matchId ? sorts.map(([k, title]) => button("sort", title + (k === form.sort ? (form.order === "asc" ? " ↑" : " ↓") : " ↕"), loading, k)).join("") : ""}
       </div>
-      <div class="v2-status" role="status">${esc(catalog.snapshotDate)} · ${!saved() && !form.ai && form.period === "recent" ? "最近两年" : "快照五年"}
+      <div class="v2-status" role="status">${saved() || subjects().length > 1 ? "按各学科快照统计" : esc(subject().snapshotDate || catalog.snapshotDate)} · ${saved() ? "全部统计期" : !form.ai && form.period === "recent" ? "最近两年" : periodLabel()}
         ${mode ? ` · ${mode} · 筛选 ${result.filteredTotal} 条任职 · 评分 ${result.evaluatedTotal} 条 · 保留 ${result.candidateCount} 条候选` : ""}
         <p id="v2-message">${loading ? "正在读取…" : esc(message)}</p></div>
       ${result.items.map(item).join("") || (!loading ? '<p class="empty">暂无符合条件的导师</p>' : "")}
@@ -582,6 +597,10 @@ window.createWorkspace = function createWorkspace(ui) {
     }
     if (key === "discipline") {
       form.field = form.school = form.first = form.other = "";
+      form.degree = form.year = form.track = form.mathDegree = form.delivery = "";
+      form.strictAdmission = false;
+      form.preset = "balanced";
+      form.weights = [...subject().presets.balanced];
       form.sort = "name";
       form.order = "asc";
     }

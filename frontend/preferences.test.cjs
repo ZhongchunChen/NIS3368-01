@@ -21,7 +21,9 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
       const ok = (data) => route.fulfill({ json: { data } });
       if (path === "/api/v2/disciplines") return ok({ releaseId: "r1", snapshotDate: "2026-12-07",
-        items: [subject, { ...subject, id: "history", name: "历史" }] });
+        items: [subject, { ...subject, id: "history", name: "历史" },
+          { ...subject, id: "math", name: "数学", metrics: ["semantic", "program", "activity", "school"],
+            presets: {balanced: [55, 20, 15, 10]} }] });
       if (path === "/api/v2/usage") return ok({ remaining: 3, limit: 3, ipMasked: "127.0.0.0/24" });
       if (path === "/api/v2/advisors") return ok(rows);
       if (request.method() !== "POST") return route.abort();
@@ -67,6 +69,17 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     assert.ok(await page.locator('[data-weight="2"]').isDisabled());
     await weight(0, 0);
     assert.ok(await primary.isDisabled());
+    await el("discipline").nth(2).check();
+    await el("discipline").nth(0).uncheck();
+    await el("discipline").nth(1).uncheck();
+    await el("track").selectOption("applied");
+    await el("mathDegree").selectOption("ms");
+    await el("delivery").selectOption("online");
+    assert.equal(await el("year").count(), 0);
+    await primary.click();
+    await page.locator('[data-do="reorder"]:enabled').waitFor();
+    assert.deepEqual(calls.at(-1).body.preferences.math, {track:"applied", degree:"ms", delivery:"online"});
+    assert.deepEqual(calls.at(-1).body.weights, {semantic:55, program:20, activity:15, school:10});
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

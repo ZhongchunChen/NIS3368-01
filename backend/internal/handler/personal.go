@@ -113,11 +113,16 @@ func (s session) respond(c *gin.Context, dir *directory, w r.Weights, page int) 
 			return
 		}
 	}
+	metrics := dir.registry.ForSubjects(s.Subjects).Metrics()
+	if !w.ValidFor(metrics) {
+		bad(c)
+		return
+	}
 	w = dir.registry.ComparableWeights(s.Subjects, w)
 	for _, key := range s.Disabled {
 		w[key] = 0
 	}
-	if !w.Valid() {
+	if !w.ValidFor(metrics) {
 		bad(c)
 		return
 	}
@@ -139,7 +144,7 @@ func (s session) respond(c *gin.Context, dir *directory, w r.Weights, page int) 
 			response.Conflict(c, "unknown appointment")
 			return
 		}
-		item := public(e, dir.First, dir.Last)
+		item := dir.public(e, false)
 		item["matchScore"] = row.Score
 		item["coverage"] = row.Coverage
 		item["scoreBreakdown"] = row.Parts
@@ -154,7 +159,7 @@ func (s session) respond(c *gin.Context, dir *directory, w r.Weights, page int) 
 	response.OK(c, gin.H{
 		"items": items, "page": page, "pageSize": 30, "total": len(rankedRows),
 		"evaluatedTotal": evaluated, "candidateCount": len(s.Rows), "filteredTotal": s.Filtered,
-		"releaseId": dir.ID, "snapshotDate": dir.Date, "indexVersion": "jl_" + dir.ID,
+		"releaseId": dir.ID, "snapshotDate": dir.snapshotDate(s.Subjects), "indexVersion": "jl_" + dir.ID,
 		"rankingVersion": dir.Version, "mode": s.Mode, "matchId": s.ID, "expiresAt": s.Expires,
 	})
 }
@@ -198,7 +203,7 @@ func (h *V2) Reorder(c *gin.Context) {
 	if !ValidateAllowedParams(c) || !middleware.DecodeStrictJSON(c, 16384, &req) {
 		return
 	}
-	if !req.Weights.Valid() || !handle.MatchString(req.ID) || req.Page < 0 || req.Page > 9999 {
+	if len(req.Weights) == 0 || !handle.MatchString(req.ID) || req.Page < 0 || req.Page > 9999 {
 		bad(c)
 		return
 	}
@@ -260,21 +265,35 @@ func (h *V2) Match(c *gin.Context) {
 		response.BadRequest(c, response.CodeInvalidField, "inconsistent admission targets")
 		return
 	}
-	if req.Weights == nil {
-		req.Weights = r.Weights{"semantic": 55, "admission": 15, "activity": 10, "citations": 10, "school": 10}
-	}
-	w := req.Weights
-	if !w.Valid() || !dir.valid(req.Filters, req.Disciplines) || !distinct(append(slices.Clone(p.First), p.Other...), func(k string) bool { return dir.schools[k] != "" }) || !validDegree(p.Degree, p.Year) {
-		bad(c)
-		return
-	}
 	subjects := req.Disciplines
 	if len(subjects) == 0 {
 		subjects = dir.subjects
 	}
+	policy := dir.registry.ForSubjects(subjects)
+	metrics := policy.Metrics()
+	if p.Math != nil && (policy.Program == nil || !p.Math.Valid()) || slices.Contains(subjects, "math") && p.Degree != "" {
+		bad(c)
+		return
+	}
+	if req.Weights == nil {
+		req.Weights = r.Weights{}
+		for i, v := range policy.Presets()["balanced"] {
+			req.Weights[metrics[i]] = float64(v)
+		}
+	}
+	w := req.Weights
+	if !w.ValidFor(metrics) || !dir.valid(req.Filters, req.Disciplines) || !distinct(append(slices.Clone(p.First), p.Other...), func(k string) bool { return dir.schools[k] != "" }) || !validDegree(p.Degree, p.Year) {
+		bad(c)
+		return
+	}
 	w = dir.registry.ComparableWeights(subjects, maps.Clone(w))
 	var disabled []string
-	if p.Degree == "" {
+	if policy.Program != nil {
+		if p.Math == nil || *p.Math == (r.MathPreferences{}) {
+			disabled = append(disabled, "program")
+			w["program"] = 0
+		}
+	} else if p.Degree == "" {
 		disabled = append(disabled, "admission")
 		w["admission"] = 0
 	}
@@ -282,7 +301,7 @@ func (h *V2) Match(c *gin.Context) {
 		disabled = append(disabled, "school")
 		w["school"] = 0
 	}
-	if !w.Valid() {
+	if !w.ValidFor(metrics) {
 		bad(c)
 		return
 	}

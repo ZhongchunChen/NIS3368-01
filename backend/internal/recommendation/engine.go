@@ -18,11 +18,15 @@ type Values [5]float64
 type Weights map[string]float64
 
 func (w Weights) Valid() bool {
-	if len(w) != len(Names) {
+	return w.ValidFor(Names[:])
+}
+
+func (w Weights) ValidFor(names []string) bool {
+	if len(w) != len(names) {
 		return false
 	}
 	total := 0.
-	for _, k := range Names {
+	for _, k := range names {
 		v, ok := w[k]
 		if !ok || v < 0 || v > 100 || math.IsNaN(v) {
 			return false
@@ -33,10 +37,11 @@ func (w Weights) Valid() bool {
 }
 
 type Preferences struct {
-	Degree string   `json:"degree"`
-	Year   int      `json:"entryYear"`
-	First  []string `json:"firstSchools"`
-	Other  []string `json:"otherSchools"`
+	Math   *MathPreferences `json:"math,omitempty"`
+	Degree string           `json:"degree"`
+	Year   int              `json:"entryYear"`
+	First  []string         `json:"firstSchools"`
+	Other  []string         `json:"otherSchools"`
 }
 
 func (p Preferences) Admission(e *d.Entry) float64 {
@@ -78,6 +83,7 @@ func (p Preferences) School(key string) float64 {
 }
 
 type Policy struct {
+	Program  func(*d.Entry, Preferences) float64
 	Formula  string
 	Activity func(*d.Entry, int, int) float64
 }
@@ -101,7 +107,9 @@ type Engine struct {
 }
 
 func New(c *d.Catalog, discipline string, policy Policy) *Engine {
-	engine := &Engine{Policy: policy, First: c.First, Last: c.Last}
+	window := c.WindowFor(discipline)
+	engine := &Engine{Policy: policy, First: window.First, Last: window.Last}
+	seen := map[string]bool{}
 	var groups [5][]float64
 	for i := range c.Entries {
 		e := &c.Entries[i]
@@ -109,6 +117,12 @@ func New(c *d.Catalog, discipline string, policy Policy) *Engine {
 			continue
 		}
 		v := engine.Observe(e, Preferences{}, Unknown)
+		if policy.Program != nil && v[2] >= 0 && e.PersonID != "" {
+			if seen[e.PersonID] {
+				continue
+			}
+			seen[e.PersonID] = true
+		}
 		for _, j := range []int{2, 3} {
 			if v[j] >= 0 {
 				groups[j] = append(groups[j], math.Log1p(v[j]))
@@ -127,6 +141,10 @@ func New(c *d.Catalog, discipline string, policy Policy) *Engine {
 
 func (eng *Engine) Observe(e *d.Entry, p Preferences, research float64) Values {
 	v := Values{research, p.Admission(e), eng.Policy.Activity(e, eng.First, eng.Last), Unknown, p.School(e.School)}
+	if eng.Policy.Program != nil {
+		v[1] = eng.Policy.Program(e, p)
+		return v
+	}
 	if e.Advisor.Citations != nil && e.Advisor.CitationObservedAt != "" {
 		v[3] = float64(*e.Advisor.Citations)
 	}
@@ -147,7 +165,7 @@ type Part struct {
 type Result struct {
 	Score    float64 `json:"matchScore"`
 	Coverage float64 `json:"coverage"`
-	Parts    [5]Part `json:"scoreBreakdown"`
+	Parts    []Part  `json:"scoreBreakdown"`
 }
 
 func (eng *Engine) Score(v Values, w Weights, mode string) (r Result, ok bool) {
@@ -156,10 +174,20 @@ func (eng *Engine) Score(v Values, w Weights, mode string) (r Result, ok bool) {
 		formulas[0] = "common.keywords.v1"
 	}
 	units := [5]string{"similarity", "status", "weightedWorks", "citations", "preference"}
+	keys := Names
+	if eng.Policy.Program != nil {
+		keys[1], keys[3] = "program", ""
+		formulas[1] = "math.program.v1"
+		units[1], units[2] = "preference", "fractionalWorks"
+	}
+	var parts [5]Part
 	total, used := 0., 0.
-	for i, k := range Names {
+	for i, k := range keys {
+		if k == "" {
+			continue
+		}
 		total += w[k]
-		p := &r.Parts[i]
+		p := &parts[i]
 		p.ID = k
 		p.Formula = formulas[i]
 		p.Unit = units[i]
@@ -180,17 +208,21 @@ func (eng *Engine) Score(v Values, w Weights, mode string) (r Result, ok bool) {
 		p.Value = &x
 		used += w[k]
 	}
-	if used <= 0 || w["semantic"] > 0 && r.Parts[0].Value == nil {
+	if used <= 0 || w["semantic"] > 0 && parts[0].Value == nil {
 		return r, false
 	}
 	r.Coverage = used / total
-	for i, k := range Names {
-		p := &r.Parts[i]
+	for i, k := range keys {
+		if k == "" {
+			continue
+		}
+		p := &parts[i]
 		if p.Value != nil {
 			p.Weight = w[k] / used
 			p.Contribution = 100 * p.Weight * (*p.Value)
 			r.Score += p.Contribution
 		}
+		r.Parts = append(r.Parts, *p)
 	}
 	r.Score = min(100, r.Score)
 	return r, true

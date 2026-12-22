@@ -136,3 +136,5 @@ sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
 ## 公开导师资料更新
 
 使用 `./data_update/refresh-faculty run --fresh` 可在独立目录中执行空库更新。新快照包含独立的 DBLP 账本、合并后的逐篇署名和按来源记录的总引用。建议先检查版本证据、作者归属与字段缺口，再导入数据库。详见[采集、验收与导入说明](data_update/README.md)。
+
+数学试点可单独或与 CS 联合发布，默认仍只开放 CS。参见[数据库迁移与回切](database/README.md#数学试点与联合发布)和[数学推荐指标](docs/frontend/api.md#数学试点)。

@@ -335,3 +335,66 @@ func TestResultStoreFailureDoesNotStartAI(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestMathMatchAndReorder(t *testing.T) {
+	socket := os.Getenv("JL_TEST_REDIS_SOCKET")
+	if socket == "" {
+		t.Skip("requires disposable redis socket")
+	}
+	h := fixtureV2()
+	h.Redis = redis.NewClient(&redis.Options{Network: "unix", Addr: socket})
+	defer h.Redis.Close()
+	cat := h.Source.(fakeRelease).cat
+	for _, track := range []string{"pure", "applied"} {
+		e := d.Entry{ID: "math__" + track, Discipline: "math", School: "a", PersonID: "same", Research: "geometry", Math: &d.MathFeatures{Track: track, Degree: "ms", AnnualCredit: map[int]float64{2020: .25}}}
+		e.Advisor.ID = track
+		cat.Entries = append(cat.Entries, e)
+		cat.ByID[e.ID] = &e
+	}
+	g := gin.New()
+	g.POST("/", h.Match)
+	g.POST("/template", h.Template)
+	g.POST("/reorder", h.Reorder)
+	var cookie *http.Cookie
+	post := func(path, body string, status int) string {
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		if cookies := w.Result().Cookies(); len(cookies) > 0 {
+			cookie = cookies[0]
+		}
+		return w.Body.String()
+	}
+	for _, variant := range []string{"1", "2"} {
+		draft := post("/template", `{"appointmentId":"math__pure","releaseId":"test","variant":`+variant+`}`, 200)
+		if !strings.Contains(draft, "MS ") || strings.Contains(draft, "PhD") {
+			t.Fatal(draft)
+		}
+	}
+	weights := `{"program":100,"school":0,"semantic":0,"activity":0}`
+	body := `{"disciplineIds":["math"],"preferences":{"math":{"track":"pure"}},"weights":` + weights + `}`
+	post("/", strings.Replace(body, "pure", "fiction", 1), 400)
+	post("/", strings.Replace(body, `["math"]`, `["cs","math"]`, 1), 400)
+	var response struct {
+		Data struct {
+			MatchID string
+			Items   []struct {
+				AppointmentID string
+				MatchScore    float64
+			}
+		}
+	}
+	raw := post("/", body, 200)
+	if json.Unmarshal([]byte(raw), &response) != nil || len(response.Data.Items) != 1 || response.Data.Items[0].AppointmentID != "math__pure" || response.Data.Items[0].MatchScore != 100 || strings.Contains(raw, "annualCredit") {
+		t.Fatal(raw)
+	}
+	post("/reorder", `{"matchId":"`+response.Data.MatchID+`","weights":`+weights+`}`, 200)
+	post("/reorder", `{"matchId":"`+response.Data.MatchID+`","weights":{"semantic":0,"admission":100,"citations":0,"school":0,"activity":0}}`, 400)
+}

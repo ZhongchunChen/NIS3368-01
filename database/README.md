@@ -149,3 +149,23 @@ python3 -m database.releases --activate "$RELEASE_ID" | mysql --login-path=jiaol
 校验包含模型名、余弦距离、规模、完整 ID 集合、归属元数据和脱敏文本 SHA-256。旧版缺少 text_sha256 的集合不能通过新校验，应使用新批次构建并保留旧版供回滚。摘要能发现映射错误与文本变化，无法证明模型实际产出的向量质量。发布前仍需人工核对来源和抽样查询。
 
 核对输出的 ID 与条数再重启读取服务。建库中断后保留旧活动指针，新建批次进行重试，禁止把不完整集合标记为已验收。切换 SQL 仅检查投影完整性，无法代替外部向量集合的抽样检查。
+
+## 数学试点与联合发布
+
+数学导入与线上推荐分开切换。采集器维护 `math_current_snapshot`，v2 API 只读 `active_release` 指向的不可变投影。只运行 CS 时无需建数学表或执行 002。
+
+1. 在已有 v2 库上先执行 `database/math_schema.sql`，再一次性执行 `database/migrations/002_math_releases.sql`。已有 CS 版本保留原日期外键。数学使用快照内容 ID 外键，联合发布同时绑定两者。每次发布使用新批次名。
+2. 使用专用导入账号时，由管理员执行 `database/math_roles.sql`，将 `jl_math_import` 设为该账号的默认角色。示例库名为 jiaoliu。配置 `MATH_MYSQL_USER`、`MATH_MYSQL_PASSWORD`。API 角色无需访问数学原表。
+3. 按[试点流程](../data_update/math_pilot/README.md)核验并同步同一份 snapshot.json。确认来源授权、样本范围、署名归属和任职身份。使用安装了 data_update/requirements.lock 的环境从仓库根目录执行下列命令。CS_ARCHIVE 指向已入库的完整 CS 归档，MATH_JSON 指向同一数学快照文件，PRIVATE 为私有工作目录。
+
+```sh
+python -m database.releases --source "$CS_ARCHIVE" --math-snapshot "$MATH_JSON" \
+  --revision joint_001 --output "$PRIVATE/joint.json" > "$PRIVATE/joint.sql"
+mysql --login-path=jiaoliu jiaoliu < "$PRIVATE/joint.sql"
+(cd ai && python -m worker.index_release "$PRIVATE/joint.json" --dry-run)
+```
+
+4. 仅发数学时省略 `--source`。按上节执行向量构建、独立复验和激活，使用对应 JSON 与发布 ID。按需设置 `V2_DISCIPLINES=cs,math` 或 `math` 并重建后端。若开放学科与发布内容没有交集，目录不可用。只改当前数学快照指针不会刷新推荐。
+5. 回切旧版 CS 前先确保开放范围包含 cs，再激活已验证的 CS 发布 ID。无需删除数学表。002_rollback.sql 仅用于已无任何数学发布引用的库，仍有引用时会拒绝执行。保留历史版本供复验。
+
+`python -m unittest database.test_math_release` 使用合成署名与项目。设置 MYSQL_TEST_COMMAND 后会创建并清理独立测试库，验证采集入库、重复同步、迁移、三种发布和回切。另提供以 /jiaoliu 结尾的 TEST_MYSQL_DSN 时，会调用 Go 校验联合发布及学科开关。仅在可丢弃的测试实例执行。
