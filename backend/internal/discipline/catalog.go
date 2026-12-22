@@ -57,20 +57,36 @@ type Store struct {
 func (s *Store) Load(ctx context.Context) (*Catalog, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var id string
-	db := s.DB.WithContext(ctx)
-	if err := db.Raw("SELECT release_id FROM active_release WHERE slot=1").Row().Scan(&id); err != nil {
-		return nil, err
+	if s == nil || s.DB == nil {
+		return nil, errors.New("release store unavailable")
 	}
+	db := s.DB.WithContext(ctx)
+	var active struct {
+		ReleaseID string `gorm:"column:release_id"`
+	}
+	tx := db.Raw("SELECT release_id FROM active_release WHERE slot=1").Scan(&active)
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+	if tx.RowsAffected == 0 || active.ReleaseID == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	id := active.ReleaseID
 	if s.active != nil && s.active.ID == id {
 		return s.active, nil
 	}
-	var blob []byte
-	var checksum string
-	if err := db.Raw("SELECT projection,projection_checksum FROM data_releases WHERE release_id=?", id).Row().Scan(&blob, &checksum); err != nil {
-		return nil, err
+	var release struct {
+		Projection []byte `gorm:"column:projection"`
+		Checksum   string `gorm:"column:projection_checksum"`
 	}
-	c, err := decode(id, checksum, blob)
+	tx = db.Raw("SELECT projection,projection_checksum FROM data_releases WHERE release_id=?", id).Scan(&release)
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+	if tx.RowsAffected == 0 || len(release.Projection) == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	c, err := decode(id, release.Checksum, release.Projection)
 	if err != nil {
 		return nil, err
 	}

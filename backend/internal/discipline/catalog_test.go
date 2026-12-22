@@ -3,11 +3,60 @@ package discipline
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
+
+type failingSQLDriver struct{ err error }
+
+func (d failingSQLDriver) Open(string) (driver.Conn, error) { return failingSQLConn{err: d.err}, nil }
+
+type failingSQLConn struct{ err error }
+
+func (c failingSQLConn) Prepare(string) (driver.Stmt, error) { return nil, c.err }
+func (c failingSQLConn) Close() error                        { return nil }
+func (c failingSQLConn) Begin() (driver.Tx, error)           { return nil, c.err }
+
+type failingConnector struct{ err error }
+
+func (c failingConnector) Connect(context.Context) (driver.Conn, error) {
+	return failingSQLConn{err: c.err}, nil
+}
+func (c failingConnector) Driver() driver.Driver { return failingSQLDriver{err: c.err} }
+
+func TestStoreLoadMissingTableReturnsErrorWithoutPanic(t *testing.T) {
+	missingErr := errors.New("Error 1146: Table 'jiaoliu.active_release' doesn't exist")
+	sqlDB := sql.OpenDB(failingConnector{err: missingErr})
+	defer sqlDB.Close()
+
+	db, err := gorm.Open(
+		mysql.New(mysql.Config{
+			Conn:                      sqlDB,
+			SkipInitializeWithVersion: true,
+		}),
+		&gorm.Config{
+			PrepareStmt: true,
+			Logger:      gormlogger.Default.LogMode(gormlogger.Silent),
+		},
+	)
+	if err != nil {
+		t.Fatalf("open stub gorm db: %v", err)
+	}
+	store := &Store{DB: db, Enabled: []string{"cs"}}
+	if _, err := store.Load(context.Background()); err == nil {
+		t.Fatal("expected error when active_release table is missing")
+	}
+}
 
 func TestIntegrity(t *testing.T) {
 	var b bytes.Buffer
