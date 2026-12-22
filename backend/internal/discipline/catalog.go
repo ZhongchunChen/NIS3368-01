@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 
 	"gorm.io/gorm"
@@ -45,9 +46,10 @@ type Catalog struct {
 }
 
 type Store struct {
-	DB     *gorm.DB
-	mu     sync.Mutex
-	active *Catalog
+	Enabled []string
+	DB      *gorm.DB
+	mu      sync.Mutex
+	active  *Catalog
 }
 
 func (s *Store) Load(ctx context.Context) (*Catalog, error) {
@@ -68,6 +70,9 @@ func (s *Store) Load(ctx context.Context) (*Catalog, error) {
 	}
 	c, err := decode(id, checksum, blob)
 	if err != nil {
+		return nil, err
+	}
+	if err = c.limitTo(s.Enabled); err != nil {
 		return nil, err
 	}
 	s.active = c
@@ -102,4 +107,22 @@ func decode(id, checksum string, blob []byte) (*Catalog, error) {
 		c.ByID[e.ID] = e
 	}
 	return c, nil
+}
+
+// limitTo runs once, before publishing the catalog to concurrent readers.
+// Rebuild both views together, so direct ID lookups cannot bypass the gate.
+func (c *Catalog) limitTo(enabled []string) error {
+	if len(enabled) == 0 {
+		return errors.New("no enabled discipline")
+	}
+	c.Entries = slices.DeleteFunc(c.Entries, func(e Entry) bool { return !slices.Contains(enabled, e.Discipline) })
+	if len(c.Entries) == 0 {
+		return errors.New("no published appointments for enabled disciplines")
+	}
+	clear(c.ByID)
+	for i := range c.Entries {
+		e := &c.Entries[i]
+		c.ByID[e.ID] = e
+	}
+	return nil
 }

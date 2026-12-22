@@ -15,6 +15,7 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/recommendation"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
 )
@@ -32,6 +33,12 @@ func run() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
+	registry := recommendation.CS()
+	for _, id := range cfg.V2Disciplines {
+		if _, ok := registry[id]; !ok {
+			return fmt.Errorf("unregistered V2_DISCIPLINES entry %q", id)
+		}
+	}
 	time.Local = cfg.Location
 
 	log, err := config.NewLogger(cfg)
@@ -90,7 +97,7 @@ func run() error {
 	quotaSvc := service.NewQuotaService(quotaStore, cfg.Location, cfg.Quota.Tier1Daily, cfg.Quota.Tier2Daily)
 
 	generation := handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc, authSvc, log)
-	generation.Releases = &discipline.Store{DB: db}
+	generation.Releases = &discipline.Store{DB: db, Enabled: cfg.V2Disciplines}
 	retrieval, _ := aiClient.(handler.Retrieval)
 	router := newRouter(cfg, log, RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -106,7 +113,7 @@ func run() error {
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 		GenerationHandler:  generation,
-		V2:                 &handler.V2{Source: generation.Releases, Redis: redisClient, Generation: generation, AI: retrieval, Production: cfg.AppEnv == "production"},
+		V2:                 &handler.V2{Registry: registry, Source: generation.Releases, Redis: redisClient, Generation: generation, AI: retrieval, Production: cfg.AppEnv == "production"},
 		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc),
 	})
 

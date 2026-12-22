@@ -106,6 +106,7 @@ services:
       APP_ENV: ${APP_ENV:-development}
       TZ: Asia/Shanghai
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      V2_DISCIPLINES: ${V2_DISCIPLINES:-cs}
       V2_WORKSPACE_ENABLED: ${V2_WORKSPACE_ENABLED:-true}
       V2_MATCHING_ENABLED: ${V2_MATCHING_ENABLED:-true}
       BACKEND_HOST: 0.0.0.0

@@ -294,3 +294,18 @@ func TestExplanationBudget(t *testing.T) {
 		cancel()
 	}
 }
+
+func TestReorderRejectsDisabledDiscipline(t *testing.T) {
+	h := fixtureV2()
+	g := gin.New()
+	g.GET("/", func(c *gin.Context) {
+		dir := h.catalog(c)
+		s := session{Subjects: []string{"cs", "history"}, Release: dir.ID, Mode: "semantic"}
+		s.respond(c, dir, r.Weights{"semantic": 100, "activity": 0, "school": 0, "admission": 0, "citations": 0}, 1)
+	})
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

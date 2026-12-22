@@ -21,3 +21,19 @@ func TestIntegrity(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDisciplineGateRebuildsLookup(t *testing.T) {
+	c := Catalog{ByID: map[string]*Entry{}, Entries: []Entry{{ID: "history__a", Discipline: "history"}, {ID: "cs__b", Discipline: "cs"}}}
+	for i := range c.Entries {
+		c.ByID[c.Entries[i].ID] = &c.Entries[i]
+	}
+	if err := c.limitTo([]string{"cs"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Entries) != 1 || len(c.ByID) != 1 || c.ByID["history__a"] != nil || c.ByID["cs__b"] != &c.Entries[0] {
+		t.Fatal("hidden records accessible or index stale")
+	}
+	if c.limitTo([]string{"history"}) == nil {
+		t.Fatal("empty release should be unavailable")
+	}
+}

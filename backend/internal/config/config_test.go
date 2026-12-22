@@ -305,3 +305,17 @@ func TestAILimit(t *testing.T) {
 		t.Fatal(err, cfg.AI.MaxInFlight)
 	}
 }
+
+func TestV2DisciplineAllowlist(t *testing.T) {
+	cfg, err := LoadFromEnv(mapLookup(nil))
+	if err != nil || !reflect.DeepEqual(cfg.V2Disciplines, []string{"cs"}) {
+		t.Fatal(err, cfg.V2Disciplines)
+	}
+	cfg, err = LoadFromEnv(mapLookup(map[string]string{"V2_DISCIPLINES": "CS, history,cs"}))
+	if err != nil || !reflect.DeepEqual(cfg.V2Disciplines, []string{"cs", "history"}) {
+		t.Fatal(err, cfg.V2Disciplines)
+	}
+	if _, err := LoadFromEnv(mapLookup(map[string]string{"V2_DISCIPLINES": ", ,"})); err == nil {
+		t.Fatal("empty list accepted")
+	}
+}

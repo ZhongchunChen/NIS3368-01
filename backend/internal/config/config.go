@@ -25,6 +25,7 @@ const (
 type Config struct {
 	AppEnv                            string
 	DisableWorkspace, DisableMatching bool
+	V2Disciplines                     []string
 	Timezone                          string
 	Location                          *time.Location
 	Server                            ServerConfig
@@ -298,10 +299,17 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		jwtSecret = "dev-insecure-jwt-secret-change-me"
 	}
 
+	disciplines := parseCSVLower(getStr("V2_DISCIPLINES", "cs"))
+	if len(disciplines) == 0 {
+		return Config{}, errors.New("V2_DISCIPLINES requires at least one discipline")
+	}
 	cfg := Config{
-		AppEnv: appEnv, DisableWorkspace: !workspace, DisableMatching: !matching,
-		Timezone: tz,
-		Location: loc,
+		AppEnv:           appEnv,
+		DisableWorkspace: !workspace,
+		DisableMatching:  !matching,
+		V2Disciplines:    disciplines,
+		Timezone:         tz,
+		Location:         loc,
 		Server: ServerConfig{
 			Host:              host,
 			Port:              port,

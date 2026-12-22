@@ -107,6 +107,12 @@ func (s session) respond(c *gin.Context, dir *directory, w r.Weights, page int) 
 		response.Conflict(c, "release changed")
 		return
 	}
+	for _, id := range s.Subjects {
+		if dir.engines[id] == nil {
+			response.Conflict(c, "discipline availability changed")
+			return
+		}
+	}
 	w = dir.registry.ComparableWeights(s.Subjects, w)
 	for _, key := range s.Disabled {
 		w[key] = 0
