@@ -13,9 +13,9 @@ from app.config import Settings, is_deepseek_base_url
 T = TypeVar("T")
 
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
-# Keep requests within the deployed Qwen endpoint's 25-input limit.
+# Keep requests within the deployed Qwen endpoint's 20-input limit.
 # Vector sync can group more records into one Chroma write.
-_EMBEDDING_REQUEST_BATCH_SIZE = 24
+_EMBEDDING_REQUEST_BATCH_SIZE = 20
 
 
 class LLMError(RuntimeError):
