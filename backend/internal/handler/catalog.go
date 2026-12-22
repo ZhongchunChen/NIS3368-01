@@ -43,6 +43,7 @@ type V2 struct {
 
 type directory struct {
 	*d.Catalog
+	bySchool map[string][]*d.Entry
 	schools  map[string]string
 	fields   []string
 	engines  r.Engines
@@ -70,12 +71,14 @@ func (h *V2) catalog(c *gin.Context) *directory {
 		response.ServiceUnavailable(c, "unsupported release")
 		return nil
 	}
-	dir := &directory{Catalog: cat, schools: map[string]string{}, fields: []string{}, engines: engines, registry: registry}
+	dir := &directory{Catalog: cat, bySchool: make(map[string][]*d.Entry), schools: map[string]string{}, fields: []string{}, engines: engines, registry: registry}
 	for id := range engines {
 		dir.subjects = append(dir.subjects, id)
 	}
 	slices.Sort(dir.subjects)
-	for _, e := range cat.Entries {
+	for i := range cat.Entries {
+		e := &cat.Entries[i]
+		dir.bySchool[e.School] = append(dir.bySchool[e.School], e)
 		dir.schools[e.School] = e.Advisor.School
 		for _, f := range e.Fields {
 			if !slices.Contains(dir.fields, f) {
@@ -181,15 +184,30 @@ func (dir *directory) valid(f filters, disc []string) bool {
 func (dir *directory) selectEntries(f filters, ids, subjects []string) []*d.Entry {
 	out := make([]*d.Entry, 0)
 	terms := r.Terms(f.Query)
-	for i := range dir.Entries {
-		e := &dir.Entries[i]
+	var subset []*d.Entry
+	n := len(dir.Entries)
+	if len(ids) > 0 {
+		for _, id := range ids {
+			if e := dir.ByID[id]; e != nil {
+				subset = append(subset, e)
+			}
+		}
+		n = len(subset)
+	} else if len(f.Schools) == 1 && dir.bySchool != nil {
+		subset = dir.bySchool[f.Schools[0]]
+		n = len(subset)
+	}
+	for i := range n {
+		var e *d.Entry
+		if subset != nil {
+			e = subset[i]
+		} else {
+			e = &dir.Entries[i]
+		}
 		if len(subjects) > 0 && !slices.Contains(subjects, e.Discipline) {
 			continue
 		}
 		if f.Degree != "" && (r.Preferences{Degree: f.Degree, Year: f.Year}).Admission(e) != 1 {
-			continue
-		}
-		if len(ids) > 0 && !slices.Contains(ids, e.ID) {
 			continue
 		}
 		if len(f.Schools) > 0 && !slices.Contains(f.Schools, e.School) {

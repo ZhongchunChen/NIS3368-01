@@ -196,3 +196,16 @@ func TestMultiDisciplineRanking(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 }
+
+func TestDirectoryIndexIntersection(t *testing.T) {
+	h := fixtureV2()
+	g := gin.New()
+	g.GET("/", h.Advisors)
+	for url, want := range map[string]int{"/?id=cs__a&school=b": 0, "/?id=cs__a&school=a": 1, "/?school=b": 1, "/?school=a&school=b": 2, "/?school=b&degree=phd&entryYear=2027": 0} {
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), fmt.Sprintf(`"total":%d`, want)) {
+			t.Error(url, w.Code, w.Body.String())
+		}
+	}
+}
