@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"net/http"
-	"runtime/debug"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -19,8 +18,6 @@ func Logger(log *zap.Logger) gin.HandlerFunc {
 
 	return func(c *gin.Context) {
 		start := time.Now()
-		path := c.Request.URL.Path
-		query := c.Request.URL.RawQuery
 
 		c.Next()
 
@@ -30,15 +27,13 @@ func Logger(log *zap.Logger) gin.HandlerFunc {
 		fields := []zap.Field{
 			zap.String("request_id", response.RequestID(c)),
 			zap.String("method", c.Request.Method),
-			zap.String("path", path),
-			zap.String("query", query),
+			zap.String("route", c.FullPath()),
 			zap.Int("status", status),
 			zap.Duration("latency", latency),
-			zap.String("client_ip", c.ClientIP()),
 			zap.Int("bytes", c.Writer.Size()),
 		}
 		if len(c.Errors) > 0 {
-			fields = append(fields, zap.String("errors", c.Errors.String()))
+			fields = append(fields, zap.Int("error_count", len(c.Errors)))
 		}
 
 		switch {
@@ -65,9 +60,7 @@ func Recovery(log *zap.Logger) gin.HandlerFunc {
 				log.Error("panic recovered",
 					zap.String("request_id", response.RequestID(c)),
 					zap.String("method", c.Request.Method),
-					zap.String("path", c.Request.URL.Path),
-					zap.Any("panic", rec),
-					zap.ByteString("stack", debug.Stack()),
+					zap.String("route", c.FullPath()),
 				)
 				if !c.Writer.Written() {
 					response.InternalError(c, "internal server error")
