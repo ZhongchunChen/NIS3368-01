@@ -1,4 +1,4 @@
-"""Read-only MySQL repository for loading faculty profiles, evidence, and DBLP papers."""
+"""Read-only MySQL repository for loading faculty profiles, evidence, and attributed papers."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ class PaperRef:
     title: str
     year: int
     venue: str
+    kind: str = "legacy"
 
 
 @dataclass(frozen=True)
@@ -49,8 +50,8 @@ def build_embedding_text(doc: FacultyDocument) -> str:
     if doc.statements:
         parts.append("Research summary: " + " ".join(doc.statements[:3])[:1500])
     if doc.papers:
-        paper_lines = [f"{p.title} ({p.venue} {p.year})" for p in doc.papers[:10]]
-        parts.append("Recent DBLP papers: " + "; ".join(paper_lines))
+        paper_lines = [f"{p.title} ({p.kind}, {p.venue} {p.year})" for p in doc.papers[:10]]
+        parts.append("Recent attributed papers: " + "; ".join(paper_lines))
     return "\n".join(parts)[:4000]
 
 
@@ -134,7 +135,7 @@ class MySQLFacultyRepository:
                 evidence_rows = cur.fetchall()
 
                 cur.execute(
-                    "SELECT fp.faculty_id, p.dblp_key, p.title, p.publication_year, p.venue "
+                    "SELECT fp.faculty_id, p.dblp_key, COALESCE(fp.source_metadata->>'$.title',p.title) AS title, COALESCE(JSON_VALUE(fp.source_metadata,'$.year' RETURNING UNSIGNED),p.publication_year) AS publication_year, COALESCE(fp.source_metadata->>'$.venue',p.venue) AS venue, COALESCE(fp.source_metadata->>'$.kind','legacy') AS kind "
                     "FROM faculty_publications AS fp "
                     "JOIN publications AS p ON p.snapshot_date = fp.snapshot_date AND p.dblp_key = fp.dblp_key "
                     "WHERE fp.snapshot_date = %s "
@@ -179,7 +180,7 @@ class MySQLFacultyRepository:
                 evidence_rows = cur.fetchall()
 
                 cur.execute(
-                    "SELECT fp.faculty_id, p.dblp_key, p.title, p.publication_year, p.venue "
+                    "SELECT fp.faculty_id, p.dblp_key, COALESCE(fp.source_metadata->>'$.title',p.title) AS title, COALESCE(JSON_VALUE(fp.source_metadata,'$.year' RETURNING UNSIGNED),p.publication_year) AS publication_year, COALESCE(fp.source_metadata->>'$.venue',p.venue) AS venue, COALESCE(fp.source_metadata->>'$.kind','legacy') AS kind "
                     "FROM faculty_publications AS fp "
                     "JOIN publications AS p ON p.snapshot_date = fp.snapshot_date AND p.dblp_key = fp.dblp_key "
                     f"WHERE fp.snapshot_date = %s AND fp.faculty_id IN ({placeholders}) "
@@ -227,6 +228,7 @@ def _assemble_documents(
         papers_by_id.setdefault(fid, []).append(
             PaperRef(
                 dblp_key=key,
+                kind=row.get("kind", "legacy"),
                 title=" ".join(str(row["title"] or "").split()),
                 year=int(row["publication_year"]),
                 venue=" ".join(str(row["venue"] or "").split()),
