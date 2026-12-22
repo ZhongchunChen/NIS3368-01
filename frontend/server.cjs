@@ -43,6 +43,7 @@ function loadSnapshot(file) {
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/app.css", ["app.css", "text/css; charset=utf-8"]],
+  ["/workspace.js", ["workspace.js", "text/javascript; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/api-client.js", ["api-client.js", "text/javascript; charset=utf-8"]],
   ["/assets/evelyn.png", ["assets/evelyn.png", "image/png"]],
