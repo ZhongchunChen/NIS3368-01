@@ -72,7 +72,7 @@ def test_persistent_release(tmp_path, monkeypatch):
     cfg = load_settings({"CHROMA_PERSIST_DIR": str(tmp_path / "db"),
                          "INTERNAL_API_TOKEN": "test-only-01234567890123456789",
                          "VECTOR_SYNC_ENABLED": "false"})
-    entries = [dict(appointmentId="cs__" + k, research=k, advisor={"papers": []})
+    entries = [dict(appointmentId="cs__" + k, disciplineId="cs", research=k, advisor={"papers": []})
                for k in ("robotics", "math", "art")]
     data = dict(entries=entries)
     raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
@@ -88,6 +88,9 @@ def test_persistent_release(tmp_path, monkeypatch):
     monkeypatch.setattr(index_release, "OpenAICompatibleLLMClient", lambda cfg: LocalVectors())
     monkeypatch.setattr(retrieval, "_client", lambda cfg: LocalVectors())
     monkeypatch.setattr(sys, "argv", ["index_release", str(path)])
+    index_release.main()
+    monkeypatch.setattr(sys, "argv", ["index_release", str(path), "--verify"])
+    monkeypatch.setattr(index_release, "OpenAICompatibleLLMClient", lambda cfg: pytest.fail("unexpected AI call"))
     index_release.main()
     path.write_text(path.read_text().replace("math", "changed"))
     with pytest.raises(ValueError, match="invalid release"):

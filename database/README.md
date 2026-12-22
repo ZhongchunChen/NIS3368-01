@@ -133,8 +133,19 @@ python3 -m database.releases --activate "$RELEASE_ID" | mysql --login-path=jiaol
 
 离线建索引前停用共享同一 Chroma 目录的进程，使用与线上一致的 Python 3.12 环境、嵌入模型和 CHROMA_PERSIST_DIR。建索引会向嵌入供应商发送脱敏研究文本并产生费用，仅对已批准来源和预算执行。发布 ID 取规范 JSON 字节与批次名拼接后 SHA-256 的前 32 位，独立于 gzip 实现。worker 会复算 ID 并拒绝篡改和重复任职。MySQL 另存压缩字节的校验值。旧版缺少 batchRevision 的中间 JSON 请从完整归档重新生成并使用新批次名。
 
+先做离线预检。此步骤只统计任职、学科、脱敏后文档数、字符总数和模型名，不连接 Chroma 或模型。字符数不能直接换算为供应商计费 token。PRIVATE 应使用绝对路径。
+
+```sh
+(cd ai && python -m worker.index_release "$PRIVATE/release.json" --dry-run)
+```
+
+在来源和预算核准后构建集合。构建完成后自动逐条回读核对。第二条命令可以单独复验已建集合，不调用模型。嵌入式 Chroma 的读取服务在构建和复验时都应保持停止。
+
 ```sh
 (cd ai && python -m worker.index_release "$PRIVATE/release.json")
+(cd ai && python -m worker.index_release "$PRIVATE/release.json" --verify)
 ```
+
+校验包含模型名、余弦距离、规模、完整 ID 集合、归属元数据和脱敏文本 SHA-256。旧版缺少 text_sha256 的集合不能通过新校验，应使用新批次构建并保留旧版供回滚。摘要能发现映射错误与文本变化，无法证明模型实际产出的向量质量。发布前仍需人工核对来源和抽样查询。
 
 核对输出的 ID 与条数再重启读取服务。建库中断后保留旧活动指针，新建批次进行重试，禁止把不完整集合标记为已验收。切换 SQL 仅检查投影完整性，无法代替外部向量集合的抽样检查。
