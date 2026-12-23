@@ -2,6 +2,22 @@
 
 The crawler verifies appointments from the official directories of 30 U.S. computer science programs. It corroborates affiliations with CSRankings, checks public recruitment notices and named profiles, and indexes confirmed DBLP authors. Source failures and coverage gaps are recorded in each release. A failed lookup during an incremental run can retain the last verified observation.
 
+## Collect a microelectronics cohort
+
+Run this command from the repository root using Python 3.10 or newer.
+
+```sh
+./data_update/refresh-faculty microelectronics --output ./microelectronics-run
+```
+
+Choose a new output directory for each run. The crawler creates a fresh working directory and writes the offline search page, CSV lists, JSONL dossiers, publication ledger, coverage and source reports to `微电子导师库/`. This command leaves the CS scheduler, CS releases and MySQL database untouched. To use a code-only bundle, run `python3 faculty-refresh.pyz microelectronics --output ./microelectronics-run`.
+
+The default cohort starts from 30 US schools and uses EE/ECE departments, materials science and applied physics programs, graduate directories, and research centers. Coverage varies by school. Inspect source warnings and the number of appointments after every run. University pages may block a direct request. An independent reading of an official source is never shipped as a default seed. It carries no ECE ranking. To change the school subset or website selectors, pass `--sources path/to/specs.json` using the structure in `microelectronics_sources.json`. School keys must have metadata in `school_sources.json`. Confirm source warnings and per-school coverage after changing selectors. The code in `cs30/microelectronics.py` defines the ten overlapping subject labels.
+
+The full run uses DBLP, OpenAlex, Crossref, ORCID, Semantic Scholar and faculty or lab websites for the five-calendar-year publication window. Set `OPENALEX_API_KEY_FILE` to a private credential file for authenticated access. Author totals are displayed separately for OpenAlex, Google Scholar and Semantic Scholar. Split records remain unresolved without independent papers or explicit identifiers. Group sites are followed to research, people, PI, publication and joining pages. A shared lab paper list alone does not assign a publication to an individual. Missing counts remain blank. Use `--profiles-only` to skip bibliography and citation lookups. A directory listing, post or lab link alone cannot establish a current PhD opening.
+
+The listing separates matching page and paper evidence, direct page evidence, repeated title evidence and short labels. The repeated-title test requires at least two different normalized titles under the same topic with one published item. Short labels alone are flagged and excluded in `排除短标签.csv`. Broader indications and isolated paper matches go to the review file. Per-school ZIPs retain the CS loader contract for `database/init_mysql.py`. Source rank fields refer to the CS sampling frame. Use an independent database, because the existing keys do not partition subjects for a single date. The optional `--compare-cs /path/to/美国CS研究生Top30` compares same-school names, profile URLs and identifiers only after classification. Unmatched records can include name variants and transfers.
+
 ## Run with Docker Compose
 
 From the repository root:

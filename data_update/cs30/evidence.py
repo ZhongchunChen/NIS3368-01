@@ -66,6 +66,7 @@ def own_domain(url, school):
     return (
         h == d
         or h.endswith("." + d)
+        or any(h == alias or h.endswith("." + alias) for alias in school.get("additional_domains", []))
         or (d == "northeastern.edu" and h.endswith(".neu.edu"))
     )
 
@@ -290,6 +291,11 @@ def inspect_page(body, url, names, school, linked=False, *, institutional_link=F
     if not result.named and not linked:
         return result
     result.headings = heading
+    # Linked headlines about other professors are not appointment or
+    # admissions statements by the subject of the profile.
+    for box in node.xpath(".//*[contains(concat(' ',normalize-space(@class),' '),' related-news ')]"):
+        if box.getparent() is not None:
+            box.drop_tree()
     paragraphs = []
     seen = set()
     for e in node.xpath(
