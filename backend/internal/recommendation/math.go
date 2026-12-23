@@ -54,6 +54,7 @@ func MathActivity(e *d.Entry, first, last int) float64 {
 
 func Registered() Registry {
 	reg := CS()
+	reg[d.Micro] = microDefinition()
 	reg["math"] = Definition{Name: "数学", Policy: Policy{Formula: "math.activity.fractional.v1", Activity: MathActivity, Program: ProgramFit}, Comparable: []string{"semantic", "school"}}
 	return reg
 }

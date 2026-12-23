@@ -49,10 +49,13 @@ class VectorSyncService:
                                batch_size=self._batch_size, settings=self._settings)
                 summaries = []
                 for subject in (["cs"] if snapshot_date else sorted(subjects)):
-                    if subject not in ("cs", "math"):
+                    if subject == "microelectronics" and os.getenv("MICRO_VECTOR_SYNC_ENABLED", "false").lower() != "true":
+                        continue
+                    if subject not in ("cs", "math", "microelectronics"):
                         raise ValueError("unsupported vector sync discipline")
                     try:
-                        summaries.append(sync_snapshot_vectors(snapshot_date, math=subject == "math", **options))
+                        summaries.append(sync_snapshot_vectors(snapshot_date, math=subject == "math",
+                                                               micro=subject == "microelectronics", **options))
                     except LookupError:
                         if len(subjects) == 1 or snapshot_date:
                             raise

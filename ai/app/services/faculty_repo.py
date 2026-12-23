@@ -109,6 +109,32 @@ class MySQLFacultyRepository:
         finally:
             conn.close()
 
+    def micro_documents(self):
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT snapshot_id, observed_on FROM micro_snapshots "
+                        "ORDER BY observed_on DESC, batch_no DESC LIMIT 1")
+            batch = cur.fetchone()
+            if not batch:
+                raise LookupError("no microelectronics snapshot")
+            sid = batch["snapshot_id"]
+            cur.execute("SELECT faculty_id, school_key, research FROM micro_faculty "
+                        "WHERE snapshot_id=%s ORDER BY faculty_id", (sid,))
+            people = cur.fetchall()
+            cur.execute("SELECT faculty_id, title FROM micro_faculty_publications "
+                        "WHERE snapshot_id=%s AND kind <> 'other' "
+                        "ORDER BY faculty_id, publication_year DESC, work_id", (sid,))
+            titles = {}
+            for work in cur.fetchall():
+                group = titles.setdefault(work["faculty_id"], [])
+                if len(group) < 5:
+                    group.append(work["title"])
+        return sid, [
+            FacultyDocument(str(batch["observed_on"]), row["faculty_id"], row["school_key"],
+                            "", "", "", "microelectronics",
+                            topics=(row["research"], *titles.get(row["faculty_id"], [])))
+            for row in people
+        ]
+
     def math_documents(self):
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute("SELECT snapshot_id,observed_on FROM math_snapshots "

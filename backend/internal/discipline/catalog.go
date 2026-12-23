@@ -18,11 +18,12 @@ import (
 )
 
 type Entry struct {
-	Math     *MathFeatures `json:"math,omitempty"`
-	Title    string        `json:"officialTitle,omitempty"`
-	PersonID string        `json:"personId,omitempty"`
-	Books    map[int]int   `json:"annualBooks,omitempty"`
-	Campus   string        `json:"campus,omitempty"`
+	Micro    *MicroFeatures `json:"microelectronics,omitempty"`
+	Math     *MathFeatures  `json:"math,omitempty"`
+	Title    string         `json:"officialTitle,omitempty"`
+	PersonID string         `json:"personId,omitempty"`
+	Books    map[int]int    `json:"annualBooks,omitempty"`
+	Campus   string         `json:"campus,omitempty"`
 
 	ID         string           `json:"appointmentId"`
 	Discipline string           `json:"disciplineId"`
@@ -76,6 +77,9 @@ func (s *Store) Load(ctx context.Context) (*Catalog, error) {
 				return err
 			}
 		}
+		if slices.Contains(s.Enabled, Micro) {
+			return c.loadMicro(tx)
+		}
 		return nil
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -99,10 +103,13 @@ func (c *Catalog) validate() error {
 	if len(c.Entries) == 0 {
 		return gorm.ErrRecordNotFound
 	}
-	if c.Version == "multi-v2.1" {
+	if c.Version == "multi-v2.1" || c.Version == "multi-v2.2" {
 		w, ok := c.Sources["cs"]
 		if !ok {
-			w = c.Sources["math"]
+			w, ok = c.Sources["math"]
+			if !ok {
+				w = c.Sources[Micro]
+			}
 		}
 		c.First, c.Last, c.Date = w.First, w.Last, w.Date
 	}

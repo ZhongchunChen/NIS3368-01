@@ -86,7 +86,7 @@ class MicroTest(unittest.TestCase):
         self.assertTrue(insert(cmd, sid, rows))
         self.assertEqual(b"2", subprocess.check_output(cmd + ["-NBe", "SELECT COUNT(*) FROM micro_snapshots"]).strip())
         dsn = os.getenv("TEST_MYSQL_DSN", "")
-        if dsn.endswith("/jiaoliu") and (ROOT.parent/"backend/internal/discipline/micro_integration_test.go").exists():
+        if dsn.endswith("/jiaoliu"):
             env = dict(os.environ, MICRO_TEST_DSN=dsn.removesuffix("jiaoliu")+db+"?parseTime=true")
             subprocess.run(["go", "test", "-count=1", "-tags=integration", "./internal/discipline",
                             "-run", "TestMicroSnapshot"], cwd=ROOT.parent/"backend", env=env, check=True)

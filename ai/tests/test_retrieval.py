@@ -115,6 +115,16 @@ def test_persistent_release(tmp_path, monkeypatch):
         assert resp.json()["data"]["hits"] == pytest.approx({"cs__art": .8, "cs__math": 0.})
 
 
+        sid = "f" * 64
+        store.upsert_records([VectorRecord(f"{sid}:art", sid, "art", "", "", "hash", "robotics",
+                                           [1., 0.], cfg.llm_embedding_model)])
+        payload.update(ids=["cs__art", "microelectronics__art"], snapshots={"cs": day, "microelectronics": sid})
+        resp = client.post(url, json=payload, headers=headers)
+        assert resp.json()["data"]["hits"] == pytest.approx({"cs__art": .8, "microelectronics__art": 1.})
+        payload["snapshots"]["microelectronics"] = "a" * 64
+        assert client.post(url, json=payload, headers=headers).status_code == 409
+
+
 def test_draft_uses_only_projection(monkeypatch):
     import json
     from types import SimpleNamespace
@@ -158,3 +168,23 @@ def test_budget_stops_followup_blocks(monkeypatch):
     with pytest.raises(HTTPException) as error:
         scoped(Collection(), ["a", "b"], [1], 1, deadline=3.5)
     assert error.value.status_code == 504
+
+
+def test_micro_sync_requires_opt_in(monkeypatch):
+    from app.services import sync_service
+    from worker.sync_vectors import SyncSummary
+    calls = []
+
+    def sync(day, **kwargs):
+        calls.append(kwargs["micro"])
+        return SyncSummary("day", 0, 0, 0)
+
+    monkeypatch.setattr(sync_service, "sync_snapshot_vectors", sync)
+    monkeypatch.setenv("V2_DISCIPLINES", "cs,microelectronics")
+    monkeypatch.delenv("MICRO_VECTOR_SYNC_ENABLED", raising=False)
+    service = sync_service.VectorSyncService(repo=None, llm_client=None, vector_store=None)
+    service.sync_once()
+    assert calls == [False]
+    monkeypatch.setenv("MICRO_VECTOR_SYNC_ENABLED", "true")
+    service.sync_once()
+    assert calls == [False, False, True]

@@ -57,12 +57,18 @@ func (reg Registry) ComparableWeights(ids []string, w Weights) Weights {
 }
 
 func (p Policy) Metrics() []string {
+	if p.Topic != nil {
+		return append(slices.Clone(Names[:]), "topic")
+	}
 	if p.Program != nil {
 		return []string{"semantic", "program", "activity", "school"}
 	}
 	return Names[:]
 }
 func (p Policy) Presets() map[string][]int {
+	if p.Defaults != nil {
+		return p.Defaults
+	}
 	if p.Program != nil {
 		return map[string][]int{"balanced": {55, 20, 15, 10}, "research": {80, 10, 5, 5}, "activity": {35, 15, 40, 10}}
 	}

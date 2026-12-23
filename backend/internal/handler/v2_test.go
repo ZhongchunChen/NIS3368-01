@@ -398,3 +398,75 @@ func TestMathMatchAndReorder(t *testing.T) {
 	post("/reorder", `{"matchId":"`+response.Data.MatchID+`","weights":`+weights+`}`, 200)
 	post("/reorder", `{"matchId":"`+response.Data.MatchID+`","weights":{"semantic":0,"admission":100,"citations":0,"school":0,"activity":0}}`, 400)
 }
+
+func TestMicroCatalogAndMatch(t *testing.T) {
+	h := fixtureV2()
+	cat := h.Source.(fakeRelease).cat
+	for i := range 32 {
+		id := fmt.Sprintf("m%d", i)
+		e := d.Entry{ID: d.Micro + "__" + id, Discipline: d.Micro, School: "a", Research: "chips", Fields: []string{"eda"}, Micro: &d.MicroFeatures{Tier: "direct", Published: []d.MicroWork{{Year: 2026, Tags: []string{"eda"}}}}}
+		e.Advisor.ID = id
+		e.Advisor.Name = id
+		e.Advisor.School = "a"
+		cat.Entries = append(cat.Entries, e)
+		cat.ByID[e.ID] = &e
+	}
+	g := gin.New()
+	g.GET("/", h.Advisors)
+	g.POST("/", h.Match)
+	g.POST("/reorder", h.Reorder)
+	g.POST("/drafts", h.Template)
+	var cookie *http.Cookie
+	call := func(path, body string, status int) string {
+		method := "POST"
+		if body == "" {
+			method = "GET"
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		if cs := w.Result().Cookies(); len(cs) > 0 {
+			cookie = cs[0]
+		}
+		return w.Body.String()
+	}
+	for _, key := range []string{"rank", "citations"} {
+		call("/?discipline=microelectronics&sort="+key, "", 400)
+	}
+	raw := call("/?discipline=microelectronics&field=eda&page_size=1", "", 200)
+	if strings.Contains(raw, "schoolRank") || strings.Contains(raw, "published") || !strings.Contains(raw, "microelectronics__m0") {
+		t.Fatal(raw)
+	}
+	call("/drafts", `{"appointmentId":"microelectronics__m0","releaseId":"test","variant":1}`, 200)
+	socket := os.Getenv("JL_TEST_REDIS_SOCKET")
+	if socket == "" {
+		t.Skip("requires disposable redis socket")
+	}
+	h.Redis = redis.NewClient(&redis.Options{Network: "unix", Addr: socket})
+	defer h.Redis.Close()
+	weights := `{"semantic":0,"admission":0,"activity":50,"school":0,"citations":0,"topic":50}`
+	body := `{"disciplineIds":["microelectronics"],"preferences":{"topics":["analog","eda"]},"weights":` + weights + `}`
+	call("/", strings.Replace(body, "analog", "bad", 1), 400)
+	call("/", strings.Replace(body, "microelectronics", "cs", 1), 400)
+	var response struct {
+		Data struct {
+			MatchID string
+			Items   []struct{ MatchScore float64 }
+		}
+	}
+	raw = call("/", body, 200)
+	if json.Unmarshal([]byte(raw), &response) != nil || len(response.Data.Items) != 30 || response.Data.Items[0].MatchScore != 75 {
+		t.Fatal(raw)
+	}
+	raw = call("/reorder", `{"matchId":"`+response.Data.MatchID+`","weights":`+strings.Replace(weights, `"activity":50`, `"activity":0`, 1)+`}`, 200)
+	if !strings.Contains(raw, `"matchScore":50`) {
+		t.Fatal(raw)
+	}
+}

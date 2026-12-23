@@ -14,7 +14,7 @@ const Unknown = -1
 
 var Names = [5]string{"semantic", "admission", "activity", "citations", "school"}
 
-type Values [5]float64
+type Values []float64
 type Weights map[string]float64
 
 func (w Weights) Valid() bool {
@@ -37,6 +37,7 @@ func (w Weights) ValidFor(names []string) bool {
 }
 
 type Preferences struct {
+	Topics []string         `json:"topics,omitempty"`
 	Math   *MathPreferences `json:"math,omitempty"`
 	Degree string           `json:"degree"`
 	Year   int              `json:"entryYear"`
@@ -83,6 +84,8 @@ func (p Preferences) School(key string) float64 {
 }
 
 type Policy struct {
+	Topic    func(*d.Entry, Preferences) float64
+	Defaults map[string][]int
 	Program  func(*d.Entry, Preferences) float64
 	Formula  string
 	Activity func(*d.Entry, int, int) float64
@@ -103,14 +106,14 @@ type Engine struct {
 	Policy      Policy
 	First, Last int
 	P95         Values
-	Samples     [5]int
+	Samples     []int
 }
 
 func New(c *d.Catalog, discipline string, policy Policy) *Engine {
 	window := c.WindowFor(discipline)
-	engine := &Engine{Policy: policy, First: window.First, Last: window.Last}
+	engine := &Engine{Samples: make([]int, len(Names)), P95: make(Values, len(Names)), Policy: policy, First: window.First, Last: window.Last}
 	seen := map[string]bool{}
-	var groups [5][]float64
+	groups := make([][]float64, len(Names))
 	for i := range c.Entries {
 		e := &c.Entries[i]
 		if e.Discipline != discipline {
@@ -131,16 +134,27 @@ func New(c *d.Catalog, discipline string, policy Policy) *Engine {
 	}
 	for j, a := range groups {
 		engine.Samples[j] = len(a)
-		if len(a) >= 30 {
-			slices.Sort(a)
-			engine.P95[j] = a[(len(a)*95-1)/100]
-		}
+		engine.P95[j] = percentile(a)
 	}
 	return engine
 }
 
+func percentile(a []float64) float64 {
+	if len(a) < 30 {
+		return 0
+	}
+	slices.Sort(a)
+	return a[(len(a)*95-1)/100]
+}
+
 func (eng *Engine) Observe(e *d.Entry, p Preferences, research float64) Values {
 	v := Values{research, p.Admission(e), eng.Policy.Activity(e, eng.First, eng.Last), Unknown, p.School(e.School)}
+	if eng.Policy.Topic != nil {
+		if len(p.Topics) > 0 {
+			v[2] = topicActivity(e, eng.First, eng.Last, p.Topics)
+		}
+		return append(v, eng.Policy.Topic(e, p))
+	}
 	if eng.Policy.Program != nil {
 		v[1] = eng.Policy.Program(e, p)
 		return v
@@ -169,18 +183,26 @@ type Result struct {
 }
 
 func (eng *Engine) Score(v Values, w Weights, mode string) (r Result, ok bool) {
-	formulas := [5]string{"common.cosine.v1", "common.admission.v1", eng.Policy.Formula, "common.citations.logp95.v1", "common.school.v1"}
+	formulas := []string{"common.cosine.v1", "common.admission.v1", eng.Policy.Formula, "common.citations.logp95.v1", "common.school.v1"}
 	if mode == "keywords" {
 		formulas[0] = "common.keywords.v1"
 	}
-	units := [5]string{"similarity", "status", "weightedWorks", "citations", "preference"}
-	keys := Names
+	units := []string{"similarity", "status", "weightedWorks", "citations", "preference"}
+	keys := slices.Clone(Names[:])
+	if eng.Policy.Topic != nil {
+		keys = eng.Policy.Metrics()
+		formulas = append(formulas, "microelectronics.topic.v1")
+		units = append(units, "coverage")
+	}
+	if len(v) != len(keys) {
+		return r, false
+	}
 	if eng.Policy.Program != nil {
 		keys[1], keys[3] = "program", ""
 		formulas[1] = "math.program.v1"
 		units[1], units[2] = "preference", "fractionalWorks"
 	}
-	var parts [5]Part
+	parts := make([]Part, len(keys))
 	total, used := 0., 0.
 	for i, k := range keys {
 		if k == "" {
@@ -198,7 +220,7 @@ func (eng *Engine) Score(v Values, w Weights, mode string) (r Result, ok bool) {
 		}
 		p.Raw = &v[i]
 		if i == 2 || i == 3 {
-			if eng.P95[i] <= 0 {
+			if len(eng.P95) <= i || eng.P95[i] <= 0 {
 				p.Missing = "insufficient_distribution"
 				continue
 			}
