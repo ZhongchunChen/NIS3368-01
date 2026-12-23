@@ -49,6 +49,18 @@ Use the optional macOS launchd schedule for a crawler-only setup.
 
 To rebuild a portable `faculty-refresh.pyz`, run `python3 data_update/build_bundle.py` with a verified baseline and its appointment audit available under `data_update/baseline/`. The `init --from-bundle` command also imports earlier Chinese-named bundles.
 
+## Biology profiles
+
+Run from `data_update/` with the same dependencies. Set `JIAOLIU_BIO_OUTPUT` to choose a batch directory outside the repository.
+
+```sh
+python3 -m biology --all-profiles                 # MIT and Stanford
+python3 -m biology.directory_index               # print the directory path for 16 more schools
+python3 -m biology.profiles --directory "<path>" --full
+```
+
+The last command samples up to 20 profiles per school. Full collection requires 90% name matches, 70% title coverage and 60% research coverage. Use `--batch <path>` to resume or add `--offline` to reprocess cached pages. Results include JSONL profiles, publication links and coverage reports. No database writes or automatic publication.
+
 ## Test
 
 From the repository root with the crawler dependencies installed:
