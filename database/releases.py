@@ -24,6 +24,8 @@ def build(source):
     entries = []
     for row in tables["faculty"]:
         profile = json.loads(row[-1])
+        if profile.get("mock"):
+            raise ValueError("mock profile in release archive")
         school = schools[profile["school_key"]]
         works = grouped[profile["id"]]
         entries.append(project(profile, school, works, years))

@@ -23,6 +23,11 @@ def verified_release(path):
     data = json.loads(path.read_text(encoding="utf-8"))
     key = data.pop("releaseId")
     revision = data.pop("batchRevision")
+    validate_release(key, revision, data)
+    return key, data
+
+
+def validate_release(key, revision, data):
     raw = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     if (not re.fullmatch("[a-z0-9_-]{1,64}", revision)
             or hashlib.sha256(raw + revision.encode()).hexdigest()[:32] != key):
@@ -30,7 +35,6 @@ def verified_release(path):
     ids = [e["appointmentId"] for e in data["entries"]]
     if len(set(ids)) != len(ids) or not all(re.fullmatch("[a-z0-9_-]{1,96}", k) for k in ids):
         raise ValueError("invalid appointment identifiers")
-    return key, data
 
 
 def text_hash(text):

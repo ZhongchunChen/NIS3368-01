@@ -29,6 +29,14 @@ type RouterDeps struct {
 	AuthHandler        *handler.AuthHandler
 }
 
+// Keep v1 callable for rollback while clients migrate to the unified catalog.
+func successor(path string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Link", "<"+path+">; rel=\"successor-version\"")
+		c.Next()
+	}
+}
+
 func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine {
 	if cfg.AppEnv == "production" {
 		gin.SetMode(gin.ReleaseMode)
@@ -68,11 +76,11 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 		apiV1.GET("/schools/:school_key", deps.SchoolHandler.GetSchool)
 	}
 	if deps.AdvisorHandler != nil {
-		apiV1.GET("/advisors", deps.AdvisorHandler.ListAdvisors)
+		apiV1.GET("/advisors", successor("/api/v2/advisors"), deps.AdvisorHandler.ListAdvisors)
 		apiV1.GET("/advisors/:id", deps.AdvisorHandler.GetAdvisor)
 	}
 	if deps.RankingHandler != nil {
-		apiV1.GET("/rankings", deps.RankingHandler.GetRankings)
+		apiV1.GET("/rankings", successor("/api/v2/advisors"), deps.RankingHandler.GetRankings)
 	}
 	if deps.PublicationHandler != nil {
 		apiV1.GET("/publications", deps.PublicationHandler.ListPublications)
@@ -97,8 +105,8 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 	if deps.GenerationHandler != nil {
 		genRateLimit := middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute)
 		optionalAuth := middleware.OptionalAuthenticate(deps.Authenticator)
-		apiV1.POST("/matches", sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.Match)
-		apiV1.POST("/drafts", sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.CreateDraft)
+		apiV1.POST("/matches", successor("/api/v2/matches"), sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.Match)
+		apiV1.POST("/drafts", successor("/api/v2/drafts"), sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.CreateDraft)
 	}
 	if deps.AuthHandler != nil {
 		authRateLimit := middleware.RateLimit(deps.RateLimiter, "auth", cfg.RateLimit.AuthPerMin, time.Minute)

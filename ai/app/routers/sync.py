@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import threading
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, HTTPException, Path
 from fastapi.responses import JSONResponse
 
 from app.schemas import SyncVectorsRequest, SyncVectorsResponse
@@ -58,3 +60,24 @@ async def trigger_vector_sync(request: Request, payload: SyncVectorsRequest | No
         "data": validated.model_dump(),
         "request_id": request_id,
     }
+
+
+publisher = APIRouter(prefix="/internal/v2")
+_index_lock = threading.Lock()
+
+
+@publisher.post("/index-release/{key}")
+def index_release(request: Request, key: str = Path(pattern="^[0-9a-f]{32}$")):
+    from worker.auto_release import index
+    if not _index_lock.acquire(blocking=False):
+        raise HTTPException(409, "publisher busy")
+    try:
+        return index(request.app.state.settings, key)
+    except OverflowError:
+        logging.getLogger(__name__).warning("V2 daily embedding budget exhausted")
+        raise HTTPException(429, "embedding allowance exceeded") from None
+    except Exception as exc:
+        logging.getLogger(__name__).warning("V2 indexing failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "index not verified") from None
+    finally:
+        _index_lock.release()

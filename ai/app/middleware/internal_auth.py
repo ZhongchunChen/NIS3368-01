@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import os
 import re
 import uuid
 from time import monotonic
@@ -47,7 +48,12 @@ class InternalAuthMiddleware(BaseHTTPMiddleware):
                     "missing internal authentication token",
                     request_id,
                 )
-            if not hmac.compare_digest(provided, self._internal_token):
+            expected = self._internal_token
+            if request.url.path.startswith("/internal/v2/index-release/"):
+                expected = os.getenv("V2_PUBLISH_TOKEN", "")
+                if len(expected) < 32 or expected == self._internal_token:
+                    return _error_response(403, "disabled", "publisher disabled", request_id)
+            if not hmac.compare_digest(provided.encode(), expected.encode()):
                 return _error_response(
                     403,
                     "forbidden",

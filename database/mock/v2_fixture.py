@@ -24,6 +24,8 @@ if __name__ == "__main__":
     from pathlib import Path
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
+    parser.add_argument("--disposable-test-db", action="store_true", required=True,
+                        help="confirm this fixture targets an isolated test database")
     args = parser.parse_args()
     key, data = fixture()
     checksum, blob = encode(data)

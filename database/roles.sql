@@ -23,3 +23,6 @@ GRANT SELECT, INSERT, UPDATE ON jiaoliu.faculty_admission_notices TO 'jl_import'
 GRANT SELECT, INSERT, UPDATE ON jiaoliu.faculty_venue_counts TO 'jl_import';
 GRANT SELECT, INSERT ON jiaoliu.data_releases TO 'jl_publish';
 GRANT SELECT, INSERT, UPDATE ON jiaoliu.active_release TO 'jl_publish';
+-- Index only immutable releases. The AI service cannot activate a version.
+GRANT SELECT ON jiaoliu.data_releases TO 'jl_ai';
+GRANT SELECT ON jiaoliu.active_release TO 'jl_ai';

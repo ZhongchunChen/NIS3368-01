@@ -71,7 +71,7 @@ sudo docker compose ps
 
 ### 3. 导入导师数据并触发向量索引
 
-- **方式 A：导入开发 Mock 数据（用于快速冒烟验证）**
+- **方式 A：仅在隔离测试库导入 Mock 数据，禁止用于实际运行的数据库**
 
 ```bash
 sudo docker compose exec -T mysql \
@@ -87,7 +87,7 @@ sudo docker compose run --rm data-update run
 
 每日 23:59（Asia/Shanghai），Compose 的 `data-update` 服务自动执行同一流程。已有日期的历史快照保留，同一天重复导入按唯一键合并。已有发布包可用 `sudo docker compose run --rm data-update sync` 补导入。见 [采集与定时更新](data_update/README.md)。
 
-- **触发立即可用的 Chroma 向量同步**（AI 服务每 `VECTOR_SYNC_INTERVAL_SECONDS=300` 秒也会自动在进程内轮询同步）：
+- **仅限旧版且未启用自动发布时，触发 Chroma 向量同步**（AI 服务每 `VECTOR_SYNC_INTERVAL_SECONDS=300` 秒也会自动在进程内轮询同步）：
 
 ```bash
 sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
@@ -97,7 +97,15 @@ sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
 
 ### 4. 启用新版导师信息与我的收藏
 
-已有数据库先运行增量迁移。按[发布与回滚说明](database/README.md#v2-不可变发布)用完整归档构建投影和独立向量集合，核验后激活。每天导入快照不会自动切换 v2。生产首次迁移可先将 V2_WORKSPACE_ENABLED 和 V2_MATCHING_ENABLED 同时设为 false，重建后端后分别放开。V2_DISCIPLINES 默认只开放 cs，开放其他学科前须注册策略并核验来源。未获授权的来源不要发送给供应商。
+已有数据库先确认已执行 `database/migrations/001_releases.sql`。CS 每日导入与发布现已串联。一次性在本机 `.env` 设置独立随机密钥 `V2_PUBLISH_TOKEN`（至少 32 个字符，与内部 API 密钥不同），并按来源授权和费用预算设置 `V2_EMBED_DAILY_DOCUMENTS`。默认空密钥关闭自动发布，零额度只允许复用向量。分权部署先更新 [角色授权和运行说明](database/README.md#cs-自动发布)。
+
+已有 `faculty_data/history/latest` 且通过质量检查时，可在项目根目录执行以下命令。脚本构建镜像，检查归档，启动服务并通过网关核对版本、快照日期及人数。
+
+```bash
+sudo ./scripts/deploy_cs.sh
+```
+
+首次没有归档时先按第 3 节采集。启用自动发布后，调度器会补发已导入的最新归档，此后每次成功导入都会触发发布。v1 定时向量同步随之停用，账号等原有接口继续使用。未激活可用版本时前端可回退到 v1。保留 `V2_WORKSPACE_ENABLED` 和 `V2_MATCHING_ENABLED` 两个独立开关。数学与联合发布仍按[手动发布说明](database/README.md#v2-不可变发布)运行。
 
 - **导师信息** 合并检索和学术排序。AI 搜索先按硬条件筛选，最多召回 100 条任职。Go 按研究、招生、活跃度、引用和院校偏好计算分数与覆盖率，模型仅解释初排前五项。已有候选调权和翻页免费。
 - **我的收藏** 支持分组、跨组勾选、粘贴经历或本地读取 TXT。一次确认最大额度，逐封生成，失败时停止队列。收藏按身份保存在本机，素材和草稿仅在页面内存中保存。

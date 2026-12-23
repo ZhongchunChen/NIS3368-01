@@ -134,3 +134,7 @@ A total belongs to its provider. A split candidate needs at least two independen
 Install the dependencies from `requirements.txt` in a Python 3.10+ environment. Run `python -m unittest discover -s tests` from this directory before publishing. A cold collection can take tens of minutes. Store the output outside the source tree, keep keys in environment variables or private files, and verify the release before importing it. A fresh collection never seeds its faculty data from a past database. It may reuse HTTP responses and provider pages already collected during that same invocation.
 
 For a remaining DBLP gap, a differently spelled given name may be considered when the same school's current CSRankings entries share a personal URL and a valid ORCID or Scholar ID. A nickname or shared surname alone is insufficient. A second pass checks the returned PID against independent profile links, institutional text, author IDs or matching publications. The same PID cannot be newly assigned to multiple faculty. Inspect `refresh.secondary_dblp_identity` for the decision. Conflicting identifiers are flagged and cannot supply an OpenAlex total without additional work evidence.
+
+## CS 自动发布
+
+配置独立的 `V2_PUBLISH_TOKEN` 后，调度器会补发 history/latest 中已导入但尚未发布的完整归档。后续导入完成后自动发布，无需重新爬取。手动 run 或 sync 遇到发布失败会返回非零退出码，已经完成的数据库导入予以保留。参阅[发布权限、额度和回滚](../database/README.md#cs-自动发布)。

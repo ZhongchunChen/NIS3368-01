@@ -234,7 +234,7 @@ curl -sS "$BASE/api/v2/usage"
 #   V2_WORKSPACE_ENABLED=false  -> frontend falls back to v1 workspace while keeping v2 APIs testable
 #   V2_MATCHING_ENABLED=false   -> unmounts /api/v2/matches and /api/v2/matches/reorder (returns 404)
 ```
-Against a disposable loopback stack with `database/mock/v2_fixture.py` and `ai/tests/offline_server.py`:
+Against a disposable loopback stack with `APP_ENV=test`, `python -m database.mock.v2_fixture /private/test.json --disposable-test-db` and `ai/tests/offline_server.py`:
 ```bash
 # Scoped semantic match, guest cookie isolation (410 cross-guest), Idempotency-Key replay/conflict (409),
 # stale X-Release-ID draft rejection (409), and middle-draft template fallback refund:

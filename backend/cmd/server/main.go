@@ -101,7 +101,7 @@ func run() error {
 	quotaSvc := service.NewQuotaService(quotaStore, cfg.Location, cfg.Quota.Tier1Daily, cfg.Quota.Tier2Daily)
 
 	generation := handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc, authSvc, log)
-	generation.Releases = &discipline.Store{DB: db, Enabled: cfg.V2Disciplines}
+	generation.Releases = &discipline.Store{DB: db, Enabled: cfg.V2Disciplines, AllowFixtures: cfg.AppEnv == "test"}
 	retrieval, _ := aiClient.(handler.Retrieval)
 	router := newRouter(cfg, log, RouterDeps{
 		ReadyChecks: map[string]handler.CheckFunc{

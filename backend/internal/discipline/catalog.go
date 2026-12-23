@@ -48,23 +48,28 @@ type Catalog struct {
 }
 
 type Store struct {
-	Enabled []string
-	DB      *gorm.DB
-	mu      sync.Mutex
-	active  *Catalog
+	AllowFixtures bool
+	Enabled       []string
+	DB            *gorm.DB
+	mu            sync.Mutex
+	active        *Catalog
 }
 
 func (s *Store) Load(ctx context.Context) (*Catalog, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s == nil || s.DB == nil {
 		return nil, errors.New("release store unavailable")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	db := s.DB.WithContext(ctx)
 	var active struct {
 		ReleaseID string `gorm:"column:release_id"`
 	}
-	tx := db.Raw("SELECT release_id FROM active_release WHERE slot=1").Scan(&active)
+	query := "SELECT release_id FROM active_release JOIN data_releases USING(release_id) WHERE slot=1"
+	if !s.AllowFixtures {
+		query += " AND batch_revision NOT IN ('smoke','mock','test')"
+	}
+	tx := db.Raw(query).Scan(&active)
 	if tx.Error != nil {
 		return nil, tx.Error
 	}
