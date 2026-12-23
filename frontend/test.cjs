@@ -112,7 +112,7 @@ const security = [
 
 for (const [name, run] of [...functional, ...security]) test(name, run);
 
-test("I01 真实前端适配器通过接口读取、匹配和生成", async () => {
+test("I01 前端通过学科目录读取任职并使用 CS 草稿接口", async () => {
   const handler = createHandler();
   let sentBody;
   const context = {
@@ -126,24 +126,22 @@ test("I01 真实前端适配器通过接口读取、匹配和生成", async () =
   };
   vm.runInNewContext(fs.readFileSync(__dirname + "/public/api-client.js", "utf8"), context);
   const adapter = context.window.jiaoliuApi;
-  assert.equal((await adapter.filters()).schools.length, 3);
-  assert.equal((await adapter.advisors({ majors: ["人工智能", "软件工程"] })).items.length, 3);
-  const match = await adapter.match({ direction: "量化", summary: "模型压缩", fileName: "synthetic.pdf" });
-  assert.equal(match.items[0].advisor.id, "evelyn");
-  assert.deepEqual(Object.keys(sentBody), ["direction", "summary"]);
+  assert.equal((await adapter.catalog()).items[0].id, "cs");
+  const rows = await adapter.browse({discipline: ["cs"], q: "量化"});
+  assert.equal(rows.items[0].appointmentId, "cs__evelyn");
+  assert.ok(!Object.hasOwn(rows.items[0].advisor, "searchEvidence"));
   const draft = await adapter.draft({ advisorId: "evelyn", variant: 1, experience: "I study A < B.", resume: "synthetic.pdf" });
   assert.deepEqual(Object.keys(sentBody), ["advisorId", "experience", "variant"]);
   assert.match(draft.body, /I study A < B\./);
-  await assert.rejects(adapter.advisor("missing"), /没有找到这位导师/);
 });
 
-test("I02 界面从后端绘制匹配结果和低匹配草稿，并转义纯文本", async () => {
+test("I02 学科目录失败时转义错误，重试成功后只显示双导航", async () => {
   const handler = createHandler();
   const elements = new Map();
   const element = () => ({
     innerHTML: "", textContent: "", value: "",
     events: new Map(), addEventListener(name, fn) { this.events.set(name, fn); },
-    focus() {}, querySelectorAll() { return []; }
+    contains() { return false; }, focus() {}, querySelectorAll() { return []; }
   });
   const querySelector = selector => {
     if (!elements.has(selector)) elements.set(selector, element());
@@ -152,16 +150,20 @@ test("I02 界面从后端绘制匹配结果和低匹配草稿，并转义纯文�
   const document = Object.assign(element(), { querySelector, documentElement: { dataset: { apiBase: core } } });
   const window = element();
   const location = { hash: "" };
+  const requests = [];
   const context = {
     document, window, location, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
     localStorage: { getItem: () => "[]" },
     fetch: async (url, options) => {
+      requests.push(url);
+      if (requests.length === 1) return { ok: false, status: 503,
+        json: async () => ({error: {message: "<无法读取> & 失败"}}) };
       const body = options.body ? JSON.parse(options.body) : undefined;
       const result = await request(url, { method: options.method, body, handler });
       return { ok: result.status < 400, json: async () => result.json };
     }
   };
-  for (const name of ["api-client.js", "app.js"]) {
+  for (const name of ["api-client.js", "workspace.js", "app.js"]) {
     vm.runInNewContext(fs.readFileSync(__dirname + "/public/" + name, "utf8"), context);
   }
   const flush = async () => {
@@ -169,22 +171,22 @@ test("I02 界面从后端绘制匹配结果和低匹配草稿，并转义纯文�
   };
   await flush();
   const main = querySelector("#main");
-  assert.match(main.innerHTML, /3 位导师/);
-  location.hash = "#match";
+  assert.deepEqual(requests, ["/api/v2/disciplines"]);
+  assert.match(main.innerHTML, /&lt;无法读取&gt; &amp; 失败/);
+  assert.match(main.innerHTML, /data-action="retry"/);
+  location.hash = "#rank";
   window.events.get("hashchange")();
-  const submit = id => main.events.get("submit")({ target: { id }, preventDefault() {} });
-  submit("match-form");
+  document.events.get("click")({ target: { closest: () => ({ dataset: { action: "retry" } }) } });
   await flush();
-  assert.match(main.innerHTML, /Efficient Quantization for Language Models/);
-  document.events.get("click")({
-    target: { closest: () => ({ dataset: { action: "write", id: "daniel" }, classList: ["write"] }) }
-  });
-  assert.match(main.innerHTML, /研究方向重合较少/);
-  main.events.get("input")({ target: { id: "draft-experience", value: "I compared A < B & C > D." } });
-  submit("draft-form");
+  assert.match(main.innerHTML, /3 位导师/);
+  assert.match(querySelector("#navigation").innerHTML, /导师信息.*我的收藏/);
+  assert.equal(querySelector("#navigation").innerHTML.match(/href=/g).length, 2);
+  assert.ok(requests.every(url => url.startsWith("/api/v2/")));
+  assert.ok(requests.some(url => url.includes("sort=publications")));
+  location.hash = "#draft";
+  window.events.get("hashchange")();
   await flush();
-  assert.match(main.innerHTML, /Dear Professor Park/);
-  assert.match(main.innerHTML, /A &lt; B &amp; C &gt; D/);
+  assert.match(main.innerHTML, /收藏夹/);
 });
 
 test("I03 适配器支持注册、登录、携带 Bearer 令牌、配额头与登出清理", async () => {
@@ -247,10 +249,10 @@ test("I03 适配器支持注册、登录、携带 Bearer 令牌、配额头与�
   assert.equal(storage.get("jiaoliu-access-token"), "jwt-demo-token");
   const quota = await adapter.quota();
   assert.equal(quota.remaining, 2);
-  await adapter.match({ direction: "NLP", summary: "LLM systems" });
+  await adapter.personalize({ direction: "NLP", summary: "LLM systems" });
   assert.equal(adapter.lastQuota().remaining, 1);
   assert.equal(seenAuth.find(item => item.url.endsWith("/matches")).auth, "Bearer jwt-demo-token");
-  assert.ok(seenTimeouts.includes(30_000));
+  assert.ok(seenTimeouts.includes(35_000));
   assert.ok(seenTimeouts.includes(10_000));
   await adapter.logout();
   assert.equal(adapter.hasToken(), false);
@@ -266,7 +268,7 @@ test("I04 账号弹窗支持登录、配额展示、HTML 转义与登出", async
     addEventListener(name, fn) { this.events.set(name, fn); },
     showModal() { this.open = true; },
     close() { this.open = false; },
-    focus() {},
+    contains() { return false; }, focus() {},
     querySelectorAll() { return []; },
     querySelector(sel) { return elements.get(sel) || null; }
   });
@@ -294,7 +296,7 @@ test("I04 账号弹窗支持登录、配额展示、HTML 转义与登出", async
           })
         };
       }
-      if (url.endsWith("/users/me/quota")) {
+      if (url.endsWith("/users/me/quota") || url.endsWith("/usage")) {
         return {
           ok: true, status: 200, headers: { get: () => null },
           json: async () => ({ data: { date: "2026-12-11", tier: 1, limit: 3, used: 0, remaining: 3, resetAt: "2026-12-12T00:00:00+08:00" } })
@@ -308,7 +310,7 @@ test("I04 账号弹窗支持登录、配额展示、HTML 转义与登出", async
       return { ok: result.status < 400, status: result.status, headers: { get: () => null }, json: async () => result.json };
     }
   };
-  for (const name of ["api-client.js", "app.js"]) {
+  for (const name of ["api-client.js", "workspace.js", "app.js"]) {
     vm.runInNewContext(fs.readFileSync(__dirname + "/public/" + name, "utf8"), context);
   }
   const flush = async () => {

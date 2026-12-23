@@ -103,7 +103,7 @@ sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
 sudo ./scripts/deploy_cs.sh
 ```
 
-v1、v2 共用后台向量同步。使用外部模型前确认数据授权，按需在 `.env` 设置每日新增文档上限 `V2_EMBED_DAILY_DOCUMENTS`，示例默认 0。向量未就绪时保留浏览、排序和关键词匹配。两项功能开关 `V2_WORKSPACE_ENABLED` 和 `V2_MATCHING_ENABLED` 继续独立生效。学科接入、同步延迟和旧库兼容见[数据库说明](database/README.md#导师目录与向量同步)。
+v1、v2 共用后台向量同步。使用外部模型前确认数据授权，按需在 `.env` 设置每日新增文档上限 `V2_EMBED_DAILY_DOCUMENTS`，示例默认 0。向量未就绪时保留浏览、排序和关键词匹配。`V2_MATCHING_ENABLED` 控制个性化匹配和重排。学科接入、同步延迟和旧库兼容见[数据库说明](database/README.md#导师目录与向量同步)。
 
 - **导师信息** 合并检索和学术排序。AI 搜索先按硬条件筛选，最多召回 100 条任职。Go 按研究、招生、活跃度、引用和院校偏好计算分数与覆盖率，模型仅解释初排前五项。已有候选调权和翻页免费。
 - **微电子试点** 默认关闭。独立数据表和可选向量同步见[导入与回退](database/README.md#微电子)，方向筛选与评分见[接口说明](docs/frontend/api.md#微电子试点)。

@@ -220,7 +220,6 @@ curl -sS "$BASE/api/v2/advisors?discipline=cs&sort=rank&order=asc&page=1&page_si
 curl -sS "$BASE/api/v2/usage"
 
 # Rollout feature gates (set in .env / compose.yaml and restart backend):
-#   V2_WORKSPACE_ENABLED=false  -> frontend falls back to v1 workspace while keeping v2 APIs testable
 #   V2_MATCHING_ENABLED=false   -> unmounts /api/v2/matches and /api/v2/matches/reorder (returns 404)
 ```
 Against a disposable loopback stack with `APP_ENV=test`, `database/mock/seed.sql` and `ai/tests/offline_server.py`:

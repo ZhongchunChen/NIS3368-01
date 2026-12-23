@@ -89,7 +89,7 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 	sameOrigin := middleware.SameOrigin(cfg.Security.AllowedOrigins)
 
 	if h := deps.V2; h != nil {
-		h.DisableWorkspace, h.DisableMatching = cfg.DisableWorkspace, cfg.DisableMatching
+		h.DisableMatching = cfg.DisableMatching
 		v2 := r.Group("/api/v2")
 		v2.GET("/disciplines", h.Disciplines)
 		v2.GET("/advisors", h.Advisors)

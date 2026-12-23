@@ -1,8 +1,10 @@
 # 交留联调 API 约定
 
-默认前缀为 `/api/v1`。成功响应使用 `{"data": ...}`，失败响应使用 `{"error":{"code":"…","message":"…"}}`。浏览器通过 [`frontend/public/api-client.js`](../../frontend/public/api-client.js) 访问。前端接口前缀可在 [`frontend/public/index.html`](../../frontend/public/index.html) 的 `data-api-base` 修改。
+导师目录、浏览、个性化匹配和重排使用 `/api/v2`。账号、个人配额与 CS 草稿继续使用 `/api/v1`。成功响应使用 `{"data": ...}`，失败响应使用 `{"error":{"code":"…","message":"…"}}`。浏览器通过 [`frontend/public/api-client.js`](../../frontend/public/api-client.js) 访问。v1 接口前缀可在 [`frontend/public/index.html`](../../frontend/public/index.html) 的 `data-api-base` 修改。
 
-## 七个接口
+## v1 联调服务兼容接口
+
+以下表格中的路径以 `/api/v1` 为前缀。页面不再调用其中的筛选、浏览、详情、排名或匹配接口。
 
 | 方法和路径 | 输入 | 成功时的 `data` |
 |---|---|---|
@@ -55,7 +57,7 @@
 
 ## 快照目录与匹配 v2
 
-`GET /api/v2/disciplines` 返回 releaseId、snapshotDate、firstYear、lastYear 和学科目录。releaseId 是目录内容摘要，数据直接来自最新业务快照。无可用快照时返回 503，页面继续使用 v1。目录有效后切换为导师信息和我的收藏。详情与列表中的 appointmentId 在 CS 为 cs__ 加原导师 ID。
+`GET /api/v2/disciplines` 返回 releaseId、snapshotDate、firstYear、lastYear 和学科目录。releaseId 是目录内容摘要，数据直接来自最新业务快照。无可用快照时返回 503，页面显示错误并提供重试。导航固定为导师信息和我的收藏。详情与列表中的 appointmentId 在 CS 为 cs__ 加原导师 ID。
 
 - `GET /api/v2/advisors` 支持多值 discipline、school、field、id，以及 q、period（all/recent）、sort（rank/name/publications/citations）、order（asc/desc）、page、page_size（1 到 50）。结果按任职封装 advisor。详情路径为 /api/v2/advisors/{appointmentId}。
 - `GET /api/v2/usage` 返回 ipMasked、quotaScope、limit、remaining、resetAt、aiEnabled。服务器识别的网络前缀只作提示。
@@ -71,7 +73,7 @@
 
 ### 功能开关与硬条件
 
-目录返回 workspaceEnabled 和 matchingEnabled。后端环境变量 V2_WORKSPACE_ENABLED=false 让新加载的页面使用 v1，V2_MATCHING_ENABLED=false 还会撤下 v2 匹配及重排路由，保留目录和起草。两项默认开启，改动后重建后端并刷新浏览器。生产首次迁移可先同时关闭。
+目录返回 matchingEnabled。设置 `V2_MATCHING_ENABLED=false` 并重建后端可停用匹配和重排，保留目录、收藏和起草。
 
 CS 列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾选「只看明确招收」才将偏好复制到硬条件。没有对应入学年明确开放记录的导师会被过滤。仅设置 preferences 时保留缺少招生证据的导师。
 

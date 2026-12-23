@@ -30,15 +30,15 @@ type Retrieval interface {
 }
 
 type V2 struct {
-	DisableWorkspace, DisableMatching bool
-	Registry                          r.Registry
-	Source                            ReleaseSource
-	Redis                             *redis.Client
-	AI                                Retrieval
-	Generation                        *GenerationHandler
-	Production                        bool
-	mu                                sync.Mutex
-	current                           *directory
+	DisableMatching bool
+	Registry        r.Registry
+	Source          ReleaseSource
+	Redis           *redis.Client
+	AI              Retrieval
+	Generation      *GenerationHandler
+	Production      bool
+	mu              sync.Mutex
+	current         *directory
 }
 
 type directory struct {
@@ -144,7 +144,7 @@ func (h *V2) Disciplines(c *gin.Context) {
 		}
 		items = append(items, gin.H{"topicNames": labels, "bioFacets": bioFacets, "hasSchoolRank": id == "cs", "hasComparableCitations": id == "cs", "hasPublicationActivity": id != d.Bio, "id": id, "name": def.Name, "schools": schools, "fields": fields, "metrics": def.Policy.Metrics(), "common": def.Comparable, "presets": def.Policy.Presets(), "snapshotDate": window.Date, "firstYear": window.First, "lastYear": window.Last})
 	}
-	response.OK(c, gin.H{"workspaceEnabled": !h.DisableWorkspace, "matchingEnabled": !h.DisableMatching, "releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "items": items})
+	response.OK(c, gin.H{"matchingEnabled": !h.DisableMatching, "releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "items": items})
 }
 
 func (h *V2) Usage(c *gin.Context) {
