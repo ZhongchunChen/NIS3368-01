@@ -49,6 +49,7 @@ type candidate struct {
 }
 
 type session struct {
+	TopicP95            *float64 `json:",omitempty"`
 	Subjects            []string
 	Disabled            []string
 	ID, Release, Mode   string
@@ -102,6 +103,19 @@ func evidence(e *d.Entry) string {
 	return ""
 }
 
+func (s session) scoringDirectory(dir *directory) *directory {
+	if s.TopicP95 == nil {
+		return dir
+	}
+	copyDir := *dir
+	copyDir.engines = maps.Clone(dir.engines)
+	engine := *dir.engines[d.Micro]
+	engine.P95 = slices.Clone(engine.P95)
+	engine.P95[2] = *s.TopicP95
+	copyDir.engines[d.Micro] = &engine
+	return &copyDir
+}
+
 func (s session) respond(c *gin.Context, dir *directory, w r.Weights, page int) {
 	if s.Release != dir.ID {
 		response.Conflict(c, "release changed")
@@ -134,7 +148,7 @@ func (s session) respond(c *gin.Context, dir *directory, w r.Weights, page int) 
 	stats.Eligible, stats.Candidates, stats.Evaluated = s.Filtered, len(s.Rows), s.Evaluated
 	stats.Semantic, stats.Keywords = s.Mode == "semantic", s.Mode == "keywords"
 	start := time.Now()
-	rankedRows := rank(s.Rows, dir, w, s.Mode)
+	rankedRows := rank(s.Rows, s.scoringDirectory(dir), w, s.Mode)
 	stats.Score += time.Since(start)
 	stats.Returned = len(rankedRows)
 	items := []gin.H{}
@@ -271,7 +285,11 @@ func (h *V2) Match(c *gin.Context) {
 	}
 	policy := dir.registry.ForSubjects(subjects)
 	metrics := policy.Metrics()
-	if p.Math != nil && (policy.Program == nil || !p.Math.Valid()) || slices.Contains(subjects, "math") && p.Degree != "" {
+	if len(p.Topics) > 0 && (!slices.Contains(metrics, "topic") || !distinct(p.Topics, func(t string) bool { return d.TopicNames[t] != "" })) {
+		bad(c)
+		return
+	}
+	if p.Math != nil && (!slices.Contains(metrics, "program") || !p.Math.Valid()) || slices.Contains(subjects, "math") && p.Degree != "" {
 		bad(c)
 		return
 	}
@@ -288,7 +306,16 @@ func (h *V2) Match(c *gin.Context) {
 	}
 	w = dir.registry.ComparableWeights(subjects, maps.Clone(w))
 	var disabled []string
-	if policy.Program != nil {
+	if slices.Contains(metrics, "topic") {
+		// No comparable citation series before coverage calibration.
+		disabled = append(disabled, "citations")
+		w["citations"] = 0
+		if len(p.Topics) == 0 {
+			disabled = append(disabled, "topic")
+			w["topic"] = 0
+		}
+	}
+	if slices.Contains(metrics, "program") {
 		if p.Math == nil || *p.Math == (r.MathPreferences{}) {
 			disabled = append(disabled, "program")
 			w["program"] = 0
@@ -388,8 +415,10 @@ func (h *V2) Match(c *gin.Context) {
 			stage, stop := context.WithTimeout(ctx, 12*time.Second)
 			start = time.Now()
 			snapshots := map[string]string{"cs": dir.WindowFor("cs").Date}
-			if w, ok := dir.Sources["math"]; ok {
-				snapshots["math"] = w.SnapshotID
+			for id, window := range dir.Sources {
+				if window.SnapshotID != "" {
+					snapshots[id] = window.SnapshotID
+				}
 			}
 			observed, err := h.AI.RecallV2(stage, dir.ID, text, ids, snapshots, response.RequestID(c))
 			stats.Recall = time.Since(start)
@@ -411,6 +440,11 @@ func (h *V2) Match(c *gin.Context) {
 		}
 	}
 	start = time.Now()
+	if len(p.Topics) > 0 {
+		p95 := dir.engines[d.Micro].TopicP95(dir.Catalog, p.Topics)
+		s.TopicP95 = &p95
+		dir = s.scoringDirectory(dir)
+	}
 	for i, e := range entries {
 		if i%128 == 0 && ctx.Err() != nil {
 			response.ServiceUnavailable(c, "match deadline reached")

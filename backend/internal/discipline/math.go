@@ -39,6 +39,9 @@ func (c *Catalog) validSource(e *Entry) bool {
 	if !ok || w.First < 1900 || w.Last > 2200 || w.Last < w.First || w.Date == "" {
 		return false
 	}
+	if e.Discipline == Micro {
+		return e.Micro != nil && len(e.Fields) > 0 && w.Last-w.First == 4 && len(w.SnapshotID) == 64
+	}
 	if e.Discipline != "math" {
 		return e.Math == nil
 	}

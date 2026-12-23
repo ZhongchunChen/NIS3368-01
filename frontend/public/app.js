@@ -537,7 +537,7 @@
           ${advisor.hasProfile ? `<p class="profile-line">${profileLink(advisor)}</p>` : ""}
         </div>
       </div>
-      <dl class="metrics"><div><dt>${workspace ? advisor.multiSource ? "已发表" : "收录" : "论文"}</dt><dd>${count(advisor.publications)}</dd></div>${advisor.math ? "" : `<div><dt>${workspace ? "Scholar" : escapeHTML(citation?.provider ?? "引用")}</dt><dd>${count(citation?.total ?? advisor.citations)}</dd></div>`}</dl>
+      <dl class="metrics"><div><dt>${workspace ? advisor.multiSource ? "已发表" : "收录" : "论文"}</dt><dd>${count(advisor.publications)}</dd></div>${advisor.math || advisor.microelectronics ? "" : `<div><dt>${workspace ? "Scholar" : escapeHTML(citation?.provider ?? "引用")}</dt><dd>${count(citation?.total ?? advisor.citations)}</dd></div>`}</dl>
       <div class="row-actions">${workspace ? "" : iconButton("write", "write", "写套磁信", advisor.id)}${iconButton("save", "bookmark", saved ? "取消收藏" : "收藏导师", advisor.id, saved)}</div>
     </article>`;
   }
@@ -670,6 +670,9 @@
       <h3>${escapeHTML(advisor.name)}</h3><p class="affiliation">${escapeHTML(advisor.school)}</p>
       ${profileLink(advisor)}
     </div></div>
+    ${advisor.microelectronics ? `<section class="detail-section"><h3>微电子方向依据</h3>
+      <p>${advisor.microelectronics.tier === "label" ? "仅有短标签，请核对个人主页。" : "方向来自公开页面或个人署名论文。"}</p>
+      <p>${advisor.microelectronics.sources.map((url, i) => plainLink("查看来源 " + (i+1), url)).join(" · ")}</p></section>` : ""}
     ${advisor.math ? `<section class="detail-section"><h3>数学项目</h3>
       <p>${escapeHTML(advisor.math.programName)} · ${plainLink("院系名录", advisor.math.sourceUrl)} · ${plainLink("项目申请说明", advisor.math.admissionsUrl)}</p>
       <p class="supporting">个人指导资格和当前招生情况尚未核实。论文只统计可归属到该导师的期刊成果。</p></section>` : ""}
@@ -680,7 +683,7 @@
     <section class="detail-section"><h3>招生信息</h3>${advisor.admissions?.length
       ? `<ul class="detail-list">${advisor.admissions.map(notice => `<li>${admissionsLine(notice)} ${notice.url ? plainLink("查看公示", notice.url) : ""}</li>`).join("")}</ul>`
       : "<p>未公开</p>"}</section>
-    ${advisor.citationSources?.length ? `<section class="detail-section"><h3>各来源总引用</h3><ul class="detail-list">${advisor.citationSources.map(item => `<li>${plainLink(item.provider,item.url)} · ${count(item.total)} <span class="muted">${escapeHTML(item.observedAt)}${item.status === "retained" ? "（历史读数）" : ""}</span></li>`).join("")}</ul><p class="supporting muted">各索引收录范围不同。引用排序与匹配仅使用 Google Scholar。</p></section>` : advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
+    ${advisor.citationSources?.length ? `<section class="detail-section"><h3>各来源总引用</h3><ul class="detail-list">${advisor.citationSources.map(item => `<li>${plainLink(item.provider,item.url)} · ${count(item.total)} <span class="muted">${escapeHTML(item.observedAt)}${item.status === "retained" ? "（历史读数）" : ""}</span></li>`).join("")}</ul><p class="supporting muted">各索引收录范围不同。${advisor.microelectronics ? "微电子引用量暂不参与排序或匹配。" : "引用排序与匹配仅使用 Google Scholar。"}</p></section>` : advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
     ${workspace ? iconButton("save","bookmark",state.favorites.has(advisor.id) ? "取消收藏" : "收藏导师",advisor.id,state.favorites.has(advisor.id)) : `<button class="primary detail-action" type="button" data-action="write" data-id="${escapeHTML(advisor.id)}">${icon("write")}写套磁信</button>`}`;
   }
 

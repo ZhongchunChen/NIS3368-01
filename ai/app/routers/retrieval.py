@@ -74,7 +74,7 @@ def recall(payload: Recall, request: Request):
     for appointment in payload.ids:
         discipline, _, ident = appointment.partition("__")
         snapshot = payload.snapshots.get(discipline)
-        if not snapshot or discipline not in ("cs", "math") or not ident:
+        if not snapshot or discipline not in ("cs", "math", "microelectronics") or not ident:
             raise HTTPException(400, "invalid snapshot scope")
         mapping[f"{snapshot}:{ident}"] = appointment
     keys = list(mapping)

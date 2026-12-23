@@ -49,12 +49,15 @@ def sync_snapshot_vectors(
     batch_size: int = 64,
     settings=None,
     math=False,
+    micro=False,
 ) -> SyncSummary:
     """Idempotently embed, upsert, and prune faculty profiles for one snapshot in Chroma."""
     if batch_size < 1:
         raise ValueError("batch_size must be >= 1")
 
-    if math:
+    if micro:
+        resolved_date, docs = repo.micro_documents()
+    elif math:
         resolved_date, docs = repo.math_documents()
     else:
         resolved_date = repo.resolve_snapshot_date(snapshot_date)

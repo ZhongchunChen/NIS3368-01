@@ -118,7 +118,11 @@ func (h *V2) Disciplines(c *gin.Context) {
 		slices.Sort(fields)
 		def := dir.registry[id]
 		window := dir.WindowFor(id)
-		items = append(items, gin.H{"id": id, "name": def.Name, "schools": schools, "fields": fields, "metrics": def.Policy.Metrics(), "common": def.Comparable, "presets": def.Policy.Presets(), "snapshotDate": window.Date, "firstYear": window.First, "lastYear": window.Last})
+		var labels map[string]string
+		if id == d.Micro {
+			labels = d.TopicNames
+		}
+		items = append(items, gin.H{"topicNames": labels, "hasSchoolRank": id == "cs", "hasComparableCitations": id == "cs", "id": id, "name": def.Name, "schools": schools, "fields": fields, "metrics": def.Policy.Metrics(), "common": def.Comparable, "presets": def.Policy.Presets(), "snapshotDate": window.Date, "firstYear": window.First, "lastYear": window.Last})
 	}
 	response.OK(c, gin.H{"workspaceEnabled": !h.DisableWorkspace, "matchingEnabled": !h.DisableMatching, "releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "items": items})
 }
@@ -262,6 +266,12 @@ func (dir *directory) public(e *d.Entry, recent bool) gin.H {
 		a.Publications = &n
 	}
 	row := gin.H{"appointmentId": e.ID, "disciplineId": e.Discipline, "schoolKey": e.School, "schoolRank": e.Rank, "advisor": a, "multiSource": e.Multi, "campus": e.Campus, "snapshotDate": w.Date}
+	if e.Micro != nil {
+		meta := *e.Micro
+		meta.Published = nil
+		row["microelectronics"] = meta
+		delete(row, "schoolRank")
+	}
 	if e.Math != nil {
 		meta := *e.Math
 		meta.AnnualCredit = nil
@@ -348,7 +358,7 @@ func (h *V2) Advisors(c *gin.Context) {
 	if len(subjects) == 0 {
 		subjects = dir.subjects
 	}
-	if len(subjects) == 1 && subjects[0] == "math" {
+	if len(subjects) == 1 && subjects[0] != "cs" {
 		if key == "rank" || key == "citations" {
 			bad(c)
 			return

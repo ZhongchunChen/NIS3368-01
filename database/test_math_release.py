@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import unittest
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -79,6 +80,11 @@ class MathRelease(unittest.TestCase):
         self.assertEqual(sql("SELECT COUNT(*) FROM math_appointments"), "2")
         sql((ROOT/"mock/seed.sql").read_text().replace("`jiaoliu`", f"`{db}`"))
         self.assertEqual(sql("SHOW TABLES LIKE 'active_release'"), "")
+        from database.test_micro import fixture, insert, load
+        sql((ROOT/"micro_schema.sql").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture(Path(tmp))
+            insert(cmd, *load(Path(tmp)))
         dsn = os.environ.get("TEST_MYSQL_DSN", "")
         if dsn.endswith("/jiaoliu"):
             env = dict(os.environ, MATH_TEST_DSN=dsn.removesuffix("jiaoliu")+db+"?parseTime=true")

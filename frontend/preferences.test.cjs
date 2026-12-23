@@ -23,7 +23,11 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
       if (path === "/api/v2/disciplines") return ok({ releaseId: "r1", snapshotDate: "2026-12-07",
         items: [subject, { ...subject, id: "history", name: "历史" },
           { ...subject, id: "math", name: "数学", metrics: ["semantic", "program", "activity", "school"],
-            presets: {balanced: [55, 20, 15, 10]} }] });
+            presets: {balanced: [55, 20, 15, 10]} },
+          { ...subject, id:"microelectronics", name:"微电子", fields:["analog","eda"],
+            topicNames:{analog:"模拟电路",eda:"芯片验证"}, hasSchoolRank:false,hasComparableCitations:false,
+            metrics:["semantic","admission","activity","citations","school","topic"],
+            presets:{balanced:[40,10,15,5,5,25]} }] });
       if (path === "/api/v2/usage") return ok({ remaining: 3, limit: 3, ipMasked: "127.0.0.0/24" });
       if (path === "/api/v2/advisors") return ok(rows);
       if (request.method() !== "POST") return route.abort();
@@ -80,6 +84,21 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     await page.locator('[data-do="reorder"]:enabled').waitFor();
     assert.deepEqual(calls.at(-1).body.preferences.math, {track:"applied", degree:"ms", delivery:"online"});
     assert.deepEqual(calls.at(-1).body.weights, {semantic:55, program:20, activity:15, school:10});
+    await el("discipline").nth(3).check();
+    await el("discipline").nth(2).uncheck();
+    await el("requiredTopics").nth(0).check();
+    await el("topics").nth(0).check();
+    await el("topics").nth(1).check();
+    assert.equal(await page.getByText(/院校排名/).count(), 0);
+    assert.ok(await page.locator('[data-weight="3"]').isDisabled());
+    await primary.click();
+    await page.locator('[data-do="reorder"]:enabled').waitFor();
+    assert.deepEqual(calls.at(-1).body.preferences.topics, ["analog", "eda"]);
+    assert.deepEqual(calls.at(-1).body.filters.fieldCodes, ["analog"]);
+    assert.equal(calls.at(-1).body.weights.topic, 25);
+    assert.equal(calls.at(-1).body.weights.citations, 0);
+    await el("topics").nth(0).uncheck();
+    assert.ok(await reorder.isDisabled());
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
