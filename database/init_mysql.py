@@ -207,8 +207,15 @@ def load_archive(data_dir, school, snapshot_date, paper_years, rows, faculty_ids
         require_equal(len(school_work_keys), school["distinct_unified_works" if multi else "distinct_recent_dblp_works"], "去重论文数")
 
 
+def require_cs_manifest(manifest):
+    # Legacy CS exports predate the discipline field.
+    if manifest.get("discipline", "cs") != "cs":
+        raise ValueError("CS 导入器拒绝非 CS 学科快照")
+
+
 def load_snapshot(data_dir):
     manifest = json.loads((data_dir / "覆盖与来源.json").read_bytes())
+    require_cs_manifest(manifest)
     snapshot_day = date.fromisoformat(manifest["as_of"])
     snapshot_date = snapshot_day.isoformat()
     paper_years = (snapshot_day.year - 4, snapshot_day.year)
@@ -326,6 +333,7 @@ DROP TEMPORARY TABLE `{stage}`;
 
 
 def write_snapshot(output, snapshot_date, paper_years, manifest, rows):
+    require_cs_manifest(manifest)
     values = sql_row((snapshot_date, *paper_years, json_text(manifest)))
     # The snapshot row serializes concurrent merges for the same date.
     output.write(f"""

@@ -5,9 +5,37 @@ import os
 import subprocess
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
 
-from database.init_mysql import TABLE_COLUMNS, import_to_mysql, json_text
+from database.init_mysql import TABLE_COLUMNS, import_to_mysql, json_text, load_snapshot
+
+
+class SnapshotDisciplineTest(unittest.TestCase):
+    def test_legacy_and_explicit_cs_manifests(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for fields in ({}, {"discipline": "cs"}):
+                manifest = dict(fields, as_of="2035-01-01", schools=[], school_count=0,
+                                totals={"personnel": 0, "distinct_unified_works": 0,
+                                        "unified_author_work_rows": 0})
+                (root / "覆盖与来源.json").write_text(json_text(manifest), encoding="utf-8")
+                self.assertEqual(load_snapshot(root)[2], manifest)
+
+    @patch("database.init_mysql.subprocess.run")
+    def test_reject_other_disciplines_before_reading_archives_or_running_sql(self, run):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for discipline in ("microelectronics", "math", None):
+                manifest = {"discipline": discipline}
+                (root / "覆盖与来源.json").write_text(json_text(manifest), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "非 CS"):
+                    load_snapshot(root)
+                with self.assertRaisesRegex(ValueError, "非 CS"):
+                    import_to_mysql(["mysql"], "jiaoliu", ("2035-01-01", (2031, 2035), manifest, {}))
+            run.assert_not_called()
 
 
 @unittest.skipUnless(os.environ.get("MYSQL_TEST_COMMAND"), "A disposable MySQL database is required")
@@ -70,6 +98,16 @@ class SnapshotMergeTest(unittest.TestCase):
             "SELECT dblp_key FROM faculty_publications WHERE snapshot_date='2035-01-01' ORDER BY dblp_key"
         ).splitlines(), ["conf/new", "conf/old", "conf/shared"])
         self.assertEqual(self.query("SELECT COUNT(*) FROM faculty_snapshots"), "2")
+
+    def test_microelectronics_cannot_replace_or_supersede_cs(self):
+        self.merge(self.snapshot("2035-01-01"))
+        for day in ("2035-01-01", "2035-01-02"):
+            other = self.snapshot(day, revised=True)
+            other[2]["discipline"] = "microelectronics"
+            with self.assertRaisesRegex(ValueError, "非 CS"):
+                self.merge(other)
+        self.assertEqual(self.query("SELECT snapshot_date FROM faculty_snapshots"), "2035-01-01")
+        self.assertEqual(self.query("SELECT title FROM faculty WHERE faculty_id = 'alice'"), "Assistant Professor")
 
     def test_error_rolls_back_updates_and_inserts(self):
         self.merge(self.snapshot("2035-01-01"))
