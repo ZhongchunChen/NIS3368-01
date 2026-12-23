@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -66,32 +68,25 @@ func (s *Store) Load(ctx context.Context) (*Catalog, error) {
 	if s.cached != nil && time.Now().Before(s.expires) {
 		return s.cached, nil
 	}
-	c := &Catalog{Version: "cs-v2.0", Sources: map[string]Window{}, ByID: map[string]*Entry{}}
+	var c *Catalog
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if slices.Contains(s.Enabled, "cs") {
-			if err := c.loadCS(tx, s.AllowFixtures); err != nil {
-				return err
+		var err error
+		c, err = loadAvailable(ctx, s.Enabled, func(id string, part *Catalog) error {
+			switch id {
+			case "cs":
+				return part.loadCS(tx, s.AllowFixtures)
+			case "math":
+				return part.loadMath(tx)
+			case Micro:
+				return part.loadMicro(tx)
+			case Bio:
+				return part.loadBio(tx)
 			}
-		}
-		if slices.Contains(s.Enabled, "math") {
-			if err := c.loadMath(tx); err != nil {
-				return err
-			}
-		}
-		if slices.Contains(s.Enabled, Micro) {
-			if err := c.loadMicro(tx); err != nil {
-				return err
-			}
-		}
-		if slices.Contains(s.Enabled, Bio) {
-			return c.loadBio(tx)
-		}
-		return nil
+			return errors.New("unknown discipline")
+		})
+		return err
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, err
-	}
-	if err = c.validate(); err != nil {
 		return nil, err
 	}
 	// Keep the client contract for stale match sessions. There is no SQL version pointer.
@@ -134,4 +129,52 @@ func (c *Catalog) validate() error {
 		c.ByID[e.ID] = e
 	}
 	return nil
+}
+
+// Validate each snapshot in isolation. A loader can fail after writing metadata
+// or rows, so only merge a complete, valid part into the shared directory.
+func loadAvailable(ctx context.Context, enabled []string, load func(string, *Catalog) error) (*Catalog, error) {
+	var combined *Catalog
+	for _, id := range []string{"cs", "math", Micro, Bio} {
+		if !slices.Contains(enabled, id) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		part := &Catalog{Version: "cs-v2.0", Sources: map[string]Window{}}
+		err := load(id, part)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil {
+			err = part.validate()
+		}
+		if err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				slog.Warn("skipping unavailable snapshot", "discipline", id, "error_type", fmt.Sprintf("%T", err))
+			}
+			continue
+		}
+		if combined == nil {
+			combined = part
+			continue
+		}
+		if combined.Version == "cs-v2.0" {
+			combined.Sources["cs"] = combined.WindowFor("cs")
+		}
+		maps.Copy(combined.Sources, part.Sources)
+		combined.Version = part.Version
+		combined.Entries = append(combined.Entries, part.Entries...)
+		combined.ByID = nil // append may have moved the backing array
+	}
+	if combined == nil {
+		return nil, gorm.ErrRecordNotFound
+	}
+	if combined.ByID == nil {
+		if err := combined.validate(); err != nil {
+			return nil, err
+		}
+	}
+	return combined, nil
 }

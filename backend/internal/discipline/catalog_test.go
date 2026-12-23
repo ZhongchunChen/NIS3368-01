@@ -92,3 +92,48 @@ func TestMixedProjection(t *testing.T) {
 		t.Fatal(err, c)
 	}
 }
+
+func TestAvailableDisciplines(t *testing.T) {
+	load := func(id string, c *Catalog) error {
+		e := Entry{ID: id + "__a", Discipline: id}
+		e.Advisor.ID = "a"
+		c.Entries = []Entry{e}
+		c.Date, c.First, c.Last = "2026-12-22", 2022, 2026
+		switch id {
+		case "math":
+			c.Version = "multi-v2.1"
+			c.Sources[id] = Window{}
+			return errors.New("missing related table after partial load")
+		case Micro:
+			c.Version = "multi-v2.2"
+			c.Sources[id] = Window{} // invalid snapshot even though the query succeeded
+		case Bio:
+			c.Version = "multi-v2.3"
+			c.Entries[0].Bio = &BioFeatures{}
+			c.Sources[id] = Window{Date: "2025-12-22", First: 2021, Last: 2025, SnapshotID: strings.Repeat("a", 64)}
+		}
+		return nil
+	}
+	c, err := loadAvailable(context.Background(), []string{"cs", "math", Micro, Bio}, load)
+	if err != nil || len(c.ByID) != 2 || len(c.Sources) != 2 || c.ByID["cs__a"] != &c.Entries[0] || c.ByID["bio__a"] != &c.Entries[1] || c.WindowFor("cs").First != 2022 || c.WindowFor(Bio).First != 2021 {
+		t.Fatalf("bad mixed catalog: %+v, %v", c, err)
+	}
+	c, err = loadAvailable(context.Background(), []string{"math", Bio}, load)
+	if err != nil || len(c.ByID) != 1 || c.First != 2021 {
+		t.Fatal(c, err)
+	}
+	_, err = loadAvailable(context.Background(), []string{"cs", "math"}, func(_ string, _ *Catalog) error { return nil })
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err = loadAvailable(ctx, []string{"cs", Bio}, func(id string, c *Catalog) error {
+		if id == Bio {
+			cancel()
+		}
+		return load(id, c)
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}

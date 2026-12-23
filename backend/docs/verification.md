@@ -305,4 +305,4 @@ python3 -B -m unittest database.test_bio
 (cd ai && ANONYMIZED_TELEMETRY=FALSE python -m pytest -q tests/test_retrieval.py tests/test_sync_vectors.py)
 ```
 
-正式开启 `bio` 前，需完成 18 校真实采集、`database.import_bio` 离线对账、分面覆盖率与归属抽检，以及外部模型发送授权核准；未完成前维持 `V2_DISCIPLINES` 不含 `bio` 且 `BIO_VECTOR_SYNC_ENABLED=false`。
+正式开启 `bio` 前，需完成 18 校真实采集、`database.import_bio` 离线对账、分面覆盖率与归属抽检，以及外部模型发送授权核准；生产环境未完成前须显式设置 `V2_DISCIPLINES=cs,math,microelectronics` 或更小子集排除生物，且 `BIO_VECTOR_SYNC_ENABLED=false`。

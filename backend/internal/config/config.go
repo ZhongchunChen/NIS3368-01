@@ -296,7 +296,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		jwtSecret = "dev-insecure-jwt-secret-change-me"
 	}
 
-	disciplines := parseCSVLower(getStr("V2_DISCIPLINES", "cs"))
+	disciplines := parseCSVLower(getStr("V2_DISCIPLINES", "cs,math,microelectronics,bio"))
 	if len(disciplines) == 0 {
 		return Config{}, errors.New("V2_DISCIPLINES requires at least one discipline")
 	}

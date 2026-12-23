@@ -44,9 +44,6 @@ func (c *Catalog) loadMicro(db *gorm.DB) error {
 	if len(people) == 0 {
 		return fmt.Errorf("empty microelectronics snapshot")
 	}
-	if c.Version == "cs-v2.0" && len(c.Entries) > 0 {
-		c.Sources["cs"] = c.WindowFor("cs")
-	}
 	c.Sources[Micro] = w
 	c.Version = "multi-v2.2"
 	entries := make([]Entry, len(people))

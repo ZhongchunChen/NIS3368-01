@@ -94,7 +94,7 @@ CS 列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾�
 
 ### 学科开放范围
 
-后端环境变量 V2_DISCIPLINES 使用逗号分隔的学科代码，默认只开放 cs。变更后重建后端。每个开放代码都要在服务端注册评分策略，拼写错误或未注册会使启动失败。v2 目录与详情、任职 ID 直查、匹配、模板及带目录摘要 的起草使用相同的可见集合。被关闭的学科不会出现在这些结果中。旧会话包含已关闭的学科时重排返回 409。
+后端环境变量 V2_DISCIPLINES 使用逗号分隔的学科代码，默认包含 cs、math、microelectronics、bio，显式设置可限制范围。变更后重建 backend 和 ai。仅展示有有效数据的学科，单科缺表、缺数据或校验失败时跳过。多科默认不勾选任何一项，表示按姓名浏览全部。每个开放代码都要在服务端注册评分策略，拼写错误或未注册会使启动失败。v2 目录与详情、任职 ID 直查、匹配、模板及带目录摘要 的起草使用相同的可见集合。被关闭的学科不会出现在这些结果中。旧会话包含已关闭的学科时重排返回 409。
 
 这个开关控制 v2 的读取范围。库中原始记录、向量和未带目录摘要 的旧版 CS 接口有各自的生命周期。完全撤下某个来源时须同时处理旧接口、归档、缓存和索引。当前注册 cs 与 math。数学为试点，真实数据验收后按需开启。
 
@@ -147,6 +147,6 @@ CS 列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾�
 
 ## 生物
 
-- 学科代码为 `bio`（默认不开放，需在 `V2_DISCIPLINES` 显式启用）。`GET /api/v2/disciplines` 返回可用分面字典 `bioFacets`（`subfields`、`model_organisms`、`biological_systems`、`research_methods`、`disease_focus`），并声明 `hasSchoolRank: false`、`hasComparableCitations: false`、`hasPublicationActivity: false`。
+- 学科代码为 `bio`（有效快照默认可见，向量同步另行授权）。`GET /api/v2/disciplines` 返回可用分面字典 `bioFacets`（`subfields`、`model_organisms`、`biological_systems`、`research_methods`、`disease_focus`），并声明 `hasSchoolRank: false`、`hasComparableCitations: false`、`hasPublicationActivity: false`。
 - `GET /api/v2/advisors?discipline=bio` 支持 `field`（子领域）与 `organism`、`system`、`method`、`disease` 白名单硬筛选；禁用 `rank`、`citations`、`publications` 排序。行对象 `bio` 含 `department`、`roleGroup`、`labUrl`、`facets`、`sources` 与 `paperScope: "profile_selection"`；论文仅展示主页代表作，`advisor.publications` 与 `advisor.citations` 保持 `null`。
 - `POST /api/v2/matches` 暴露四项指标 `semantic`、`admission`、`school`、`bioFacet`（`bio.facets.v1`，计算 `preferences.bio` 命中比例；`citations` 与 `activity` 暂不参与排名），支持 `filters.bio` 硬条件与 `preferences.bio` 软偏好分离。未填招生或生物偏好时自动停用并等比缩放剩余权重；跨学科混合仅比较 `semantic` 与 `school`。
