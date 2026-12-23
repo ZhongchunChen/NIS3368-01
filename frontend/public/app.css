@@ -389,3 +389,7 @@ img.avatar { height: auto; }
   .v2-side { border-bottom: 1px solid var(--line); }
   .v2-actions h2 { width: 100%; }
 }
+
+/* Long discipline and topic names wrap without shrinking their checkboxes. */
+.v2-stack .v2-toggle { overflow-wrap: anywhere; }
+.v2-stack .v2-toggle input[type=checkbox] { flex: 0 0 16px; width: 16px; height: 16px; }

@@ -1,6 +1,6 @@
 "use strict";
 
-// Only mounted after a verified release is visible to the gateway.
+// Mounted when the gateway exposes a snapshot catalog.
 window.createWorkspace = function createWorkspace(ui) {
   const {
     catalog,
@@ -25,13 +25,15 @@ window.createWorkspace = function createWorkspace(ui) {
     citations: "学术影响",
     school: "院校偏好",
     program: "项目契合",
+    topic: "细分方向",
   };
   const initial = () => ({
     q: "",
     school: "",
     field: "",
+    requiredTopics: [], topics: [],
     period: "all",
-    sort: catalog.items[0].id === "math" ? "name" : "rank",
+    sort: catalog.items[0].id === "cs" ? "rank" : "name",
     order: "asc",
     discipline: [catalog.items[0].id],
     ai: false,
@@ -70,11 +72,18 @@ window.createWorkspace = function createWorkspace(ui) {
     const current = subjects();
     return {
       ...current[0],
+      ...(current.length > 1 ? {
+        metrics: ["semantic", "admission", "activity", "citations", "school"],
+        presets: { balanced: [55,15,10,10,10], research: [80,5,5,5,5], activity: [35,10,35,15,5] },
+      } : {}),
       schools: Object.assign({}, ...current.map((x) => x.schools)),
       fields: current[0].fields.filter((f) => current.every((x) => x.fields.includes(f))),
     };
   };
-  const common = (key) => subjects().length === 1 || subjects().every((x) => x.common.includes(key));
+  const microOnly = () => subjects().length === 1 && subject().id === "microelectronics";
+  const common = (key) => subjects().length === 1
+    ? key !== "citations" || subject().hasComparableCitations !== false
+    : subjects().every((x) => x.common.includes(key));
   const mathOnly = () => subjects().length === 1 && subject().id === "math";
   const metricKeys = () => subject().metrics || Object.keys(metrics).slice(0, 5);
   const periodLabel = () => mathOnly() ? "七个完整年度" : subjects().length > 1 ? "各学科统计期" : "快照五年";
@@ -84,6 +93,7 @@ window.createWorkspace = function createWorkspace(ui) {
     const w = weights();
     if ("admission" in w && (!form.degree || !form.year)) w.admission = 0;
     if (mathOnly() && !form.track && !form.mathDegree && !form.delivery) w.program = 0;
+    if (microOnly() && !form.topics.length) w.topic = 0;
     if (!form.first && !form.other) w.school = 0;
     return w;
   };
@@ -233,6 +243,7 @@ window.createWorkspace = function createWorkspace(ui) {
         const p = {
           ...(mathOnly() ? {math: { track: form.track, degree: form.mathDegree, delivery: form.delivery }}
             : {degree: form.degree, entryYear: Number(form.year)}),
+          ...(microOnly() ? {topics: form.topics} : {}),
           firstSchools: form.first ? [form.first] : [],
           otherSchools: form.other ? [form.other] : [],
         };
@@ -250,7 +261,7 @@ window.createWorkspace = function createWorkspace(ui) {
               ...(form.strictAdmission ? {degree: p.degree, entryYear: p.entryYear} : {}),
               query: form.q,
               schoolKeys: form.school ? [form.school] : [],
-              fieldCodes: form.field ? [form.field] : [],
+              fieldCodes: microOnly() ? form.requiredTopics : form.field ? [form.field] : [],
             },
             direction: form.direction,
             summary: form.summary,
@@ -267,14 +278,14 @@ window.createWorkspace = function createWorkspace(ui) {
         data = await api.reorder({ matchId: result.matchId, weights: weights(), page }, signal);
       } else {
         const { q, school, field, period, sort, order, discipline } = form;
-        data = await api.browse({ q, school, field, period, sort, order, discipline, page }, signal);
+        data = await api.browse({ q, school, field: microOnly() ? form.requiredTopics : field, period, sort, order, discipline, page }, signal);
       }
       if (signal.aborted) return;
       if (data.releaseId && data.releaseId !== catalog.releaseId) throw Error("数据已更新，请刷新页面。");
       for (const row of data.items) row.advisor.id = row.appointmentId;
       result = data;
       for (const item of data.items) names.set(item.advisor.id, item.advisor.name);
-      remember(data.items.map((x) => ({ ...x.advisor, math: x.math, multiSource: x.multiSource })));
+      remember(data.items.map((x) => ({ ...x.advisor, math: x.math, microelectronics: x.microelectronics, multiSource: x.multiSource })));
     } catch (error) {
       if (signal.aborted) return;
       if (error.status === 401 && state.account.user) {
@@ -300,6 +311,13 @@ window.createWorkspace = function createWorkspace(ui) {
     ${choices.map(([v, label]) => option(v, label, form[key])).join("")}</select></label>`;
   const button = (key, label, disabled = false, value = "", primary = false) =>
     `<button type="button" class="${primary ? "primary" : "outline"}" data-do="${key}" data-val="${esc(value)}"${disabled ? " disabled" : ""}>${esc(label)}</button>`;
+  function topicOptions(key, title, hint) {
+    const { fields, topicNames } = subject();
+    return `<fieldset><legend>${title}</legend><small>${hint}</small>
+      ${fields.map((code) => `<label class="v2-toggle">
+        <input type="checkbox" data-form="${key}" value="${esc(code)}" ${form[key].includes(code) ? "checked" : ""}>
+        ${esc(topicNames?.[code] || code)}</label>`).join("")}</fieldset>`;
+  }
   function filters() {
     const schools = [["", "不限"], ...Object.entries(subject().schools)];
     return `<form id="v2-search" class="v2-stack">
@@ -308,7 +326,7 @@ window.createWorkspace = function createWorkspace(ui) {
       ${catalog.items.length > 1 ? "<small>不勾选表示全部学科。跨学科仅比较已校准指标。</small>" : ""}</fieldset>
       <label>关键词<input type="search" maxlength="120" class="field" data-form="q" value="${esc(form.q)}" placeholder="导师、学校或研究主题"></label>
       ${control("school", "院校", schools)}
-      ${control("field", "领域", [["", "全部领域"], ...subject().fields.map((x) => [x, x])])}
+      ${microOnly() ? topicOptions("requiredTopics", "限定方向", "至少命中一项，不选则不限。") : control("field", "领域", [["", "全部领域"], ...subject().fields.map((x) => [x, x])])}
       ${
         !form.ai
           ? control("period", "统计区间", [
@@ -323,6 +341,8 @@ window.createWorkspace = function createWorkspace(ui) {
           ? `<h3>推荐偏好</h3>
         <label>研究方向<input class="field" data-form="direction" maxlength="200" value="${esc(form.direction)}"></label>
         <label>项目摘要<textarea class="field" data-form="summary" maxlength="4000">${esc(form.summary)}</textarea></label>
+        ${microOnly() ? topicOptions("topics", "偏好方向", "按命中比例评分，并统计这些方向的近期成果。未命中仍可入选。") +
+          '<p class="supporting">引用量按来源分开展示，暂不参与评分。短标签需要复核。</p>' : ""}
         ${mathOnly() ? `
         ${control("track", "数学方向", [["", "不限"], ["pure", "纯数学"], ["applied", "应用数学"]])}
         ${control("mathDegree", "项目学位", [["", "不限"], ["phd", "博士"], ["ms", "硕士"]])}
@@ -346,8 +366,8 @@ window.createWorkspace = function createWorkspace(ui) {
         ])}
         ${metricKeys().map((k) => metrics[k])
           .map(
-            (name, i) => `<label>${name} <output>${form.weights[i]}</output>
-          <input type="range" min="0" max="100" data-weight="${i}" value="${form.weights[i]}" ${common(metricKeys()[i]) ? "" : "disabled"}></label>`,
+            (name, i) => `<label>${name} <output>${common(metricKeys()[i]) ? form.weights[i] : 0}</output>
+          <input type="range" min="0" max="100" data-weight="${i}" value="${common(metricKeys()[i]) ? form.weights[i] : 0}" ${common(metricKeys()[i]) ? "" : "disabled"}></label>`,
           )
           .join("")}
         <p id="v2-weight-hint" class="supporting" aria-live="polite">${esc(weightHint())}</p>
@@ -367,6 +387,7 @@ window.createWorkspace = function createWorkspace(ui) {
       ${[...groups.keys()].map((k) => option(k, k, group)).join("")}</select>
       <div class="v2-actions">${button("add", "新建")}${button("rename", "改名", !editing)}${button("delete", "删组", !editing)}</div>
       ${editing ? `<div class="v2-actions">${button("join", "加入本组", !selected.size)}${button("leave", "移出本组", !selected.size)}</div>` : ""}
+      ${[...state.favorites].some((id) => !catalog.items.some((d) => id.startsWith(d.id + "__"))) ? '<p class="supporting">部分收藏所属学科未开放，已保留收藏，暂时无法起草。</p>' : ""}
       <h3>套磁信 · 已选 ${selected.size} 人</h3>
       <p class="supporting">${esc([...selected].map((id) => names.get(id)).join("、")) || "可跨组勾选，按勾选顺序逐封生成。"}</p>
       ${button("clear", "清空选择", running || !selected.size)}
@@ -383,7 +404,11 @@ window.createWorkspace = function createWorkspace(ui) {
       ? `<label><input type="checkbox" data-pick="${esc(a.id)}" ${selected.has(a.id) ? "checked" : ""} ${running ? "disabled" : ""}> 选择 ${esc(a.name)}</label>
       ${draft?.version ? button("edit", "编辑草稿", running, a.id) : ""}
       <span>${esc(draft?.status)}</span>`
-      : row.math ? "" : `<span>院校排名 ${row.schoolRank ? "#" + esc(row.schoolRank) : "—"} · 引用观测 ${esc(a.citationObservedAt || "—")}</span>`;
+      : row.math || row.microelectronics ? "" : `<span>院校排名 ${row.schoolRank ? "#" + esc(row.schoolRank) : "—"} · 引用观测 ${esc(a.citationObservedAt || "—")}</span>`;
+    const micro = row.microelectronics;
+    const labels = micro && catalog.items.find((x) => x.id === "microelectronics")?.topicNames;
+    const tier = micro && {both:"主页与论文印证", direct:"页面证据", papers:"论文证据", label:"短标签待复核"}[micro.tier];
+    const badge = micro ? `<span>微电子 · ${esc(tier)} · ${esc(micro.topics.map((x) => labels?.[x] || x).join("、"))}</span>` : "";
     const m = row.math;
     const role = {core:"核心教职", affiliate:"关联教职", emeritus:"荣休", other_appointment:"其他任职"}[m?.role] || "任职待核实";
     const program = m ? `<span>${esc(m.programName)} · ${esc(role)} · ${m.track === "pure" ? "纯数学" : "应用数学"} · ${m.degree === "ms" ? "硕士" : "博士"} · ${m.delivery === "online" ? "线上" : "校内"} · OpenAlex ${m.scope === "openalex_sample" ? "样本" : "已完成查询"} · 招生未核实</span>` : "";
@@ -406,13 +431,13 @@ window.createWorkspace = function createWorkspace(ui) {
         .join("")}
       <p>${esc(row.reason)}</p><p class="supporting">${esc(row.evidence)}</p></details>`
       : "";
-    return `<div class="v2-row"><div class="v2-meta">${meta}${program}</div>${renderAdvisor({ ...a, math: m, multiSource: row.multiSource })}${score}</div>`;
+    return `<div class="v2-row"><div class="v2-meta">${meta}${badge}${program}</div>${renderAdvisor({ ...a, math: m, microelectronics: row.microelectronics, multiSource: row.multiSource })}${score}</div>`;
   }
   function html() {
     const sorts =
       subjects().length > 1
         ? [["name", "姓名"]]
-        : mathOnly() ? [["name", "姓名"], ["publications", "收录论文数"]] : [
+        : (subject().hasSchoolRank === false || mathOnly()) ? [["name", "姓名"], ["publications", microOnly() ? "已发表论文数" : "收录论文数"]] : [
             ["rank", "院校排名"],
             ["name", "姓名"],
             ["publications", "论文数"],
@@ -580,8 +605,8 @@ window.createWorkspace = function createWorkspace(ui) {
     const key = t.dataset.form;
     if (!key) return;
     form[key] =
-      key === "discipline"
-        ? [...main.querySelectorAll('[data-form="discipline"]:checked')].map((x) => x.value)
+      ["discipline", "requiredTopics", "topics"].includes(key)
+        ? [...main.querySelectorAll(`[data-form="${key}"]:checked`)].map((x) => x.value)
         : key === "ai" || key === "strictAdmission"
           ? t.checked
           : t.value;
@@ -596,6 +621,8 @@ window.createWorkspace = function createWorkspace(ui) {
       return;
     }
     if (key === "discipline") {
+      form.requiredTopics = [];
+      form.topics = [];
       form.field = form.school = form.first = form.other = "";
       form.degree = form.year = form.track = form.mathDegree = form.delivery = "";
       form.strictAdmission = false;
