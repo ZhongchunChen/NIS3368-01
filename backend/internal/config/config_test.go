@@ -307,7 +307,7 @@ func TestAILimit(t *testing.T) {
 
 func TestV2DisciplineAllowlist(t *testing.T) {
 	cfg, err := LoadFromEnv(mapLookup(nil))
-	if err != nil || !reflect.DeepEqual(cfg.V2Disciplines, []string{"cs"}) {
+	if err != nil || !reflect.DeepEqual(cfg.V2Disciplines, []string{"cs", "math", "microelectronics", "bio"}) {
 		t.Fatal(err, cfg.V2Disciplines)
 	}
 	cfg, err = LoadFromEnv(mapLookup(map[string]string{"V2_DISCIPLINES": "CS, history,cs"}))

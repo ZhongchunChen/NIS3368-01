@@ -235,3 +235,30 @@ def test_shared_live_vectors_limit_and_recall(tmp_path, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         retrieval.recall(payload, request)
     assert exc.value.status_code == 409
+
+
+def test_directory_visibility_does_not_authorize_new_vector_uploads(monkeypatch):
+    from app.services import sync_service
+    from worker.sync_vectors import SyncSummary
+
+    calls = []
+
+    def sync(day, **kwargs):
+        calls.append(next((k for k in ("math", "micro", "bio") if kwargs[k]), "cs"))
+        return SyncSummary("ok", 0, 0, 0)
+
+    monkeypatch.setattr(sync_service, "sync_snapshot_vectors", sync)
+    monkeypatch.delenv("V2_DISCIPLINES", raising=False)
+    for prefix in ("CS", "MATH", "MICRO", "BIO"):
+        monkeypatch.delenv(prefix + "_VECTOR_SYNC_ENABLED", raising=False)
+    service = sync_service.VectorSyncService(repo=None, llm_client=None, vector_store=None)
+    service.sync_once()
+    assert calls == ["cs"]
+    monkeypatch.setenv("CS_VECTOR_SYNC_ENABLED", "false")
+    assert service.sync_once().snapshot_date == "disabled"
+    assert service.sync_once("2026-12-23").snapshot_date == "disabled"
+    monkeypatch.setenv("MATH_VECTOR_SYNC_ENABLED", "true")
+    service.sync_once()
+    assert calls == ["cs", "math"]
+    monkeypatch.setenv("V2_DISCIPLINES", "cs")
+    assert service.sync_once().snapshot_date == "disabled"

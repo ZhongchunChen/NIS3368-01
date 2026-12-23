@@ -44,26 +44,34 @@ class VectorSyncService:
     def sync_once(self, snapshot_date: str | None = None) -> SyncSummary:
         with self._lock:
             try:
-                subjects = {x.strip().lower() for x in os.getenv("V2_DISCIPLINES", "cs").split(",")}
+                switches = {
+                    "cs": ("CS_VECTOR_SYNC_ENABLED", "true"),
+                    "math": ("MATH_VECTOR_SYNC_ENABLED", "false"),
+                    "microelectronics": ("MICRO_VECTOR_SYNC_ENABLED", "false"),
+                    "bio": ("BIO_VECTOR_SYNC_ENABLED", "false"),
+                }
+                configured = os.getenv("V2_DISCIPLINES", "").strip() or ",".join(switches)
+                subjects = {x.strip().lower() for x in configured.split(",") if x.strip()}
+                if not subjects or subjects.difference(switches):
+                    raise ValueError("unsupported vector sync discipline")
+                enabled = [
+                    name for name, (flag, default) in switches.items()
+                    if name in subjects and (not snapshot_date or name == "cs")
+                    and os.getenv(flag, default).strip().lower() == "true"
+                ]
                 options = dict(repo=self._repo, llm_client=self._llm, vector_store=self._store,
                                batch_size=self._batch_size, settings=self._settings)
                 summaries = []
-                for subject in (["cs"] if snapshot_date else sorted(subjects)):
-                    if subject == "microelectronics" and os.getenv("MICRO_VECTOR_SYNC_ENABLED", "false").lower() != "true":
-                        continue
-                    if subject == "bio" and os.getenv("BIO_VECTOR_SYNC_ENABLED", "false").lower() != "true":
-                        continue
-                    if subject not in ("cs", "math", "microelectronics", "bio"):
-                        raise ValueError("unsupported vector sync discipline")
+                for subject in sorted(enabled):
                     try:
                         summaries.append(sync_snapshot_vectors(snapshot_date, math=subject == "math",
                                                                micro=subject == "microelectronics",
                                                                bio=subject == "bio", **options))
                     except LookupError:
-                        if len(subjects) == 1 or snapshot_date:
+                        if len(enabled) == 1:
                             raise
                 if not summaries:
-                    if subjects <= {"microelectronics", "bio"} and not snapshot_date:
+                    if not enabled:
                         summaries.append(SyncSummary("disabled", 0, 0, 0))
                     else:
                         raise LookupError("no available snapshot")

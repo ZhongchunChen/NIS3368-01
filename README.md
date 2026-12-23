@@ -105,8 +105,10 @@ sudo ./scripts/deploy_cs.sh
 
 v1、v2 共用后台向量同步。使用外部模型前确认数据授权，按需在 `.env` 设置每日新增文档上限 `V2_EMBED_DAILY_DOCUMENTS`，示例默认 0。向量未就绪时保留浏览、排序和关键词匹配。`V2_MATCHING_ENABLED` 控制个性化匹配和重排。学科接入、同步延迟和旧库兼容见[数据库说明](database/README.md#导师目录与向量同步)。
 
+- **学科展示** 默认从 CS、数学、微电子、生物读取有效快照，前端首次打开和重置时显示所有可用学科。无需填写 `V2_DISCIPLINES`。如需临时限制，可在 `.env` 指定子集（如 `V2_DISCIPLINES=cs,math`），重建 backend 和 ai。学科表缺失、快照为空或校验失败时跳过该科，全部不可用时返回 503。目录缓存 60 秒，导入后刷新页面即可看到新学科。
+- **向量同步** `VECTOR_SYNC_ENABLED` 控制定时同步。默认仅 `CS_VECTOR_SYNC_ENABLED=true`，`MATH_VECTOR_SYNC_ENABLED`、`MICRO_VECTOR_SYNC_ENABLED`、`BIO_VECTOR_SYNC_ENABLED` 默认关闭。已显式开放数学向量同步的旧部署，升级时须设置 `MATH_VECTOR_SYNC_ENABLED=true` 才能继续。展示学科不会自动授权新增向量上传。
 - **导师信息** 合并检索和学术排序。AI 搜索先按硬条件筛选，最多召回 100 条任职。Go 按研究、招生、活跃度、引用和院校偏好计算分数与覆盖率，模型仅解释初排前五项。已有候选调权和翻页免费。
-- **微电子试点** 默认关闭。独立数据表和可选向量同步见[导入与回退](database/README.md#微电子)，方向筛选与评分见[接口说明](docs/frontend/api.md#微电子试点)。
+- **微电子试点** 独立数据表和可选向量同步见[导入与回退](database/README.md#微电子)，方向筛选与评分见[接口说明](docs/frontend/api.md#微电子试点)。
 - **我的收藏** 支持分组、跨组勾选、粘贴经历或本地读取 TXT。一次确认最大额度，逐封生成，失败时停止队列。收藏按身份保存在本机，素材和草稿仅在页面内存中保存。
 - **运维验收** 参阅[接口与用量](docs/frontend/api.md)、[集成验收](backend/docs/verification.md)、[排序盲评](backend/evaluation/README.md)和[安全检查记录](docs/security_review.md)。
 - **后续开发** [系统邮箱与独立管理面板计划](docs/mail_admin_plan.md)涵盖双域部署、管理员权限迁移、邮箱验证和反馈工单。
@@ -145,4 +147,4 @@ v1、v2 共用后台向量同步。使用外部模型前确认数据授权，按
 
 使用 `./data_update/refresh-faculty run --fresh` 可在独立目录中执行空库更新。新快照包含独立的 DBLP 账本、合并后的逐篇署名和按来源记录的总引用。建议先检查版本证据、作者归属与字段缺口，再导入数据库。详见[采集、验收与导入说明](data_update/README.md)。
 
-数学试点可单独展示或与 CS 混合检索，默认只开放 CS。参见[数学数据接入](database/README.md#数学试点)和[数学推荐指标](docs/frontend/api.md#数学试点)。
+数学试点可单独展示或与 CS 混合检索。参见[数学数据接入](database/README.md#数学试点)和[数学推荐指标](docs/frontend/api.md#数学试点)。

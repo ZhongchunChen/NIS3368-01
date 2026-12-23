@@ -97,9 +97,6 @@ func (c *Catalog) loadMath(db *gorm.DB) error {
 			topics[l.WorkKey] = append(topics[l.WorkKey], l.Taxonomy+" "+model.CleanText(label, 100))
 		}
 	}
-	if len(c.Entries) > 0 {
-		c.Sources["cs"] = Window{Date: c.Date, First: c.First, Last: c.Last}
-	}
 	c.Sources["math"] = snapshot.Window
 	c.Version = "multi-v2.1"
 	for _, a := range appointments {

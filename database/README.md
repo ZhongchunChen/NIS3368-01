@@ -127,13 +127,13 @@ CS 使用最新的非测试 `faculty_snapshots.snapshot_date`。Go 在只读事�
 
 ## 数学试点
 
-初始化 math_schema.sql，按需执行 roles.sql 和 math_roles.sql，导入数学试点数据后设置 V2_DISCIPLINES=cs,math 或 math，重建 backend 和 ai。两个服务按 captured_at 和 snapshot_id 选择最新的 journal-fractional-v1 快照，保留独立的七年统计窗口、项目任职和按合作者及机构数折算的成果。数学采集工具原有的 math_current_snapshot 仅供采集侧使用。仅运行 CS 时无需数学表。
+初始化 math_schema.sql，按需执行 roles.sql 和 math_roles.sql，导入有效数学快照后默认可见。数学向量同步需显式启用 `MATH_VECTOR_SYNC_ENABLED=true`。两个服务按 captured_at 和 snapshot_id 选择最新的 journal-fractional-v1 快照，保留独立的七年统计窗口、项目任职和按合作者及机构数折算的成果。数学采集工具原有的 math_current_snapshot 仅供采集侧使用。仅运行 CS 时无需数学表。
 
 使用 MYSQL_TEST_COMMAND 指向隔离测试实例运行 `python3 -m unittest database.test_math_release`。同时提供以 /jiaoliu 结尾的 TEST_MYSQL_DSN 时，会在临时库中验证 Go 的 CS、数学、混合目录及同日变更。
 
 ## 微电子
 
-微电子使用同库独立的九张 `micro_*` 表。默认只开放 CS，无需在关闭微电子的环境建表。现有 CS 和数学表不需要变更。下面的命令从仓库根目录执行，假设本地 MySQL 已配置管理员和导入者两个 login path，目标库为 `jiaoliu`。
+微电子使用同库独立的九张 `micro_*` 表。未建表时目录会跳过微电子。现有 CS 和数学表不需要变更。下面的命令从仓库根目录执行，假设本地 MySQL 已配置管理员和导入者两个 login path，目标库为 `jiaoliu`。
 
 ```bash
 mysql --login-path=admin jiaoliu < database/micro_schema.sql
@@ -158,7 +158,7 @@ python3 -m database.import_micro "$data" --apply --login-path micro
 
 ### 开放与回退
 
-- 对账通过后，在原有 `V2_DISCIPLINES` 列表追加 `microelectronics`，例如 `cs,math,microelectronics`。重建 backend 与 ai。两个服务按采集日及同日批次序号倒序读取最近一次完整写入，补录旧日期不会覆盖较新数据。目录缓存最多 60 秒。目录变更后需重新匹配。
+- 导入后默认可见。如果配置了 `V2_DISCIPLINES` 白名单，须包含 `microelectronics`。两个服务按采集日及同日批次序号倒序读取最近一次完整写入，补录旧日期不会覆盖较新数据。目录缓存最多 60 秒。目录变更后需重新匹配。
 - `MICRO_VECTOR_SYNC_ENABLED` 默认关闭。只有获准向供应商发送微电子研究证据与标题后才开启，并核对共享的 `VECTOR_SYNC_ENABLED` 和 `V2_EMBED_DAILY_DOCUMENTS`。开启后首轮可能产生费用。未生成向量时使用结构化评分或关键词降级。仅关闭同步不会撤销已有向量。
 - 回退时从学科列表移除该项，关闭微电子向量同步并重建两个服务。保留原有学科、历史批次及用户收藏。修订错误数据时提交完整修订包，使其日期不早于当前批次。完全相同的旧包重导不会切回旧版。若需恢复原数据，先在独立库恢复备份并核对，涉及撤下请求时一并清理对应向量与临时结果。
 
@@ -179,5 +179,5 @@ python3 -m database.import_bio /path/to/mit_stanford_batch /path/to/profiles_ful
 
 ### 开放与回退
 
-- 默认保持关闭（`V2_DISCIPLINES=cs`、`BIO_VECTOR_SYNC_ENABLED=false`）。核验真实采集覆盖率、归属抽检与来源外传授权后，再向 `V2_DISCIPLINES` 追加 `bio`（必要时开启 `BIO_VECTOR_SYNC_ENABLED=true`）并重建 `backend` 与 `ai`。
-- 回退时从 `V2_DISCIPLINES` 移除 `bio` 并关闭 `BIO_VECTOR_SYNC_ENABLED`，重建服务即可，历史批次与其他学科不受影响。
+- 生物有效快照默认可见。核验真实采集覆盖率、归属抽检与来源外传授权后，按需设置 `BIO_VECTOR_SYNC_ENABLED=true` 并重建 `ai`。
+- 回退时明确设置不含生物的子集，如 `V2_DISCIPLINES=cs,math,microelectronics` 并关闭 `BIO_VECTOR_SYNC_ENABLED`，重建服务即可，历史批次与其他学科不受影响。

@@ -83,9 +83,6 @@ func (c *Catalog) loadBio(db *gorm.DB) error {
 		return fmt.Errorf("empty biology snapshot")
 	}
 
-	if c.Version == "cs-v2.0" && len(c.Entries) > 0 {
-		c.Sources["cs"] = c.WindowFor("cs")
-	}
 	c.Sources[Bio] = w
 	c.Version = "multi-v2.3"
 

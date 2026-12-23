@@ -26,16 +26,25 @@ window.createWorkspace = function createWorkspace(ui) {
     school: "院校偏好",
     program: "项目契合",
     topic: "细分方向",
+    bioFacet: "生物研究偏好",
   };
+  const bioOptions = {
+    subfields: ["subfields", "偏好子领域"],
+    modelOrganisms: ["model_organisms", "模式生物"],
+    biologicalSystems: ["biological_systems", "生物系统"],
+    researchMethods: ["research_methods", "研究方法"],
+    diseaseFocus: ["disease_focus", "疾病方向"],
+  };
+  const mixedBalanced = [55, 15, 10, 10, 10];
   const initial = () => ({
     q: "",
     school: "",
     field: "",
     requiredTopics: [], topics: [],
     period: "all",
-    sort: catalog.items[0].id === "cs" && catalog.items[0].hasSchoolRank !== false ? "rank" : "name",
+    sort: catalog.items.length === 1 && catalog.items[0].id === "cs" && catalog.items[0].hasSchoolRank !== false ? "rank" : "name",
     order: "asc",
-    discipline: [catalog.items[0].id],
+    discipline: catalog.items.length === 1 ? [catalog.items[0].id] : [],
     ai: false,
     direction: "",
     summary: "",
@@ -46,7 +55,7 @@ window.createWorkspace = function createWorkspace(ui) {
     first: "",
     other: "",
     preset: "balanced",
-    weights: [...catalog.items[0].presets.balanced],
+    weights: [...(catalog.items.length > 1 ? mixedBalanced : catalog.items[0].presets.balanced)],
   });
   const empty = () => ({ items: [], total: 0, page: 1, pageSize: 30 });
   let form = initial(),
@@ -74,25 +83,30 @@ window.createWorkspace = function createWorkspace(ui) {
       ...current[0],
       ...(current.length > 1 ? {
         metrics: ["semantic", "admission", "activity", "citations", "school"],
-        presets: { balanced: [55,15,10,10,10], research: [80,5,5,5,5], activity: [35,10,35,15,5] },
+        presets: { balanced: mixedBalanced, research: [80,5,5,5,5], activity: [35,10,35,15,5] },
       } : {}),
       schools: Object.assign({}, ...current.map((x) => x.schools)),
       fields: current[0].fields.filter((f) => current.every((x) => x.fields.includes(f))),
     };
   };
+  const bioOnly = () => subjects().length === 1 && subject().id === "bio";
+  const bioPreferences = () => Object.fromEntries(
+    Object.keys(bioOptions).filter(key => form[key]).map(key => [key, [form[key]]])
+  );
   const microOnly = () => subjects().length === 1 && subject().id === "microelectronics";
   const common = (key) => subjects().length === 1
     ? key !== "citations" || subject().hasComparableCitations !== false
     : subjects().every((x) => x.common.includes(key));
   const mathOnly = () => subjects().length === 1 && subject().id === "math";
   const metricKeys = () => subject().metrics || Object.keys(metrics).slice(0, 5);
-  const periodLabel = () => mathOnly() ? "七个完整年度" : subjects().length > 1 ? "各学科统计期" : "快照五年";
+  const periodLabel = () => subjects().length > 1 ? "各学科统计期" : mathOnly() ? "七个完整年度" : "快照五年";
   const weights = () =>
     Object.fromEntries(metricKeys().map((k, i) => [k, common(k) ? form.weights[i] : 0]));
   const activeWeights = () => {
     const w = weights();
     if ("admission" in w && (!form.degree || !form.year)) w.admission = 0;
     if (mathOnly() && !form.track && !form.mathDegree && !form.delivery) w.program = 0;
+    if (bioOnly() && !Object.keys(bioPreferences()).length) w.bioFacet = 0;
     if (microOnly() && !form.topics.length) w.topic = 0;
     if (!form.first && !form.other) w.school = 0;
     return w;
@@ -222,7 +236,10 @@ window.createWorkspace = function createWorkspace(ui) {
     }
     state.panel = null;
     if (catalog.matchingEnabled !== false && location.hash === "#match") form.ai = true;
-    if (location.hash === "#rank") Object.assign(form, { sort: "publications", order: "desc", ai: false });
+    if (location.hash === "#rank") {
+      const comparable = subjects().length === 1 && subject().hasPublicationActivity !== false;
+      Object.assign(form, { sort: comparable ? "publications" : "name", order: comparable ? "desc" : "asc", ai: false });
+    }
     result = empty();
     void load();
   }
@@ -376,6 +393,7 @@ window.createWorkspace = function createWorkspace(ui) {
         const p = {
           ...(mathOnly() ? {math: { track: form.track, degree: form.mathDegree, delivery: form.delivery }}
             : {degree: form.degree, entryYear: Number(form.year)}),
+          ...(bioOnly() ? {bio: bioPreferences()} : {}),
           ...(microOnly() ? {topics: form.topics} : {}),
           firstSchools: form.first ? [form.first] : [],
           otherSchools: form.other ? [form.other] : [],
@@ -474,6 +492,10 @@ window.createWorkspace = function createWorkspace(ui) {
           ? `<h3>推荐偏好</h3>
         <label>研究方向<input class="field" data-form="direction" maxlength="200" value="${esc(form.direction)}"></label>
         <label>项目摘要<textarea class="field" data-form="summary" maxlength="4000">${esc(form.summary)}</textarea></label>
+        ${bioOnly() ? Object.entries(bioOptions).map(([key, [kind, title]]) => {
+          const options = subject().bioFacets?.[kind] || [];
+          return options.length ? control(key, title, [["", "不限"], ...options.map(x => [x, x])]) : "";
+        }).join("") : ""}
         ${microOnly() ? topicOptions("topics", "偏好方向", "按命中比例评分，并统计这些方向的近期成果。未命中仍可入选。") +
           '<p class="supporting">引用量按来源分开展示，暂不参与评分。短标签需要复核。</p>' : ""}
         ${mathOnly() ? `
@@ -494,7 +516,7 @@ window.createWorkspace = function createWorkspace(ui) {
         ${control("preset", "权重预设", [
           ["balanced", "均衡"],
           ["research", "研究优先"],
-          ["activity", "科研活跃优先"],
+          bioOnly() ? ["facet", "生物研究偏好优先"] : ["activity", "科研活跃优先"],
           ["custom", "自定义"],
         ])}
         ${metricKeys().map((k) => metrics[k])
@@ -534,11 +556,14 @@ window.createWorkspace = function createWorkspace(ui) {
   function item(row) {
     const a = row.advisor,
       draft = state.drafts.get(a.id);
+    const discipline = row.disciplineId || a.id.split("__")[0];
+    const label = catalog.items.find(d => d.id === discipline)?.name;
+    const subjectBadge = label && discipline !== "microelectronics" ? `<span>${esc(label)}</span>` : "";
     const meta = saved()
       ? `<label><input type="checkbox" data-pick="${esc(a.id)}" ${selected.has(a.id) ? "checked" : ""} ${running ? "disabled" : ""}> 选择 ${esc(a.name)}</label>
       ${draft?.version ? button("edit", "编辑草稿", running, a.id) : ""}
       <span>${esc(draft?.status)}</span>`
-      : row.math || row.microelectronics ? "" : `<span>院校排名 ${row.schoolRank ? "#" + esc(row.schoolRank) : "—"} · 引用观测 ${esc(a.citationObservedAt || "—")}</span>`;
+      : discipline !== "cs" ? "" : `<span>院校排名 ${row.schoolRank ? "#" + esc(row.schoolRank) : "—"} · 引用观测 ${esc(a.citationObservedAt || "—")}</span>`;
     const micro = row.microelectronics;
     const labels = micro && catalog.items.find((x) => x.id === "microelectronics")?.topicNames;
     const tier = micro && {both:"主页与论文印证", direct:"页面证据", papers:"论文证据", label:"短标签待复核"}[micro.tier];
@@ -565,11 +590,11 @@ window.createWorkspace = function createWorkspace(ui) {
         .join("")}
       <p>${esc(row.reason)}</p><p class="supporting">${esc(row.evidence)}</p></details>`
       : "";
-    return `<div class="v2-row"><div class="v2-meta">${meta}${badge}${program}</div>${renderAdvisor({ ...a, math: m, microelectronics: row.microelectronics, multiSource: row.multiSource })}${score}</div>`;
+    return `<div class="v2-row"><div class="v2-meta">${subjectBadge}${meta}${badge}${program}</div>${renderAdvisor({ ...a, math: m, microelectronics: row.microelectronics, multiSource: row.multiSource })}${score}</div>`;
   }
   function html() {
     const sorts =
-      subjects().length > 1
+      subjects().length > 1 || subject().hasPublicationActivity === false
         ? [["name", "姓名"]]
         : (subject().hasSchoolRank === false || mathOnly()) ? [["name", "姓名"], ["publications", microOnly() ? "已发表论文数" : "收录论文数"]] : [
             ["rank", "院校排名"],
@@ -750,6 +775,7 @@ window.createWorkspace = function createWorkspace(ui) {
       return;
     }
     if (key === "discipline") {
+      for (const key of Object.keys(bioOptions)) delete form[key];
       form.requiredTopics = [];
       form.topics = [];
       form.field = form.school = form.first = form.other = "";

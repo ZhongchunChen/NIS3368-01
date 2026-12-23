@@ -9,7 +9,7 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(4000);
-    const errors = [], calls = [];
+    const errors = [], calls = [], browse = [];
     page.on("pageerror", (e) => errors.push(e.message));
     const subject = { id: "cs", name: "计算机", schools: { s: "示例学院" }, fields: [],
       common: ["school", "semantic"], presets: { balanced: [55, 15, 10, 10, 10], research: [80, 5, 5, 5, 5] } };
@@ -27,9 +27,15 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
           { ...subject, id:"microelectronics", name:"微电子", fields:["analog","eda"],
             topicNames:{analog:"模拟电路",eda:"芯片验证"}, hasSchoolRank:false,hasComparableCitations:false,
             metrics:["semantic","admission","activity","citations","school","topic"],
-            presets:{balanced:[40,10,15,5,5,25]} }] });
+            presets:{balanced:[40,10,15,5,5,25]} },
+          { ...subject, id:"bio", name:"生物学", hasSchoolRank:false, hasPublicationActivity:false,
+            bioFacets:{model_organisms:["小鼠"]}, metrics:["semantic","admission","school","bioFacet"],
+            presets:{balanced:[50,10,15,25],facet:[35,5,10,50]} }] });
       if (path === "/api/v2/usage") return ok({ remaining: 3, limit: 3, ipMasked: "127.0.0.0/24" });
-      if (path === "/api/v2/advisors") return ok(rows);
+      if (path === "/api/v2/advisors") {
+        browse.push(new URL(request.url()).searchParams);
+        return ok(rows);
+      }
       if (request.method() !== "POST") return route.abort();
       const body = request.postDataJSON();
       calls.push({ path, body });
@@ -49,6 +55,11 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     const primary = page.locator("#v2-search .primary");
     const reorder = page.locator('[data-do="reorder"]');
     const hint = page.locator("#v2-weight-hint");
+    await page.locator("#v2-search .primary:enabled").waitFor();
+    assert.equal(await page.locator('[data-form="discipline"]:checked').count(), 0);
+    assert.equal(browse[0].get("sort"), "name");
+    assert.deepEqual(browse[0].getAll("discipline"), []);
+    await el("discipline").first().check();
     await page.locator("#v2-search .primary:enabled").waitFor();
     await el("direction").fill("robotics");
     await el("first").selectOption("s");
@@ -99,6 +110,18 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     assert.equal(calls.at(-1).body.weights.citations, 0);
     await el("topics").nth(0).uncheck();
     assert.ok(await reorder.isDisabled());
+    await el("discipline").nth(4).check();
+    await el("discipline").nth(3).uncheck();
+    await el("modelOrganisms").selectOption("小鼠");
+    await el("preset").selectOption("facet");
+    await primary.click();
+    await page.locator('[data-do="reorder"]:enabled').waitFor();
+    assert.deepEqual(calls.at(-1).body.preferences.bio, {modelOrganisms:["小鼠"]});
+    assert.equal(calls.at(-1).body.weights.bioFacet, 50);
+    await page.locator('[data-do="reset"]').click();
+    await page.locator('[aria-busy="false"]').first().waitFor();
+    assert.deepEqual(browse.at(-1).getAll("discipline"), []);
+    assert.equal(browse.at(-1).get("sort"), "name");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
