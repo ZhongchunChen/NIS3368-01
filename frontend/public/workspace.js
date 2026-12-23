@@ -11,7 +11,7 @@ window.createWorkspace = function createWorkspace(ui) {
     remember,
     renderAdvisor,
     pagination,
-    showPanel,
+    showPanel, dialog, showDialog, icon,
     draftFor,
     escapeHTML: esc,
     option,
@@ -145,6 +145,7 @@ window.createWorkspace = function createWorkspace(ui) {
 
   function identity(start = true) {
     ++epoch;
+    if (dialog.open && dialog.querySelector(".folder-form")) dialog.close();
     controller?.abort();
     form = initial();
     result = empty();
@@ -166,9 +167,13 @@ window.createWorkspace = function createWorkspace(ui) {
       const data = JSON.parse(localStorage.getItem(storageKey) || "{}");
       state.favorites = new Set((data.ids || []).filter(valid).map(upgrade));
       for (const [key, ids] of data.groups || []) {
-        if (typeof key === "string" && key.length <= 32)
+        if (typeof key === "string" && key.length <= 32) {
+          // Earlier versions allowed custom folders named 全部 or 未分组.
+          let name = key;
+          for (let i = 1; ["全部", "未分组"].includes(name) || groups.has(name); i++)
+            name = key.slice(0, 24) + " (" + i + ")";
           groups.set(
-            key,
+            name,
             new Set(
               ids
                 .filter(valid)
@@ -176,6 +181,7 @@ window.createWorkspace = function createWorkspace(ui) {
                 .filter((id) => state.favorites.has(id)),
             ),
           );
+        }
       }
       const legacy = JSON.parse(localStorage.getItem("jiaoliu-favorites") || "[]");
       if (Array.isArray(legacy) && legacy.length && confirm("将浏览器中的旧收藏归入当前身份的未分组收藏？")) {
@@ -186,7 +192,8 @@ window.createWorkspace = function createWorkspace(ui) {
       notify("本机收藏不可用，仍可在本页收藏。");
     }
     void refreshUsage();
-    if (start) void load();
+    if (start && state.page !== "profile") void load();
+    else if (start) render();
   }
   async function refreshUsage() {
     const generation = epoch;
@@ -202,26 +209,152 @@ window.createWorkspace = function createWorkspace(ui) {
         return;
       }
     }
-    if (!main.contains(document.activeElement)) render();
+    if (state.page === "profile" || !main.contains(document.activeElement)) render();
   }
   function open(page) {
+    if (dialog.open) dialog.close();
     state.page = page;
+    if (page === "profile") {
+      controller?.abort();
+      state.panel = null;
+      render();
+      return;
+    }
     state.panel = null;
     if (catalog.matchingEnabled !== false && location.hash === "#match") form.ai = true;
     if (location.hash === "#rank") Object.assign(form, { sort: "publications", order: "desc", ai: false });
     result = empty();
     void load();
   }
+  const folderTitle = () => group === "" ? "全部" : group === "*" ? "未分组" : group;
+
+  function folders() {
+    const ungrouped = [...state.favorites].filter(id => ![...groups.values()].some(ids => ids.has(id))).length;
+    const entry = (key, label, count, symbol) =>
+      `<li><button type="button" data-do="folder" data-val="${esc(key)}" ${key === group ? 'aria-current="true"' : ""}>
+        ${icon(symbol)}<span>${esc(label)}</span><small>${count}</small></button></li>`;
+    return `<div class="folder-heading"><h3>收藏夹</h3>
+        <button type="button" class="folder-new" data-do="add" aria-label="新建收藏夹">${icon("plus")}新建</button></div>
+      <ul class="folder-list" aria-label="收藏夹列表">
+        ${entry("", "全部", state.favorites.size, "bookmark")}
+        ${entry("*", "未分组", ungrouped, "tray")}
+        ${[...groups].map(([key, ids]) => entry(key, key, ids.size, "folder")).join("")}
+      </ul>
+      ${groups.has(group) ? `<div class="folder-tools">
+        <button type="button" data-do="rename">重命名</button>
+        <button type="button" class="danger" data-do="delete">删除收藏夹</button>
+      </div>` : ""}`;
+  }
+
+  function validName(input, existing) {
+    const name = input.value.trim();
+    const error = !name ? "请输入收藏夹名称。" : ["*", "全部", "未分组"].includes(name)
+      ? "这个名称由系统使用，请换一个。" : existing.has(name) ? "已有同名收藏夹。" : "";
+    input.setCustomValidity(error);
+    input.oninput = () => input.setCustomValidity("");
+    return input.reportValidity() ? name : null;
+  }
+
+  function changeFolder(action) {
+    const previous = group;
+    const remove = action === "delete";
+    const rename = action === "rename";
+    const title = remove ? "删除收藏夹" : rename ? "重命名收藏夹" : "新建收藏夹";
+    showDialog(title, `<form class="folder-form">
+      ${remove ? `<p>删除「${esc(previous)}」？其中的导师仍会保留在「全部」和其他收藏夹中。</p>`
+        : `<label>收藏夹名称<input class="field" name="folder" maxlength="32" required autofocus
+            value="${rename ? esc(previous) : ""}" placeholder="例如，优先联系"></label>`}
+      <div class="folder-footer"><button type="button" class="outline" data-action="close-dialog">取消</button>
+        <button class="primary ${remove ? "remove-folder" : ""}">${remove ? "确认删除" : "保存"}</button></div>
+    </form>`);
+    const editor = dialog.querySelector("form");
+    editor.onsubmit = event => {
+      event.preventDefault();
+      if (remove) {
+        groups.delete(previous);
+        group = "";
+      } else {
+        const field = editor.elements.folder;
+        if (rename && field.value.trim() === previous) return dialog.close();
+        const name = validName(field, groups);
+        if (!name) return;
+        if (rename) groups = new Map([...groups].map(([key, ids]) => [key === previous ? name : key, ids]));
+        else groups.set(name, new Set());
+        group = name;
+      }
+      dialog.close();
+      persist();
+      state.panel = null;
+      void load();
+    };
+  }
+
   function save(id) {
-    if (state.favorites.has(id)) {
+    const existing = state.favorites.has(id);
+    const pending = new Map([...groups].map(([key, ids]) => [key, ids.has(id)]));
+    const choice = (key, checked) => `<label><input type="checkbox" name="folder" value="${esc(key)}"
+        ${checked ? "checked" : ""}>${icon("folder")}<span>${esc(key)}</span></label>`;
+    showDialog(existing ? "管理收藏" : "收藏导师", `<form class="folder-form">
+      <p class="muted">${esc(names.get(id))} · 可选择多个收藏夹</p>
+      <div class="folder-choices">
+        <label><input type="checkbox" checked disabled>${icon("bookmark")}<span>全部</span><small>默认收藏</small></label>
+        ${[...pending].map(([key, checked]) => choice(key, checked)).join("")}
+      </div>
+      <div class="folder-create">
+        <input class="field" name="newFolder" aria-label="新收藏夹名称" maxlength="32" placeholder="新收藏夹名称">
+        <button type="button" class="outline" data-create>新建</button>
+      </div>
+      <div class="folder-footer">
+        ${existing ? '<button type="button" class="danger" data-unsave>取消收藏</button>' : ""}
+        <button type="button" class="outline" data-action="close-dialog">取消</button>
+        <button class="primary" type="submit">保存</button>
+      </div></form>`);
+    const editor = dialog.querySelector("form");
+    const input = editor.elements.newFolder;
+    const choices = editor.querySelector(".folder-choices");
+    function add() {
+      const name = validName(input, pending);
+      if (!name) return false;
+      pending.set(name, true);
+      choices.insertAdjacentHTML("beforeend", choice(name, true));
+      choices.scrollTop = choices.scrollHeight;
+      input.value = "";
+      input.focus();
+      return true;
+    }
+    editor.querySelector("[data-create]").onclick = add;
+    input.onkeydown = event => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        add();
+      }
+    };
+    function finish() {
+      dialog.close();
+      if (persist()) notify(state.favorites.has(id) ? "收藏已保存。" : "已取消收藏。");
+      if (saved()) {
+        if (!list().includes(id)) state.panel = null;
+        void load(Math.min(result.page, Math.ceil(list().length / 30) || 1));
+      } else render();
+    }
+    if (existing) editor.querySelector("[data-unsave]").onclick = () => {
       state.favorites.delete(id);
       selected.delete(id);
-      groups.forEach((ids) => ids.delete(id));
-      if (saved()) state.panel = null;
-    } else state.favorites.add(id);
-    persist();
-    if (saved()) void load();
-    else render();
+      groups.forEach(ids => ids.delete(id));
+      finish();
+    };
+    editor.onsubmit = event => {
+      event.preventDefault();
+      if (input.value.trim() && !add()) return;
+      state.favorites.add(id);
+      for (const box of choices.querySelectorAll('input[name="folder"]')) {
+        if (!groups.has(box.value)) groups.set(box.value, new Set());
+        const members = groups.get(box.value);
+        if (box.checked) members.add(id);
+        else members.delete(id);
+      }
+      finish();
+    };
   }
 
   async function load(page = 1, action = "browse") {
@@ -381,15 +514,16 @@ window.createWorkspace = function createWorkspace(ui) {
   }
 
   function collection() {
-    const editing = groups.has(group);
-    return `<section class="v2-stack"><h3>收藏夹</h3>
-      <select class="field" aria-label="收藏分组" id="v2-group">${option("", "全部收藏", group)}${option("*", "未分组", group)}
-      ${[...groups.keys()].map((k) => option(k, k, group)).join("")}</select>
-      <div class="v2-actions">${button("add", "新建")}${button("rename", "改名", !editing)}${button("delete", "删组", !editing)}</div>
-      ${editing ? `<div class="v2-actions">${button("join", "加入本组", !selected.size)}${button("leave", "移出本组", !selected.size)}</div>` : ""}
+    const folder = groups.get(group);
+    const included = folder ? [...selected].filter(id => folder.has(id)).length : 0;
+    return `<section class="v2-stack">${folders()}
       ${[...state.favorites].some((id) => !catalog.items.some((d) => id.startsWith(d.id + "__"))) ? '<p class="supporting">部分收藏所属学科未开放，已保留收藏，暂时无法起草。</p>' : ""}
-      <h3>套磁信 · 已选 ${selected.size} 人</h3>
+      <h3 class="queue-title">套磁信 · 已选 ${selected.size} 人</h3>
       <p class="supporting">${esc([...selected].map((id) => names.get(id)).join("、")) || "可跨组勾选，按勾选顺序逐封生成。"}</p>
+      ${folder && selected.size && !running ? `<div class="v2-actions">
+        ${button("join", "加入本夹（" + (selected.size - included) + "）", included === selected.size)}
+        ${button("leave", "移出本夹（" + included + "）", !included)}
+      </div>` : ""}
       ${button("clear", "清空选择", running || !selected.size)}
       <label>个人经历<textarea class="field" rows="6" maxlength="4000" id="v2-experience" placeholder="填写研究经历，或读取本地 TXT">${esc(experience)}</textarea></label>
       <input type="file" accept=".txt,text/plain" aria-label="读取本地 TXT" id="v2-file">
@@ -449,10 +583,10 @@ window.createWorkspace = function createWorkspace(ui) {
     const mode = { keywords: "关键词降级 · 免费", structured: "结构化评分 · 免费", semantic: "语义匹配" }[
       result.mode
     ];
-    return `<section class="page-intro"><h1>${saved() ? "我的收藏" : "导师信息"}</h1><p class="supporting">${quota}</p></section>
+    return `<section class="page-intro"><h1>${saved() ? "我的收藏" : "导师信息"}</h1></section>
       <div class="directory-grid"><aside class="filters v2-side">${saved() ? collection() : filters()}</aside>
       <section class="results" aria-label="导师列表" aria-busy="${loading}">
-      <div class="result-head v2-actions"><h2>${result.total} 位导师</h2>
+      <div class="result-head v2-actions"><h2>${saved() ? esc(folderTitle()) + " · " : ""}${result.total} 位导师</h2>
         ${!saved() && !result.matchId ? sorts.map(([k, title]) => button("sort", title + (k === form.sort ? (form.order === "asc" ? " ↑" : " ↓") : " ↕"), loading, k)).join("") : ""}
       </div>
       <div class="v2-status" role="status">${saved() || subjects().length > 1 ? "按各学科快照统计" : esc(subject().snapshotDate || catalog.snapshotDate)} · ${saved() ? "全部统计期" : !form.ai && form.period === "recent" ? "最近两年" : periodLabel()}
@@ -563,30 +697,26 @@ window.createWorkspace = function createWorkspace(ui) {
       case "clear":
         selected.clear();
         return render();
-      case "add":
-      case "rename": {
-        const name = prompt("分组名称（最多 32 字）", action === "rename" ? group : "")?.trim();
-        if (!name || name === "*" || name.length > 32 || groups.has(name)) return;
-        groups.set(name, action === "rename" ? groups.get(group) : new Set(selected));
-        if (action === "rename") groups.delete(group);
-        group = name;
-        break;
-      }
-      case "delete":
-        groups.delete(group);
-        group = "";
-        break;
+      case "folder":
+        group = val;
+        state.panel = null;
+        return void load();
       case "join":
-        selected.forEach((id) => groups.get(group)?.add(id));
-        break;
-      case "leave":
-        selected.forEach((id) => groups.get(group)?.delete(id));
-        break;
-      default:
-        return;
+      case "leave": {
+        const folder = groups.get(group);
+        if (!folder || running) return;
+        for (const id of selected) {
+          if (action === "join") folder.add(id);
+          else folder.delete(id);
+        }
+        persist();
+        return void load();
+      }
+      case "add":
+      case "rename":
+      case "delete":
+        return changeFolder(action);
     }
-    persist();
-    void load();
   });
   main.addEventListener("input", ({ target: t }) => {
     if (t.id === "v2-experience") experience = t.value;
@@ -649,10 +779,6 @@ window.createWorkspace = function createWorkspace(ui) {
       else selected.delete(t.dataset.pick);
       render();
     }
-    if (t.id === "v2-group") {
-      group = t.value;
-      void load();
-    }
     if (t.id === "v2-file" && t.files[0]) {
       const f = t.files[0],
         generation = epoch;
@@ -674,7 +800,7 @@ window.createWorkspace = function createWorkspace(ui) {
       event.returnValue = "";
     }
   });
-  return { identity, open, html, save, queue, page: (n) => {
+  return { identity, open, html, save, queue, refreshUsage, folderCount: () => groups.size, page: (n) => {
     if (!saved() && result.mode && !result.matchId) return notify("条件有变，请重新匹配。");
     return load(n, result.matchId ? "reorder" : "browse");
   } };

@@ -38,6 +38,7 @@ async function run() {
     assert.equal(await p.getByText(/院校排名/).count(),0);
     await Promise.all([p.waitForResponse((r) => r.url().endsWith("/matches/reorder") && r.ok()), el('[data-do="reorder"]').click()]);
     await el('[aria-busy="false"] [data-action="save"]').first().click();
+    await el('.folder-form [type="submit"]').click();
     await el('[href="#saved"]').click();
     await el('[data-pick^="microelectronics__"]').first().check();
     await el("#v2-experience").fill("Circuit design");

@@ -80,7 +80,6 @@ h3 { font-size: 1.16rem; }
   padding: 8px 11px; border-radius: 5px;
   background: #fdecec; color: #8c1d18; font-size: .92rem;
 }
-.account-summary { display: grid; gap: 12px; }
 .account-meta {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 14px; margin: 4px 0; padding: 12px;
@@ -289,3 +288,77 @@ dialog ul { padding-left: 23px; }
 /* Long discipline and topic names wrap without shrinking their checkboxes. */
 .v2-stack .v2-toggle { overflow-wrap: anywhere; }
 .v2-stack .v2-toggle input[type=checkbox] { flex: 0 0 16px; width: 16px; height: 16px; }
+
+/* 收藏夹与导师归档 */
+.folder-heading, .folder-tools, .folder-footer, .folder-create, .profile-heading, .profile-stats {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.folder-heading, .profile-heading { justify-content: space-between; }
+.folder-new, .folder-tools button { font-weight: 600; color: var(--link); padding: 4px 0; }
+.folder-new .icon { width: 17px; height: 17px; margin-right: 3px; }
+.folder-list, .folder-choices { overflow-y: auto; max-height: min(36vh, 320px); }
+.folder-list { list-style: none; margin: 0; padding: 0; }
+.folder-list button, .folder-choices label {
+  display: flex; gap: 9px; align-items: center; padding: 9px 10px; width: 100%;
+  text-align: left; min-height: 40px; border-radius: 6px; overflow-wrap: anywhere;
+}
+.folder-list button:focus-visible, .folder-choices label:focus-within { outline-offset: -2px; }
+.folder-list button:hover, .folder-choices label:hover { background: var(--input); }
+.folder-list [aria-current], .folder-choices label:has(:checked) {
+  background: var(--selected); font-weight: 650; color: var(--blue-dark);
+}
+.folder-list .icon, .folder-choices .icon { width: 18px; height: 18px; }
+.folder-list small, .folder-choices small {
+  margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.folder-tools { font-size: .93em; justify-content: space-between; }
+button.danger { color: #a23225; }
+.remove-folder { background: #a23225; border-color: #a23225; }
+.remove-folder:hover { background: #85251a; }
+.queue-title { border-top: 1px solid var(--line); padding-top: 18px; }
+.folder-form { display: grid; gap: 16px; overflow-wrap: anywhere; }
+.folder-form > * { min-width: 0; }
+.folder-form label .field { margin-top: 6px; }
+.folder-choices label { cursor: pointer; margin-bottom: 3px; }
+.folder-choices input { accent-color: var(--blue); width: 17px; height: 17px; flex: none; }
+.folder-create .field { flex: 1; min-width: 0; }
+.folder-footer { justify-content: flex-end; padding-top: 16px; border-top: 1px solid var(--line); }
+.folder-footer .danger { margin-right: auto; }
+.v2-actions h2 { overflow-wrap: anywhere; min-width: 0; }
+@media (min-width: 651px) {
+  .directory-grid:has(.folder-list) { grid-template-columns: clamp(240px, 24vw, 300px) minmax(0, 1fr); }
+}
+
+/* 账户信息 */
+.account-chip { color: var(--ink); text-decoration: none; }
+.account-chip[aria-current] { border-color: var(--blue); color: var(--blue); background: var(--selected); }
+.account-chip .icon { width: 17px; height: 17px; }
+.profile-page { max-width: 1040px; padding: 32px 24px; margin: auto; }
+.profile-grid { margin-top: 24px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+.profile-card {
+  min-width: 0; padding: 24px; border-radius: 12px; background: var(--input);
+  border: 1px solid var(--line); display: flex; flex-direction: column; gap: 18px;
+  overflow-wrap: anywhere;
+}
+.profile-card h2 { font-size: 1.25rem; }
+.profile-person .profile-heading, .profile-stats { justify-content: flex-start; }
+.profile-person .profile-heading > div { min-width: 0; flex: 1; }
+.profile-person button { align-self: flex-start; }
+.profile-avatar {
+  flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%;
+  background: var(--selected); color: var(--blue); font-size: 1.5rem; font-weight: 650;
+}
+.profile-avatar .icon { width: 26px; height: 26px; }
+.profile-library { grid-column: 1 / -1; }
+.profile-stats { gap: 10px 36px; }
+.profile-stats strong, .quota-number strong { color: var(--blue-dark); font-size: 1.55rem; }
+.quota-number strong { font-size: 2.5rem; line-height: 1.1; }
+.profile-card progress { width: 100%; accent-color: var(--blue); height: 12px; }
+@media (max-width: 720px) {
+  .profile-page { padding: 20px 14px; }
+  .profile-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 16px; }
+  .profile-card { padding: 16px; gap: 12px; }
+  .profile-stats { gap: 10px 18px; }
+  .account-chip { min-width: 0; }
+  dialog { padding: 16px; }
+}
