@@ -61,10 +61,13 @@ def initialize(args):
 
 
 def publish(args, payload):
+    publish_snapshot(*connection(args), payload)
+
+
+def publish_snapshot(command, environment, payload):
     check(payload)
     if not payload['works']:
         raise ValueError('The snapshot contains no matched journal publications and cannot replace the current dataset')
-    command, environment = connection(args)
     sid = payload['snapshot_id']
     key_sql = sql_value(sid)
     values = sql_row((sid, payload['as_of'], serialize(payload['captured_at'], 'captured_at'), payload['year_from'],

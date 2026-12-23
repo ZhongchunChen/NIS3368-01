@@ -124,12 +124,11 @@ def load(*roots):
     batch_coverages = []
     observed_days = []
 
-    for raw_root in roots:
-        root = Path(raw_root)
-        day, meta, school_keys = discover_batch(root)
+    batches = [(root, *discover_batch(root)) for root in map(Path, roots)]
+    for root, day, meta, school_keys in sorted(batches, key=lambda batch: sorted(batch[3])):
         check(1904 <= day.year <= 2200, "invalid observed year")
         observed_days.append(day)
-        batch_manifests.append({"root": root.name, "observed_on": day.isoformat(), "schools": sorted(school_keys)})
+        batch_manifests.append({"observed_on": day.isoformat(), "schools": sorted(school_keys)})
         batch_coverages.append(meta)
 
         for school_key in sorted(school_keys):
@@ -203,6 +202,8 @@ def load(*roots):
                             rows["faculty_facets"].append((fid, kind, val))
                             research_parts.append(val)
 
+                if p.get("admissions"):
+                    p["admissions"].pop("review", None)
                 research_text = " · ".join(dict.fromkeys(research_parts))[:2400]
                 rows["faculty"].append((
                     fid, school_key, name, title, role_group, dept,
@@ -294,16 +295,16 @@ def audit(sid, rows):
     }
 
 
-def verify(command, sid, rows):
+def verify(command, sid, rows, *, env=None):
     queries = [f"SELECT COUNT(*) FROM bio_{name} WHERE snapshot_id={sql_value(sid)}" for name in COLUMNS]
-    result = subprocess.check_output(command + ["-NBe", ";".join(queries)])
+    result = subprocess.check_output(command + ["-NBe", ";".join(queries)], env=env)
     check(list(map(int, result.split())) == [len(rows[name]) for name in COLUMNS],
           "stored batch differs from input")
 
 
-def insert(command, sid, rows):
+def insert(command, sid, rows, *, env=None):
     lookup = f"SELECT 1 FROM bio_snapshots WHERE snapshot_id={sql_value(sid)}"
-    if subprocess.check_output(command + ["--batch", "--skip-column-names", "-e", lookup]).strip():
+    if subprocess.check_output(command + ["--batch", "--skip-column-names", "-e", lookup], env=env).strip():
         return False
     with TemporaryFile() as sql:
         sql.write(b"SET SESSION sql_mode='STRICT_ALL_TABLES'; START TRANSACTION;\n")
@@ -312,7 +313,7 @@ def insert(command, sid, rows):
                           ((sid, *r) for r in rows[name]))
         sql.write(b"COMMIT;\n")
         sql.seek(0)
-        subprocess.run(command, stdin=sql, check=True)
+        subprocess.run(command, stdin=sql, check=True, env=env)
     return True
 
 

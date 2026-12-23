@@ -6,14 +6,14 @@ import argparse
 import json
 import logging
 import os
-import subprocess
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from database.init_mysql import import_to_mysql, load_snapshot
+from database.init_mysql import load_snapshot
 
+from . import jobs
 from .cs30.engine import CODE, TITLE
 from .cs30.net import writejson
 from .cs30.runner import locked, run, settings
@@ -37,21 +37,11 @@ def latest_release(history):
 
 
 def merge_release(release):
-    report=release/"质量监控.json"
+    report = release / "质量监控.json"
     if report.is_file() and json.loads(report.read_bytes()).get("critical"):
         raise ValueError(f"Coverage gate blocked automatic MySQL import. Review {report}")
-    database = os.environ.get("MYSQL_DATABASE", "jiaoliu")
-    user = os.environ.get("MYSQL_USER", "jiaoliu")
-    host = os.environ.get("MYSQL_HOST", "mysql")
-    port = os.environ.get("MYSQL_PORT", "3306")
-    command = [
-        os.environ.get("MYSQL_CLIENT", "mysql"), "--no-defaults",
-        "--default-character-set=utf8mb4", "--binary-mode", "--connect-timeout=10",
-        "--protocol=TCP", "--ssl-mode=REQUIRED", f"--host={host}", f"--port={port}", f"--user={user}",
-    ]
-    env = {**os.environ, "MYSQL_PWD": os.environ["MYSQL_PASSWORD"]}
     snapshot = load_snapshot(release / TITLE)
-    import_to_mysql(command, database, snapshot, initialize_schema=False, env=env)
+    jobs.publish("cs", snapshot)
     day, _, _, rows = snapshot
     LOG.info(
         "Merged snapshot %s (%d schools, %d faculty, %d publications, %d author-work links)",
@@ -63,7 +53,7 @@ def merge_release(release):
 def update(config, *, cycle=None, sync_only=False, force=False):
     history = config["history_dir"]
     journal = history / "database-update.json"
-    with locked(history / ".database-update.lock"):
+    with locked(jobs.workspace(config, "cs") / ".lock"), locked(history / ".database-update.lock"):
         state = read_state(journal)
         release = latest_release(history)
         pending = state.get("pending")
@@ -108,9 +98,12 @@ def daily_window(now, start_time):
     return today, today + timedelta(days=1)
 
 
-def schedule(config):
+def schedule(config, subjects=("cs",)):
     zone = ZoneInfo(config["timezone"])
-    start_time = datetime.strptime(config["schedule"]["time"], "%H:%M").time()
+    start_time = datetime.strptime(os.getenv("FACULTY_SCHEDULE_TIME", config["schedule"]["time"]), "%H:%M").time()
+    interval = int(os.getenv("FACULTY_INTERVAL_DAYS", "7"))
+    if interval < 1:
+        raise ValueError("FACULTY_INTERVAL_DAYS must be positive")
     history = config["history_dir"]
     journal = history / "database-update.json"
     with locked(history / ".database-update.lock"):
@@ -122,32 +115,50 @@ def schedule(config):
     now = datetime.now(zone)
     _, upcoming = daily_window(now, start_time)
     LOG.info("Daily MySQL update at %s %s. Next scheduled time: %s", start_time.strftime("%H:%M"), zone, upcoming.isoformat())
+    LOG.info("Scheduled subjects: %s, non-CS interval: %d days", subjects, interval)
     while True:
-        try:
-            update(config, sync_only=True)
-            now = datetime.now(zone)
-            due, upcoming = daily_window(now, start_time)
-            if due >= active_since:
-                update(config, cycle=due.date().isoformat())
-        except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError):
-            LOG.exception("Faculty update failed. Retrying in %d seconds", RETRY_SECONDS)
+        now = datetime.now(zone)
+        due, upcoming = daily_window(now, start_time)
+        failed = False
+        for subject in subjects:
+            try:
+                if subject == "cs":
+                    update(config, sync_only=True)
+                    if due >= active_since:
+                        update(config, cycle=due.date().isoformat())
+                elif due >= active_since:
+                    jobs.job(config, subject, "run", cycle=due.date(), interval=interval)
+            except Exception:
+                LOG.exception("%s scheduled update failed", subject)
+                failed = True
+        if failed:
             time.sleep(RETRY_SECONDS)
-            continue
-        time.sleep(max(0.1, min(60, (upcoming - datetime.now(zone)).total_seconds())))
+        else:
+            time.sleep(max(0.1, min(60, (upcoming - datetime.now(zone)).total_seconds())))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=CODE / "settings.json")
-    parser.add_argument("command", choices=("schedule", "run", "sync"))
+    parser.add_argument("command", choices=("schedule", "run", "collect", "verify", "sync", "status"))
+    parser.add_argument("subject", nargs="?", choices=jobs.SUBJECTS)
+    parser.add_argument("--all", action="store_true", help="Process all four subjects sequentially")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     config = settings(args.config.resolve())
+    if args.all and args.subject:
+        parser.error("Choose one subject or --all")
+    subjects = jobs.SUBJECTS if args.all or not args.subject else (args.subject,)
     if args.command == "schedule":
-        schedule(config)
-    else:
+        schedule(config, subjects)
+    elif not args.all and not args.subject and args.command in ("run", "sync"):
+        # Existing scripts use the incremental CS journal and latest release.
         syncing = args.command == "sync"
         update(config, sync_only=syncing, force=syncing)
+    elif args.all or args.subject or args.command == "status":
+        jobs.dispatch(config, subjects, args.command)
+    else:
+        parser.error("Specify a subject or --all")
 
 
 if __name__ == "__main__":

@@ -161,17 +161,17 @@ def audit(sid, rows):
     }
 
 
-def verify(command, sid, rows):
+def verify(command, sid, rows, *, env=None):
     queries = [f"SELECT COUNT(*) FROM micro_{name} WHERE snapshot_id={sql_value(sid)}"
                for name in COLUMNS]
-    result = subprocess.check_output(command + ["-NBe", ";".join(queries)])
+    result = subprocess.check_output(command + ["-NBe", ";".join(queries)], env=env)
     check(list(map(int, result.split())) == [len(rows[name]) for name in COLUMNS],
           "stored batch differs from input")
 
 
-def insert(command, sid, rows):
+def insert(command, sid, rows, *, env=None):
     lookup = f"SELECT 1 FROM micro_snapshots WHERE snapshot_id={sql_value(sid)}"
-    if subprocess.check_output(command + ["--batch", "--skip-column-names", "-e", lookup]).strip():
+    if subprocess.check_output(command + ["--batch", "--skip-column-names", "-e", lookup], env=env).strip():
         return False
     with TemporaryFile() as sql:
         sql.write(b"SET SESSION sql_mode='STRICT_ALL_TABLES'; START TRANSACTION;\n")
@@ -180,7 +180,7 @@ def insert(command, sid, rows):
                           ((sid, *r) for r in rows[name]))
         sql.write(b"COMMIT;\n")
         sql.seek(0)
-        subprocess.run(command, stdin=sql, check=True)
+        subprocess.run(command, stdin=sql, check=True, env=env)
     return True
 
 

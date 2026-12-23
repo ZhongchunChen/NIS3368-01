@@ -17,6 +17,9 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
       - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/math_schema.sql:/docker-entrypoint-initdb.d/02-math.sql:ro
+      - ./database/micro_schema.sql:/docker-entrypoint-initdb.d/03-micro.sql:ro
+      - ./database/bio_schema.sql:/docker-entrypoint-initdb.d/04-bio.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "mysql --protocol=tcp -h 127.0.0.1 -u \"$${MYSQL_USER}\" --password=\"$${MYSQL_PASSWORD}\" -e 'SELECT 1' >/dev/null 2>&1"]
       interval: 5s
@@ -163,6 +166,9 @@ services:
       context: .
       dockerfile: data_update/Dockerfile
     container_name: jiaoliu-data-update
+    init: true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     pids_limit: 512
@@ -171,6 +177,17 @@ services:
       TZ: Asia/Shanghai
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       S2_API_KEY: ${S2_API_KEY:-}
+      HTTP_PROXY: ${FACULTY_PROXY:-}
+      HTTPS_PROXY: ${FACULTY_PROXY:-}
+      NO_PROXY: localhost,127.0.0.1,mysql
+      FACULTY_SCHEDULE_TIME: ${FACULTY_SCHEDULE_TIME:-23:59}
+      FACULTY_INTERVAL_DAYS: ${FACULTY_INTERVAL_DAYS:-7}
+      MATH_MYSQL_USER: ${MATH_MYSQL_USER:-}
+      MATH_MYSQL_PASSWORD: ${MATH_MYSQL_PASSWORD:-}
+      MICRO_MYSQL_USER: ${MICRO_MYSQL_USER:-}
+      MICRO_MYSQL_PASSWORD: ${MICRO_MYSQL_PASSWORD:-}
+      BIO_MYSQL_USER: ${BIO_MYSQL_USER:-}
+      BIO_MYSQL_PASSWORD: ${BIO_MYSQL_PASSWORD:-}
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}

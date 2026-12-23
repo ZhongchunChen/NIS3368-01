@@ -18,29 +18,65 @@ The full run uses DBLP, OpenAlex, Crossref, ORCID, Semantic Scholar and faculty 
 
 The listing separates matching page and paper evidence, direct page evidence, repeated title evidence and short labels. The repeated-title test requires at least two different normalized titles under the same topic with one published item. Short labels alone are flagged and excluded in `排除短标签.csv`. Broader indications and isolated paper matches go to the review file. Per-school ZIPs follow the CS archive layout. The CS importer rejects microelectronics manifests because the tables share date-based keys. Validate the extracted export with the [microelectronics importer](../database/README.md#微电子) before applying a complete batch. Source rank fields refer to the CS sampling frame. The optional `--compare-cs /path/to/美国CS研究生Top30` compares same-school names, profile URLs and identifiers only after classification. Unmatched records can include name variants and transfers.
 
-## Run with Docker Compose
+## Docker 四学科统一更新
 
-From the repository root:
+在仓库根目录操作。一个 `data-update` 容器顺序处理 CS、数学、微电子和生物，减少对共用论文来源的并发请求。每个学科独立校验、提交事务和记录状态。一个学科失败时继续执行其他学科，手动批量命令最终返回非零退出码。已成功入库的学科保留结果。
 
-```sh
+### 初始化
+
+新建 MySQL 数据卷时 Compose 自动加载四套表。**已有数据卷**不会重新执行初始化脚本，先备份，再由管理员补建缺少的表。以下命令适用仓库自带的 MySQL 服务，重复执行可跳过已存在的表，不会修改旧表的列定义。
+
+```bash
+docker compose up -d --wait mysql
+for subject in math micro bio; do
+  docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$MYSQL_DATABASE"' \
+    < "database/${subject}_schema.sql" || break
+done
+docker compose build data-update
+```
+
+使用独立导入账号时，先按[数据库说明](../database/README.md)授予各自的导入角色。CS 读取 `IMPORT_MYSQL_USER` 和 `IMPORT_MYSQL_PASSWORD`。数学、微电子和生物分别使用 `MATH_MYSQL_*`、`MICRO_MYSQL_*`、`BIO_MYSQL_*` 的 USER 和 PASSWORD。未指定学科账号时沿用统一导入账号，须确保该账号已有对应表权限。运行时不需要 root 或建表权限。
+
+运行代理可在 .env 设置 `FACULTY_PROXY=http://host.docker.internal:7890`。若 rootless Docker 无法通过 host-gateway 访问宿主代理，使用容器可达的宿主网卡地址。构建阶段的 `BUILD_HOST_PROXY` 由本地构建覆盖配置提供，与运行代理分开。可在启动前用下列命令检查连通性。
+
+```bash
+docker compose run --rm --no-deps --entrypoint python data-update -c \
+  'import requests; print(requests.get("https://biology.mit.edu/robots.txt", timeout=15).status_code)'
+```
+
+### 手动执行
+
+以下三步分别用于采集并校验、从磁盘复核、重新校验并导入最近的手动批次。前两步无需启动数据库。只想先收集样本做分析时，执行第一步即可。
+
+```bash
+docker compose run --rm --no-deps data-update collect --all
+docker compose run --rm --no-deps data-update verify --all
+docker compose run --rm data-update sync --all
+```
+
+也可直接执行 `docker compose run --rm data-update run --all` 完成一次四学科采集、校验和入库。每次 run 都开始新一轮，入库失败后请用 sync 重试。将 --all 换为 cs、math、microelectronics 或 bio 可只操作一个学科。为兼容早期命令，不指定学科的 run 和 sync 仍分别执行 CS 增量更新和 CS 历史发布包补导。
+
+- **CS** 手动指定学科或 --all 时使用独立的全新采集目录。核对 30 校、档案、论文与归属，质量报告存在严重告警时停止导入。定时任务保留原来的增量历史和失败恢复。
+- **数学** 采集当前五校，每院系最多额外请求 10000 个主页，每校每年最多 100 页论文。检查快照摘要、项目名录、五校任职和论文引用关系，无匹配论文时停止导入。查看 completeQueries 判断论文查询是否完整，样本统计仍按样本口径使用。
+- **微电子** 包含论文与引用查询。核对配置内的学校、名录卡片、标签、导师和论文归属计数。无匹配方向的导师与目录采集失败分开处理。
+- **生物** 自动串联 MIT、Stanford 以及其余 16 校的目录、抽样和全量流程。前两校须为完整成功批次。其余学校同时检查目录人数、实际匹配人数、暂停标记及全量覆盖率，要求身份匹配至少 90%、职称至少 70%、研究信息至少 60%。缺校、抽样或部分失败的包不会进入自动导入。
+
+### 定时运行与恢复
+
+```bash
 docker compose up -d --build data-update
 docker compose logs -f data-update
+docker compose run --rm --no-deps data-update status
+docker compose stop data-update
 ```
 
-The worker starts the crawl every day at **23:59 Asia/Shanghai** and imports the verified release into MySQL. A crawl can finish after midnight. The snapshot date is the local date on which verification began. If a pull or import fails, the worker retries after five minutes. An unpublished crawl leaves the previous release intact. A published release that was not yet committed to MySQL is retried from disk. After an outage, the scheduler catches up the most recent missed daily run.
+启动后默认在北京时间 23:59 调度。新安装从下一个时间点开始，已有调度记录时补跑最近到期的任务。CS 每日一次，其他学科默认每 7 天一次。在 .env 修改 `FACULTY_SCHEDULE_TIME` 和 `FACULTY_INTERVAL_DAYS` 后重新执行 up，设为 1 可每日更新四科。不要同时启用旧的 compose.math.yaml 数学调度器。
 
-To start a first run immediately, or to reimport an existing release:
+通过校验的定时批次遇到 MySQL 故障后保留在磁盘，调度器在本轮结束后等待五分钟再尝试入库。CS 沿用原来的五分钟失败重试。其他学科的采集或校验失败保留现场，下一个每日时间点再采集。遇到来源限流时应按来源要求暂停。手动批次与定时批次分开，手动 collect 不会被定时任务自动发布。
 
-```sh
-docker compose run --rm data-update run
-docker compose run --rm data-update sync
-```
+默认卷 faculty_data 挂载到 /workspace/faculty_data。jobs/<学科>/ 下的 manual.json 和 schedule.json 分别记录批次目录和状态，批次内的 verified.json 是校验摘要。CS 增量状态仍使用 history/database-update.json。每次独立采集保留批次和缓存，需监控可用空间并在备份后清理不再使用的历史文件。宿主目录挂载时设置 FACULTY_DATA_DIR、FACULTY_DATA_UID 和 FACULTY_DATA_GID，保证运行用户可以写入。
 
-The first run can start from the official directories without a historical bundle. It initializes the 30-school scope from the [2024 graduate computer science ranking table](https://www.forwardpathway.us/us-colleges-ranking/science-grad-computer-science/2024), records only verified appointments, and leaves unavailable fields empty. A school with no verified appointments appears in the coverage report. Later runs reuse the previous version's audited appointment records. The first DBLP download is roughly 1.1 GB.
-
-The Compose volume `faculty_data` holds the HTTP and DBLP cache, completed releases and update journal. For access from the host, create a local directory and set `FACULTY_DATA_DIR=./faculty_data`, `FACULTY_DATA_UID` and `FACULTY_DATA_GID` to its owner's numeric IDs in `.env`. If a previous snapshot and its appointment audit are available, place the snapshot directory `美国CS研究生Top30/` and the sibling `核验状态.json.gz` at the root of the volume. The worker reads both on the first run.
-
-MySQL retains historical dates and merges repeated imports of the same date by existing unique keys. Research evidence and admissions notices are compared by content, so reordering a list does not add duplicates. A newer snapshot remains a distinct observation. See [the database import contract](../database/README.md).
+采集配置不会改变应用的 V2_DISCIPLINES 或向量同步开关。已开放学科写入后可能被现有 AI 同步服务读取，离线测试请使用独立数据库或仅执行 collect。
 
 ## Run the crawler on the host
 
