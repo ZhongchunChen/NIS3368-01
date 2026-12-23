@@ -52,7 +52,14 @@ func (eng *Engine) TopicP95(c *d.Catalog, topics []string) float64 {
 }
 
 func microDefinition() Definition {
+	const formula = "microelectronics.activity.v1"
+	layout := commonMetrics(formula)
+	layout[2].read = func(eng *Engine, e *d.Entry, p Preferences, _ float64) float64 {
+		return topicActivity(e, eng.First, eng.Last, p.Topics)
+	}
+	layout[3].read = nil // No comparable series until citation coverage is measured.
+	layout = append(layout, metric{"topic", "microelectronics.topic.v1", "coverage", false, func(_ *Engine, e *d.Entry, p Preferences, _ float64) float64 { return topicFit(e, p) }})
 	return Definition{Name: "微电子（Microelectronics）", Comparable: []string{"semantic", "school"},
-		Policy: Policy{Formula: "microelectronics.activity.v1", Activity: microActivity, Topic: topicFit,
-			Defaults: map[string][]int{"balanced": {40, 10, 15, 5, 5, 25}, "research": {60, 5, 5, 0, 0, 30}, "activity": {25, 5, 45, 0, 5, 20}}}}
+		Policy: Policy{Formula: formula, Activity: microActivity, components: layout,
+			defaults: map[string][]int{"balanced": {40, 10, 15, 5, 5, 25}, "research": {60, 5, 5, 0, 0, 30}, "activity": {25, 5, 45, 0, 5, 20}}}}
 }

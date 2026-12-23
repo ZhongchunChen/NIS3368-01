@@ -84,11 +84,11 @@ func (p Preferences) School(key string) float64 {
 }
 
 type Policy struct {
-	Topic    func(*d.Entry, Preferences) float64
-	Defaults map[string][]int
-	Program  func(*d.Entry, Preferences) float64
-	Formula  string
-	Activity func(*d.Entry, int, int) float64
+	components []metric
+	defaults   map[string][]int
+	byPerson   bool
+	Formula    string
+	Activity   func(*d.Entry, int, int) float64
 }
 
 func CSActivity(e *d.Entry, first, last int) float64 {
@@ -111,23 +111,24 @@ type Engine struct {
 
 func New(c *d.Catalog, discipline string, policy Policy) *Engine {
 	window := c.WindowFor(discipline)
-	engine := &Engine{Samples: make([]int, len(Names)), P95: make(Values, len(Names)), Policy: policy, First: window.First, Last: window.Last}
+	policy.components = policy.layout()
+	engine := &Engine{Samples: make([]int, len(policy.components)), P95: make(Values, len(policy.components)), Policy: policy, First: window.First, Last: window.Last}
 	seen := map[string]bool{}
-	groups := make([][]float64, len(Names))
+	groups := make([][]float64, len(policy.components))
 	for i := range c.Entries {
 		e := &c.Entries[i]
 		if e.Discipline != discipline {
 			continue
 		}
 		v := engine.Observe(e, Preferences{}, Unknown)
-		if policy.Program != nil && v[2] >= 0 && e.PersonID != "" {
+		if policy.byPerson && v[2] >= 0 && e.PersonID != "" {
 			if seen[e.PersonID] {
 				continue
 			}
 			seen[e.PersonID] = true
 		}
-		for _, j := range []int{2, 3} {
-			if v[j] >= 0 {
+		for j, m := range policy.components {
+			if m.logP95 && v[j] >= 0 {
 				groups[j] = append(groups[j], math.Log1p(v[j]))
 			}
 		}
@@ -148,19 +149,13 @@ func percentile(a []float64) float64 {
 }
 
 func (eng *Engine) Observe(e *d.Entry, p Preferences, research float64) Values {
-	v := Values{research, p.Admission(e), eng.Policy.Activity(e, eng.First, eng.Last), Unknown, p.School(e.School)}
-	if eng.Policy.Topic != nil {
-		if len(p.Topics) > 0 {
-			v[2] = topicActivity(e, eng.First, eng.Last, p.Topics)
+	layout := eng.Policy.layout()
+	v := make(Values, len(layout))
+	for i, m := range layout {
+		v[i] = Unknown
+		if m.read != nil {
+			v[i] = m.read(eng, e, p, research)
 		}
-		return append(v, eng.Policy.Topic(e, p))
-	}
-	if eng.Policy.Program != nil {
-		v[1] = eng.Policy.Program(e, p)
-		return v
-	}
-	if e.Advisor.Citations != nil && e.Advisor.CitationObservedAt != "" {
-		v[3] = float64(*e.Advisor.Citations)
 	}
 	return v
 }
@@ -183,43 +178,30 @@ type Result struct {
 }
 
 func (eng *Engine) Score(v Values, w Weights, mode string) (r Result, ok bool) {
-	formulas := []string{"common.cosine.v1", "common.admission.v1", eng.Policy.Formula, "common.citations.logp95.v1", "common.school.v1"}
-	if mode == "keywords" {
-		formulas[0] = "common.keywords.v1"
-	}
-	units := []string{"similarity", "status", "weightedWorks", "citations", "preference"}
-	keys := slices.Clone(Names[:])
-	if eng.Policy.Topic != nil {
-		keys = eng.Policy.Metrics()
-		formulas = append(formulas, "microelectronics.topic.v1")
-		units = append(units, "coverage")
-	}
-	if len(v) != len(keys) {
+	layout := eng.Policy.layout()
+	if len(v) != len(layout) {
 		return r, false
 	}
-	if eng.Policy.Program != nil {
-		keys[1], keys[3] = "program", ""
-		formulas[1] = "math.program.v1"
-		units[1], units[2] = "preference", "fractionalWorks"
-	}
-	parts := make([]Part, len(keys))
+	parts := make([]Part, len(layout))
 	total, used := 0., 0.
-	for i, k := range keys {
+	for i, m := range layout {
+		k := m.id
 		if k == "" {
 			continue
 		}
 		total += w[k]
 		p := &parts[i]
-		p.ID = k
-		p.Formula = formulas[i]
-		p.Unit = units[i]
+		p.ID, p.Formula, p.Unit = k, m.formula, m.unit
+		if k == "semantic" && mode == "keywords" {
+			p.Formula = "common.keywords.v1"
+		}
 		x := v[i]
 		if x < 0 || math.IsNaN(x) || math.IsInf(x, 0) {
 			p.Missing = "unknown"
 			continue
 		}
 		p.Raw = &v[i]
-		if i == 2 || i == 3 {
+		if m.logP95 {
 			if len(eng.P95) <= i || eng.P95[i] <= 0 {
 				p.Missing = "insufficient_distribution"
 				continue
@@ -234,7 +216,8 @@ func (eng *Engine) Score(v Values, w Weights, mode string) (r Result, ok bool) {
 		return r, false
 	}
 	r.Coverage = used / total
-	for i, k := range keys {
+	for i, m := range layout {
+		k := m.id
 		if k == "" {
 			continue
 		}

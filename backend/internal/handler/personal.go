@@ -285,11 +285,11 @@ func (h *V2) Match(c *gin.Context) {
 	}
 	policy := dir.registry.ForSubjects(subjects)
 	metrics := policy.Metrics()
-	if len(p.Topics) > 0 && (policy.Topic == nil || !distinct(p.Topics, func(t string) bool { return d.TopicNames[t] != "" })) {
+	if len(p.Topics) > 0 && (!slices.Contains(metrics, "topic") || !distinct(p.Topics, func(t string) bool { return d.TopicNames[t] != "" })) {
 		bad(c)
 		return
 	}
-	if p.Math != nil && (policy.Program == nil || !p.Math.Valid()) || slices.Contains(subjects, "math") && p.Degree != "" {
+	if p.Math != nil && (!slices.Contains(metrics, "program") || !p.Math.Valid()) || slices.Contains(subjects, "math") && p.Degree != "" {
 		bad(c)
 		return
 	}
@@ -306,7 +306,7 @@ func (h *V2) Match(c *gin.Context) {
 	}
 	w = dir.registry.ComparableWeights(subjects, maps.Clone(w))
 	var disabled []string
-	if policy.Topic != nil {
+	if slices.Contains(metrics, "topic") {
 		// No comparable citation series before coverage calibration.
 		disabled = append(disabled, "citations")
 		w["citations"] = 0
@@ -315,7 +315,7 @@ func (h *V2) Match(c *gin.Context) {
 			w["topic"] = 0
 		}
 	}
-	if policy.Program != nil {
+	if slices.Contains(metrics, "program") {
 		if p.Math == nil || *p.Math == (r.MathPreferences{}) {
 			disabled = append(disabled, "program")
 			w["program"] = 0

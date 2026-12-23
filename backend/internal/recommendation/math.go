@@ -55,6 +55,14 @@ func MathActivity(e *d.Entry, first, last int) float64 {
 func Registered() Registry {
 	reg := CS()
 	reg[d.Micro] = microDefinition()
-	reg["math"] = Definition{Name: "数学", Policy: Policy{Formula: "math.activity.fractional.v1", Activity: MathActivity, Program: ProgramFit}, Comparable: []string{"semantic", "school"}}
+	const formula = "math.activity.fractional.v1"
+	layout := commonMetrics(formula)
+	layout[1] = metric{"program", "math.program.v1", "preference", false, func(_ *Engine, e *d.Entry, p Preferences, _ float64) float64 { return ProgramFit(e, p) }}
+	layout[2].unit = "fractionalWorks"
+	layout[3] = metric{}
+	reg["math"] = Definition{Name: "数学", Comparable: []string{"semantic", "school"}, Policy: Policy{
+		Formula: formula, Activity: MathActivity, components: layout, byPerson: true,
+		defaults: map[string][]int{"balanced": {55, 20, 15, 10}, "research": {80, 10, 5, 5}, "activity": {35, 15, 40, 10}},
+	}}
 	return reg
 }
