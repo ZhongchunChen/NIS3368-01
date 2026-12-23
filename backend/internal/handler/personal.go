@@ -293,6 +293,10 @@ func (h *V2) Match(c *gin.Context) {
 		bad(c)
 		return
 	}
+	if p.Bio != nil && (!slices.Contains(metrics, "bioFacet") || !p.Bio.Valid()) {
+		bad(c)
+		return
+	}
 	if req.Weights == nil {
 		req.Weights = r.Weights{}
 		for i, v := range policy.Presets()["balanced"] {
@@ -323,6 +327,12 @@ func (h *V2) Match(c *gin.Context) {
 	} else if p.Degree == "" {
 		disabled = append(disabled, "admission")
 		w["admission"] = 0
+	}
+	if slices.Contains(metrics, "bioFacet") {
+		if p.Bio == nil || p.Bio.Empty() {
+			disabled = append(disabled, "bioFacet")
+			w["bioFacet"] = 0
+		}
 	}
 	if len(p.First)+len(p.Other) == 0 {
 		disabled = append(disabled, "school")

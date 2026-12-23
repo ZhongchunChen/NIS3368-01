@@ -161,6 +161,43 @@ def test_sync_snapshot_vectors_prunes_removed_faculty_without_affecting_other_sn
     assert nov_hits == ["stanford-alice-chen"]
 
 
+def test_bio_sync_snapshot_vectors_and_opt_in_gate(monkeypatch):
+    from app.services import sync_service
+    from worker.sync_vectors import SyncSummary
+
+    class _BioRepo:
+        def bio_documents(self):
+            return "b" * 64, [
+                FacultyDocument(
+                    snapshot_date="2026-12-23",
+                    faculty_id="stanford-bio-1",
+                    school_key="stanford",
+                    school_name_en="",
+                    name="",
+                    title="",
+                    role_group="bio",
+                    topics=("mouse cancer genetics", "小鼠", "肿瘤"),
+                )
+            ]
+
+    store = InMemoryVectorStore()
+    embedder = _FakeEmbedder()
+    summary = sync_snapshot_vectors(None, repo=_BioRepo(), llm_client=embedder, vector_store=store, bio=True)
+    assert summary.snapshot_date == "b" * 64
+    assert summary.upserted == 1
+
+    calls = []
+    monkeypatch.setattr(sync_service, "sync_snapshot_vectors", lambda day, **kw: (calls.append(kw["bio"]), SyncSummary("ok", 0, 0, 0))[1])
+    monkeypatch.setenv("V2_DISCIPLINES", "bio")
+    monkeypatch.delenv("BIO_VECTOR_SYNC_ENABLED", raising=False)
+    svc = sync_service.VectorSyncService(repo=_BioRepo(), llm_client=embedder, vector_store=store)
+    assert svc.sync_once().snapshot_date == "disabled"
+    assert calls == []
+    monkeypatch.setenv("BIO_VECTOR_SYNC_ENABLED", "true")
+    svc.sync_once()
+    assert calls == [True]
+
+
 def test_shared_live_vectors_limit_and_recall(tmp_path, monkeypatch):
     from dataclasses import replace
     from types import SimpleNamespace

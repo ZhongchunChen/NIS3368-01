@@ -122,7 +122,27 @@ func (h *V2) Disciplines(c *gin.Context) {
 		if id == d.Micro {
 			labels = d.TopicNames
 		}
-		items = append(items, gin.H{"topicNames": labels, "hasSchoolRank": id == "cs", "hasComparableCitations": id == "cs", "id": id, "name": def.Name, "schools": schools, "fields": fields, "metrics": def.Policy.Metrics(), "common": def.Comparable, "presets": def.Policy.Presets(), "snapshotDate": window.Date, "firstYear": window.First, "lastYear": window.Last})
+		var bioFacets map[string][]string
+		if id == d.Bio {
+			bioFacets = map[string][]string{}
+			for i := range dir.Entries {
+				e := &dir.Entries[i]
+				if e.Discipline != d.Bio || e.Bio == nil {
+					continue
+				}
+				for kind, vals := range e.Bio.Facets {
+					for _, v := range vals {
+						if !slices.Contains(bioFacets[kind], v) {
+							bioFacets[kind] = append(bioFacets[kind], v)
+						}
+					}
+				}
+			}
+			for kind := range bioFacets {
+				slices.Sort(bioFacets[kind])
+			}
+		}
+		items = append(items, gin.H{"topicNames": labels, "bioFacets": bioFacets, "hasSchoolRank": id == "cs", "hasComparableCitations": id == "cs", "hasPublicationActivity": id != d.Bio, "id": id, "name": def.Name, "schools": schools, "fields": fields, "metrics": def.Policy.Metrics(), "common": def.Comparable, "presets": def.Policy.Presets(), "snapshotDate": window.Date, "firstYear": window.First, "lastYear": window.Last})
 	}
 	response.OK(c, gin.H{"workspaceEnabled": !h.DisableWorkspace, "matchingEnabled": !h.DisableMatching, "releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "items": items})
 }
@@ -164,11 +184,12 @@ func (h *V2) Usage(c *gin.Context) {
 }
 
 type filters struct {
-	Schools []string `json:"schoolKeys"`
-	Fields  []string `json:"fieldCodes"`
-	Query   string   `json:"query"`
-	Degree  string   `json:"degree"`
-	Year    int      `json:"entryYear"`
+	Schools []string          `json:"schoolKeys"`
+	Fields  []string          `json:"fieldCodes"`
+	Bio     *r.BioPreferences `json:"bio,omitempty"`
+	Query   string            `json:"query"`
+	Degree  string            `json:"degree"`
+	Year    int               `json:"entryYear"`
 }
 
 func distinct(values []string, valid func(string) bool) bool {
@@ -191,6 +212,9 @@ func (dir *directory) valid(f filters, disc []string) bool {
 		active = dir.subjects
 	}
 	if f.Degree != "" && slices.Contains(active, "math") {
+		return false
+	}
+	if f.Bio != nil && !f.Bio.Empty() && (!slices.Contains(active, d.Bio) || !f.Bio.Valid()) {
 		return false
 	}
 	return validDegree(f.Degree, f.Year) && distinct(disc, func(id string) bool { return dir.engines[id] != nil }) && distinct(f.Schools, func(k string) bool { return dir.schools[k] != "" }) && distinct(f.Fields, func(k string) bool { return slices.Contains(dir.fields, k) }) && len([]rune(f.Query)) <= 200
@@ -229,6 +253,9 @@ func (dir *directory) selectEntries(f filters, ids, subjects []string) []*d.Entr
 			continue
 		}
 		if len(f.Fields) > 0 && !slices.ContainsFunc(e.Fields, func(s string) bool { return slices.Contains(f.Fields, s) }) {
+			continue
+		}
+		if f.Bio != nil && !f.Bio.Empty() && !bioMatchesFilter(e, f.Bio) {
 			continue
 		}
 		if len(terms) > 0 {
@@ -278,7 +305,37 @@ func (dir *directory) public(e *d.Entry, recent bool) gin.H {
 		row["math"] = meta
 		delete(row, "schoolRank")
 	}
+	if e.Bio != nil {
+		row["bio"] = *e.Bio
+		delete(row, "schoolRank")
+	}
 	return row
+}
+
+func bioMatchesFilter(e *d.Entry, want *r.BioPreferences) bool {
+	if e.Bio == nil {
+		return false
+	}
+	checks := []struct {
+		kind   string
+		values []string
+	}{
+		{"subfields", want.Subfields},
+		{"model_organisms", want.ModelOrganisms},
+		{"biological_systems", want.BiologicalSystems},
+		{"research_methods", want.ResearchMethods},
+		{"disease_focus", want.DiseaseFocus},
+	}
+	for _, chk := range checks {
+		if len(chk.values) == 0 {
+			continue
+		}
+		have := e.Bio.Facets[chk.kind]
+		if !slices.ContainsFunc(have, func(v string) bool { return slices.Contains(chk.values, v) }) {
+			return false
+		}
+	}
+	return true
 }
 
 func pageOf[T any](items []T, page, size int) []T {
@@ -291,7 +348,7 @@ func bad(c *gin.Context) {
 }
 
 func (h *V2) Advisors(c *gin.Context) {
-	if !ValidateAllowedParams(c, "discipline", "school", "field", "q", "period", "sort", "order", "page", "page_size", "id", "degree", "entryYear") {
+	if !ValidateAllowedParams(c, "discipline", "school", "field", "organism", "system", "method", "disease", "q", "period", "sort", "order", "page", "page_size", "id", "degree", "entryYear") {
 		return
 	}
 	dir := h.catalog(c)
@@ -311,6 +368,14 @@ func (h *V2) Advisors(c *gin.Context) {
 	}
 	q := c.Request.URL.Query()
 	f := filters{Schools: q["school"], Fields: q["field"], Query: q.Get("q"), Degree: q.Get("degree")}
+	if len(q["organism"])+len(q["system"])+len(q["method"])+len(q["disease"]) > 0 {
+		f.Bio = &r.BioPreferences{
+			ModelOrganisms:    q["organism"],
+			BiologicalSystems: q["system"],
+			ResearchMethods:   q["method"],
+			DiseaseFocus:      q["disease"],
+		}
+	}
 	if text := q.Get("entryYear"); text != "" {
 		year, err := strconv.Atoi(text)
 		if err != nil {
@@ -359,7 +424,7 @@ func (h *V2) Advisors(c *gin.Context) {
 		subjects = dir.subjects
 	}
 	if len(subjects) == 1 && subjects[0] != "cs" {
-		if key == "rank" || key == "citations" {
+		if key == "rank" || key == "citations" || (subjects[0] == d.Bio && key == "publications") {
 			bad(c)
 			return
 		}

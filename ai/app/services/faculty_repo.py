@@ -109,6 +109,38 @@ class MySQLFacultyRepository:
         finally:
             conn.close()
 
+    def bio_documents(self):
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT snapshot_id, observed_on FROM bio_snapshots "
+                        "ORDER BY observed_on DESC, batch_no DESC LIMIT 1")
+            batch = cur.fetchone()
+            if not batch:
+                raise LookupError("no biology snapshot")
+            sid = batch["snapshot_id"]
+            cur.execute("SELECT faculty_id, school_key, research FROM bio_faculty "
+                        "WHERE snapshot_id=%s ORDER BY faculty_id", (sid,))
+            people = cur.fetchall()
+            cur.execute("SELECT faculty_id, facet_value FROM bio_faculty_facets "
+                        "WHERE snapshot_id=%s ORDER BY faculty_id, facet_kind, facet_value", (sid,))
+            facets = {}
+            for row in cur.fetchall():
+                facets.setdefault(row["faculty_id"], []).append(row["facet_value"])
+            cur.execute("SELECT faculty_id, title FROM bio_faculty_publications "
+                        "WHERE snapshot_id=%s AND title IS NOT NULL AND title <> '' "
+                        "ORDER BY faculty_id, (publication_year IS NULL), publication_year DESC, work_id", (sid,))
+            titles = {}
+            for work in cur.fetchall():
+                group = titles.setdefault(work["faculty_id"], [])
+                if len(group) < 5:
+                    group.append(work["title"])
+        return sid, [
+            FacultyDocument(str(batch["observed_on"]), row["faculty_id"], row["school_key"],
+                            "", "", "", "bio",
+                            topics=(row["research"], *facets.get(row["faculty_id"], []),
+                                    *titles.get(row["faculty_id"], [])))
+            for row in people
+        ]
+
     def micro_documents(self):
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute("SELECT snapshot_id, observed_on FROM micro_snapshots "

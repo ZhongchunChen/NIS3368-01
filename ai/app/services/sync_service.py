@@ -51,16 +51,19 @@ class VectorSyncService:
                 for subject in (["cs"] if snapshot_date else sorted(subjects)):
                     if subject == "microelectronics" and os.getenv("MICRO_VECTOR_SYNC_ENABLED", "false").lower() != "true":
                         continue
-                    if subject not in ("cs", "math", "microelectronics"):
+                    if subject == "bio" and os.getenv("BIO_VECTOR_SYNC_ENABLED", "false").lower() != "true":
+                        continue
+                    if subject not in ("cs", "math", "microelectronics", "bio"):
                         raise ValueError("unsupported vector sync discipline")
                     try:
                         summaries.append(sync_snapshot_vectors(snapshot_date, math=subject == "math",
-                                                               micro=subject == "microelectronics", **options))
+                                                               micro=subject == "microelectronics",
+                                                               bio=subject == "bio", **options))
                     except LookupError:
                         if len(subjects) == 1 or snapshot_date:
                             raise
                 if not summaries:
-                    if subjects == {"microelectronics"} and not snapshot_date:
+                    if subjects <= {"microelectronics", "bio"} and not snapshot_date:
                         summaries.append(SyncSummary("disabled", 0, 0, 0))
                     else:
                         raise LookupError("no available snapshot")

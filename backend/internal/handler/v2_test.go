@@ -470,3 +470,106 @@ func TestMicroCatalogAndMatch(t *testing.T) {
 		t.Fatal(raw)
 	}
 }
+
+func TestBioCatalogAndMatch(t *testing.T) {
+	h := fixtureV2()
+	cat := h.Source.(fakeRelease).cat
+	cat.Version = "multi-v2.3"
+	cat.Sources = map[string]d.Window{
+		"cs":  {Date: "2026-12-07", First: 2022, Last: 2026},
+		d.Bio: {Date: "2026-12-23", First: 2022, Last: 2026, SnapshotID: strings.Repeat("b", 64)},
+	}
+	e1 := d.Entry{
+		ID: d.Bio + "__stanford-bio-1", Discipline: d.Bio, School: "a",
+		Research: "mouse cancer genetics", Fields: []string{"遗传学"},
+		Bio: &d.BioFeatures{
+			Department: "Department of Biology",
+			RoleGroup:  "professorial_or_core",
+			Facets:     map[string][]string{"subfields": {"遗传学"}, "model_organisms": {"小鼠"}, "disease_focus": {"肿瘤"}},
+			Sources:    []string{"https://biology.stanford.edu/people/alice"},
+			PaperScope: "profile_selection",
+		},
+	}
+	e1.Advisor.ID, e1.Advisor.Name, e1.Advisor.School = "stanford-bio-1", "Alice Bio", "a"
+	e2 := d.Entry{
+		ID: d.Bio + "__uw-bio-1", Discipline: d.Bio, School: "b",
+		Research: "zebrafish microscopy", Fields: []string{"神经科学"},
+		Bio: &d.BioFeatures{
+			Department: "Biology",
+			RoleGroup:  "professorial_or_core",
+			Facets:     map[string][]string{"subfields": {"神经科学"}, "model_organisms": {"斑马鱼"}, "research_methods": {"显微成像"}},
+			Sources:    []string{"https://biology.washington.edu/people/bob"},
+			PaperScope: "profile_selection",
+		},
+	}
+	e2.Advisor.ID, e2.Advisor.Name, e2.Advisor.School = "uw-bio-1", "Bob Bio", "b"
+	cat.Entries = append(cat.Entries, e1, e2)
+	cat.ByID[e1.ID] = &cat.Entries[len(cat.Entries)-2]
+	cat.ByID[e2.ID] = &cat.Entries[len(cat.Entries)-1]
+
+	g := gin.New()
+	g.GET("/disciplines", h.Disciplines)
+	g.GET("/", h.Advisors)
+	g.POST("/", h.Match)
+	g.POST("/reorder", h.Reorder)
+	var cookie *http.Cookie
+	call := func(path, body string, status int) string {
+		method := "POST"
+		if body == "" {
+			method = "GET"
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("%s %d %s", path, w.Code, w.Body)
+		}
+		if cs := w.Result().Cookies(); len(cs) > 0 {
+			cookie = cs[0]
+		}
+		return w.Body.String()
+	}
+
+	disc := call("/disciplines", "", 200)
+	if !strings.Contains(disc, `"bioFacet"`) || !strings.Contains(disc, `"hasPublicationActivity":false`) {
+		t.Fatal(disc)
+	}
+	for _, key := range []string{"rank", "citations", "publications"} {
+		call("/?discipline=bio&sort="+key, "", 400)
+	}
+	raw := call("/?discipline=bio&organism=%E5%B0%8F%E9%BC%A0", "", 200)
+	if strings.Contains(raw, "schoolRank") || !strings.Contains(raw, "bio__stanford-bio-1") || strings.Contains(raw, "bio__uw-bio-1") {
+		t.Fatal(raw)
+	}
+	call("/?discipline=bio&organism=invalid", "", 400)
+
+	socket := os.Getenv("JL_TEST_REDIS_SOCKET")
+	if socket == "" {
+		t.Skip("requires disposable redis socket")
+	}
+	h.Redis = redis.NewClient(&redis.Options{Network: "unix", Addr: socket})
+	defer h.Redis.Close()
+
+	weights := `{"semantic":0,"admission":0,"school":0,"bioFacet":100}`
+	body := `{"disciplineIds":["bio"],"preferences":{"bio":{"modelOrganisms":["小鼠"],"diseaseFocus":["肿瘤"]}},"weights":` + weights + `}`
+	call("/", strings.Replace(body, "小鼠", "未知物种", 1), 400)
+	call("/", strings.Replace(body, `"bio"`, `"cs"`, 1), 400)
+	var resp struct {
+		Data struct {
+			MatchID string
+			Items   []struct {
+				AppointmentID string
+				MatchScore    float64
+			}
+		}
+	}
+	raw = call("/", body, 200)
+	if json.Unmarshal([]byte(raw), &resp) != nil || len(resp.Data.Items) != 2 || resp.Data.Items[0].AppointmentID != "bio__stanford-bio-1" || resp.Data.Items[0].MatchScore != 100 || resp.Data.Items[1].MatchScore != 0 {
+		t.Fatal(raw)
+	}
+	call("/reorder", `{"matchId":"`+resp.Data.MatchID+`","weights":`+weights+`}`, 200)
+}

@@ -55,6 +55,7 @@ func MathActivity(e *d.Entry, first, last int) float64 {
 func Registered() Registry {
 	reg := CS()
 	reg[d.Micro] = microDefinition()
+	reg[d.Bio] = bioDefinition()
 	const formula = "math.activity.fractional.v1"
 	layout := commonMetrics(formula)
 	layout[1] = metric{"program", "math.program.v1", "preference", false, func(_ *Engine, e *d.Entry, p Preferences, _ float64) float64 { return ProgramFit(e, p) }}

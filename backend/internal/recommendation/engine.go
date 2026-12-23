@@ -37,6 +37,7 @@ func (w Weights) ValidFor(names []string) bool {
 }
 
 type Preferences struct {
+	Bio    *BioPreferences  `json:"bio,omitempty"`
 	Topics []string         `json:"topics,omitempty"`
 	Math   *MathPreferences `json:"math,omitempty"`
 	Degree string           `json:"degree"`

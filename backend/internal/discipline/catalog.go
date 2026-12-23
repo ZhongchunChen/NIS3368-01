@@ -18,6 +18,7 @@ import (
 )
 
 type Entry struct {
+	Bio      *BioFeatures   `json:"bio,omitempty"`
 	Micro    *MicroFeatures `json:"microelectronics,omitempty"`
 	Math     *MathFeatures  `json:"math,omitempty"`
 	Title    string         `json:"officialTitle,omitempty"`
@@ -78,7 +79,12 @@ func (s *Store) Load(ctx context.Context) (*Catalog, error) {
 			}
 		}
 		if slices.Contains(s.Enabled, Micro) {
-			return c.loadMicro(tx)
+			if err := c.loadMicro(tx); err != nil {
+				return err
+			}
+		}
+		if slices.Contains(s.Enabled, Bio) {
+			return c.loadBio(tx)
 		}
 		return nil
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -103,12 +109,15 @@ func (c *Catalog) validate() error {
 	if len(c.Entries) == 0 {
 		return gorm.ErrRecordNotFound
 	}
-	if c.Version == "multi-v2.1" || c.Version == "multi-v2.2" {
+	if c.Version == "multi-v2.1" || c.Version == "multi-v2.2" || c.Version == "multi-v2.3" {
 		w, ok := c.Sources["cs"]
 		if !ok {
 			w, ok = c.Sources["math"]
 			if !ok {
-				w = c.Sources[Micro]
+				w, ok = c.Sources[Micro]
+				if !ok {
+					w = c.Sources[Bio]
+				}
 			}
 		}
 		c.First, c.Last, c.Date = w.First, w.Last, w.Date
