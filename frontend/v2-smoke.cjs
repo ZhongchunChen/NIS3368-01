@@ -37,12 +37,17 @@ async function run() {
     ]);
     await el('[aria-busy="false"] .v2-row').first().waitFor();
     assert.equal(calls.filter((x) => x === "/api/v2/matches").length, 1);
-    for (let i = 0; i < 3; i++) await el('[data-action="save"]').nth(i).click();
+    for (let i = 0; i < 3; i++) {
+      await el('[data-action="save"]').nth(i).click();
+      await el('.folder-form [type="submit"]').click();
+    }
     await el('[href="#saved"]').click();
     await el("[data-pick]").first().waitFor();
     await el("[data-pick]").first().check();
     await el('[data-do="add"]').click();
-    await el("#v2-group").selectOption("");
+    await el('.folder-form input[name="folder"]').fill("研究组");
+    await el(".folder-form .primary").click();
+    await el('.folder-list [data-val=""]').click();
     await el("[data-pick]").nth(2).waitFor();
     await el("[data-pick]").nth(1).check();
     await el("[data-pick]").nth(2).check();

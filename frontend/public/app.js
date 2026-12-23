@@ -7,6 +7,10 @@
   let workspace;
   const navigation = [["directory", "导师信息"], ["saved", "我的收藏"]];
   const iconPaths = {
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>',
+    folder: '<path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/>',
+    tray: '<path d="M3 14 6 5h12l3 9v5H3v-5h5l2 2h4l2-2h5"/>',
+    plus: '<path d="M5 12h14M12 5v14"/>',
     external: '<path d="M13 4h7v7m-1-6-8 8M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/>',
     bookmark: '<path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4.5L5 20V5a1 1 0 0 1 1-1Z"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -35,7 +39,7 @@
       }
       if (api.hasToken?.()) await restoreSession();
       workspace = window.createWorkspace({ catalog, state, main, api, render, remember, renderAdvisor, pagination,
-        showPanel, draftFor, escapeHTML, option, notify, handleAuthOrQuotaError });
+        showPanel, dialog, showDialog, icon, draftFor, escapeHTML, option, notify, handleAuthOrQuotaError });
       workspace.identity(false);
       workspace.open(getRoute());
     } catch (error) {
@@ -45,6 +49,7 @@
 
   function getRoute() {
     const value = location.hash.slice(1);
+    if (value === "profile") return "profile";
     if (value === "draft") return "saved";
     return navigation.some(([key]) => key === value) ? value : "directory";
   }
@@ -61,7 +66,7 @@
 
   function iconButton(action, glyph, label, id = "", pressed = null) {
     const stateAttribute = pressed === null ? "" : ` aria-pressed="${pressed}"`;
-    const tooltip = action === "save" ? ` data-tip="${label}"` : "";
+    const tooltip = action === "save" ? ` aria-haspopup="dialog" data-tip="${label}"` : "";
     return `<button class="icon-button ${action}" type="button" data-action="${action}" data-id="${escapeHTML(id)}" aria-label="${label}"${stateAttribute}${tooltip}>${icon(glyph)}</button>`;
   }
 
@@ -83,7 +88,8 @@
       return `<a class="nav-link${active ? " active" : ""}" href="#${key}"${active ? ' aria-current="page"' : ""}>${title}</a>`;
     }).join("");
     renderAccountBar();
-    const page = workspace.html();
+    const page = state.page === "profile" ? renderProfile() : workspace.html();
+    document.title = (state.page === "profile" ? "账户信息" : state.page === "saved" ? "我的收藏" : "导师信息") + " · 交留";
     const drawerClass = state.panel?.type === "composer" ? " has-composer" : state.panel ? " has-drawer" : "";
     main.innerHTML = `<div class="workspace${drawerClass}"><div class="page">${page}</div>${state.panel ? renderPanel() : ""}</div>`;
   }
@@ -107,27 +113,77 @@
   }
 
   function renderAccountBar() {
-    if (!accountBar || !api.login) return;
+    if (!accountBar) return;
+    const { user, quota } = state.account;
+    const label = user ? accountDisplayName(user) : "账户信息";
+    const badge = Number.isFinite(quota?.limit) ? `AI ${quota.remaining}/${quota.limit}` : "";
+    accountBar.innerHTML = `<a class="account-chip" href="#profile" aria-label="账户信息"
+        ${state.page === "profile" ? 'aria-current="page"' : ""}>
+        ${icon("user")}<span class="account-name">${escapeHTML(label)}</span>
+        ${badge ? `<span class="quota-badge">${escapeHTML(badge)}</span>` : ""}
+      </a>${state.page !== "profile" && !user && api.login && !quota?.preview ? '<button class="outline account-action" type="button" data-action="open-auth">登录 / 注册</button>' : ""}`;
+  }
+
+  function renderProfile() {
     const { user, quota, pending } = state.account;
-    if (user) {
-      const label = accountDisplayName(user);
-      const badge = quota && Number.isFinite(quota.limit) ? `AI ${quota.remaining}/${quota.limit}` : "";
-      accountBar.innerHTML = `<button class="account-chip" type="button" data-action="open-account" aria-label="查看账号与 AI 配额">
-        <span class="account-name">${escapeHTML(label)}</span>${badge ? `<span class="quota-badge">${escapeHTML(badge)}</span>` : ""}
-      </button><button class="outline account-action" type="button" data-action="logout"${pending ? " disabled" : ""}>退出</button>`;
-      return;
-    }
-    const anonBadge = quota && Number.isFinite(quota.limit) ? `匿名 AI ${quota.remaining}/${quota.limit}` : "";
-    accountBar.innerHTML = `${anonBadge ? `<span class="quota-badge muted">${escapeHTML(anonBadge)}</span>` : ""}<button class="outline account-action" type="button" data-action="open-auth">登录 / 注册</button>`;
+    const preview = quota?.preview || !api.login;
+    const label = user ? accountDisplayName(user) : preview ? "本地预览" : "访客";
+    const date = value => {
+      if (!value || !Number.isFinite(Date.parse(value))) return "—";
+      return new Date(value).toLocaleString("zh-CN", {dateStyle:"medium", timeStyle:"short"});
+    };
+    const field = (name, value) => `<div><dt>${name}</dt><dd>${escapeHTML(value || "—")}</dd></div>`;
+    const known = Number.isFinite(quota?.limit) && Number.isFinite(quota?.remaining);
+    const used = known ? Math.max(0, quota.limit - quota.remaining) : 0;
+    return `<section class="profile-page">
+      <h1>账户信息</h1>
+      <div class="profile-grid">
+        <section class="profile-card profile-person">
+          <div class="profile-heading">
+            <span class="profile-avatar" aria-hidden="true">${user ? escapeHTML(Array.from(label)[0]) : icon("user")}</span>
+            <div><h2>${escapeHTML(label)}</h2><p class="muted">${user ? escapeHTML(user.email) : preview ? "示例数据 · 模板起草" : "尚未登录"}</p></div>
+          </div>
+          ${user ? `<dl class="account-meta">
+            ${field("昵称", user.nickname || "未设置")}
+            ${field("校园邮箱认证", user.isEduVerified ? "已认证" : "未认证")}
+            ${field("注册时间", date(user.createdAt))}
+            ${field("最近登录", date(user.lastLoginAt))}
+          </dl>
+          <button type="button" class="outline" data-action="logout" ${pending ? "disabled" : ""}>退出登录</button>`
+          : preview ? '<p class="muted">正式服务支持账号登录和个人配额。</p>'
+          : `<p>登录后可使用个人 AI 配额，并在本浏览器中单独管理该账户的收藏。</p>
+            <button type="button" class="primary" data-action="open-auth">登录 / 注册</button>`}
+        </section>
+        <section class="profile-card">
+          <div class="profile-heading"><h2>今日 AI 配额</h2>
+            ${preview ? "" : '<button type="button" class="text-button" data-action="refresh-quota">刷新配额</button>'}
+          </div>
+          ${known ? `<p class="quota-number"><strong>${quota.remaining}</strong> / ${quota.limit} 次可用</p>
+            <progress aria-label="今日剩余配额" max="${Math.max(1, quota.limit)}" value="${quota.remaining}"></progress>
+            <p>今日已用 ${used} 次 · ${quota.quotaScope === "ip" ? "同一 IP 共享" : "个人账户独享"}</p>
+            <p class="muted supporting">下次重置 · ${escapeHTML(date(quota.resetAt))}</p>
+            ${quota.ipMasked ? `<p class="muted supporting">当前网络 · ${escapeHTML(quota.ipMasked)}（已脱敏）</p>` : ""}
+            ${quota.aiEnabled === false ? '<p class="muted">当前未启用外部 AI 服务。</p>' : ""}`
+          : `<p class="muted">${preview ? "本地预览不消耗 AI 配额。" : "暂时无法获取配额，请刷新重试。"}</p>`}
+        </section>
+        <section class="profile-card profile-library">
+          <div class="profile-heading"><h2>本机收藏与草稿</h2><a href="#saved">查看我的收藏 →</a></div>
+          <div class="profile-stats"><span><strong>${state.favorites.size}</strong> 位收藏导师</span>
+            <span><strong>${workspace.folderCount()}</strong> 个收藏夹</span>
+            <span><strong>${[...state.drafts.values()].filter(d => d.version).length}</strong> 封本页草稿</span></div>
+          <p class="muted supporting">收藏和分组保存在当前浏览器，按账户区分。个人经历与草稿仅在本页保留，刷新、退出或切换账户前请先复制。</p>
+        </section>
+      </div>
+    </section>`;
   }
 
   function renderQuotaHint() {
-    if (!api.login) return "";
+    if (!api.login || state.account.quota?.preview) return "";
     const { user, quota } = state.account;
     if (user) {
       const name = accountDisplayName(user);
       const summary = formatQuotaSummary(quota);
-      return `<p class="supporting muted quota-hint">当前账号：${escapeHTML(name)}${summary ? ` · ${escapeHTML(summary)}` : ""} · <button class="text-button" type="button" data-action="open-account">账号与配额</button></p>`;
+      return `<p class="supporting muted quota-hint">当前账号：${escapeHTML(name)}${summary ? ` · ${escapeHTML(summary)}` : ""} · <a href="#profile">账户信息</a></p>`;
     }
     const prefix = quota && Number.isFinite(quota.limit) ? `当前匿名 IP ${escapeHTML(formatQuotaSummary(quota))}；` : "未登录时按 IP 共享每日 AI 配额；";
     return `<p class="supporting muted quota-hint">${prefix}<button class="text-button" type="button" data-action="open-auth">登录 / 注册</button>获取个人配额</p>`;
@@ -162,49 +218,11 @@
     </form>`);
   }
 
-  function renderAccountDialog() {
-    const { user, quota, pending } = state.account;
-    if (!user) {
-      openAuthDialog("login");
-      return;
-    }
-    const tierLabel = user.aiQuotaTier >= 2 || user.isEduVerified ? "校园认证版" : "基础版";
-    const quotaBlock = quota && Number.isFinite(quota.limit)
-      ? `<dl class="account-meta">
-          <div><dt>配额等级</dt><dd>${escapeHTML(tierLabel)}</dd></div>
-          <div><dt>今日剩余</dt><dd>${escapeHTML(`${quota.remaining} / ${quota.limit}`)}</dd></div>
-          <div><dt>已使用</dt><dd>${escapeHTML(String(quota.used ?? Math.max(0, quota.limit - quota.remaining)))}</dd></div>
-          ${quota.resetAt ? `<div><dt>下次重置</dt><dd>${escapeHTML(quota.resetAt)}</dd></div>` : ""}
-        </dl>`
-      : '<p class="supporting muted">配额状态将在下次 AI 调用或刷新后更新（本地演示服务不包含配额统计）。</p>';
-    showDialog("账号与 AI 配额", `<div class="account-summary">
-      <p><strong>${escapeHTML(accountDisplayName(user))}</strong></p>
-      <p class="supporting muted">${escapeHTML(user.email)}</p>
-      ${quotaBlock}
-      <div class="editor-actions">
-        <button class="outline" type="button" data-action="refresh-quota"${pending ? " disabled" : ""}>刷新配额</button>
-        <button class="outline" type="button" data-action="logout"${pending ? " disabled" : ""}>退出登录</button>
-      </div>
-    </div>`);
-  }
-
   function openAuthDialog(mode = "login") {
     state.account.mode = mode === "register" ? "register" : "login";
     state.account.error = "";
     state.account.dialogView = "auth";
     renderAuthDialog();
-  }
-
-  function openAccountDialog() {
-    state.account.dialogView = "account";
-    renderAccountDialog();
-    if (state.account.user && api.quota) {
-      void api.quota().then(quota => {
-        state.account.quota = quota;
-        renderAccountBar();
-        if (state.account.dialogView === "account" && dialog.open) renderAccountDialog();
-      }).catch(() => {});
-    }
   }
 
   async function submitAuthForm() {
@@ -233,7 +251,6 @@
       state.account.quota = await api.quota().catch(() => null);
       state.account.dialogView = "";
       if (typeof dialog.close === "function" && dialog.open) dialog.close();
-      render();
       workspace.identity();
       notify(`已登录账号 ${accountDisplayName(result.user)}。`);
     } catch (error) {
@@ -244,14 +261,15 @@
     } finally {
       state.account.pending = false;
       if (state.account.dialogView === "auth" && dialog.open) renderAuthDialog();
-      renderAccountBar();
+      if (state.page === "profile") render();
+      else renderAccountBar();
     }
   }
 
   async function performLogout() {
     if (state.account.pending) return;
     state.account.pending = true;
-    renderAccountBar();
+    render();
     try {
       await api.logout();
     } catch {
@@ -262,7 +280,6 @@
       state.account.quota = null;
       state.account.dialogView = "";
       if (typeof dialog.close === "function" && dialog.open) dialog.close();
-      render();
       workspace.identity();
       notify("已退出登录。");
     }
@@ -315,7 +332,7 @@
         </div>
       </div>
       <dl class="metrics"><div><dt>${advisor.multiSource ? "已发表" : "收录"}</dt><dd>${count(advisor.publications)}</dd></div>${advisor.math || advisor.microelectronics ? "" : `<div><dt>Scholar</dt><dd>${count(advisor.citations)}</dd></div>`}</dl>
-      <div class="row-actions">${iconButton("save", "bookmark", saved ? "取消收藏" : "收藏导师", advisor.id, saved)}</div>
+      <div class="row-actions">${iconButton("save", "bookmark", saved ? "管理收藏" : "收藏导师", advisor.id, saved)}</div>
     </article>`;
   }
 
@@ -369,7 +386,7 @@
       ? `<ul class="detail-list">${advisor.admissions.map(notice => `<li>${admissionsLine(notice)} ${notice.url ? plainLink("查看公示", notice.url) : ""}</li>`).join("")}</ul>`
       : "<p>未公开</p>"}</section>
     ${advisor.citationSources?.length ? `<section class="detail-section"><h3>各来源总引用</h3><ul class="detail-list">${advisor.citationSources.map(item => `<li>${plainLink(item.provider,item.url)} · ${count(item.total)} <span class="muted">${escapeHTML(item.observedAt)}${item.status === "retained" ? "（历史读数）" : ""}</span></li>`).join("")}</ul><p class="supporting muted">各索引收录范围不同。${advisor.microelectronics ? "微电子引用量暂不参与排序或匹配。" : "引用排序与匹配仅使用 Google Scholar。"}</p></section>` : advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
-    ${iconButton("save", "bookmark", state.favorites.has(advisor.id) ? "取消收藏" : "收藏导师", advisor.id, state.favorites.has(advisor.id))}`;
+    ${iconButton("save", "bookmark", state.favorites.has(advisor.id) ? "管理收藏" : "收藏导师", advisor.id, state.favorites.has(advisor.id))}`;
   }
 
   function plainLink(label, value) {
@@ -444,19 +461,10 @@
         if (typeof dialog.close === "function") dialog.close();
         break;
       case "open-auth": openAuthDialog("login"); break;
-      case "open-account": openAccountDialog(); break;
       case "auth-mode": openAuthDialog(value); break;
       case "refresh-quota":
-        if (state.account.user && api.quota) {
-          void api.quota().then(quota => {
-            state.account.quota = quota;
-            renderAccountBar();
-            if (state.account.dialogView === "account") renderAccountDialog();
-          }).catch(error => {
-            handleAuthOrQuotaError(error);
-            renderAccountBar();
-          });
-        }
+        button.disabled = true;
+        void workspace.refreshUsage();
         break;
       case "logout": void performLogout(); break;
       case "retry": void boot(); break;

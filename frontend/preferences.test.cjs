@@ -130,6 +130,7 @@ test("离线演示与本地联调共用双导航，套磁信只能从收藏起�
       await page.locator(".name-button").first().click();
       assert.equal(await page.locator('[data-action="write"]').count(), 0);
       await page.locator('.drawer [data-action="save"]').click();
+      await page.locator('.folder-form [type="submit"]').click();
       await page.locator('[data-action="close-panel"]').click();
       await page.locator('a[href="#saved"]').click();
       await page.locator("[data-pick]").check();
@@ -171,6 +172,117 @@ test("空目录可重试，重试后按旧链接打开收藏且不请求旧页�
     await page.locator('a[href="#saved"][aria-current="page"]').waitFor();
     assert.equal(attempts, 2);
     assert.ok(!paths.some(path => path.startsWith("/api/v1/")));
+  } finally {
+    await browser.close();
+  }
+});
+
+test("多选收藏、分组管理和取消收藏互相独立", async () => {
+  const { pathToFileURL } = require("node:url");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(4000);
+    const el = s => page.locator(s);
+    const folder = key => el(`[data-do="folder"][data-val="${key}"]`);
+    const save = () => el(".folder-form .primary").click();
+    const bookmark = () => el('.advisor-row [data-action="save"]').first().click();
+    await page.goto(pathToFileURL(join(__dirname, "demo.html")).href);
+    await bookmark();
+    assert.ok(await el(".folder-choices input").first().isChecked());
+    for (const name of ["重点联系", "第二组 & <研究>"]) {
+      await el("[name=newFolder]").fill(name);
+      await el("[data-create]").click();
+    }
+    await save();
+    await el('.advisor-row [data-action="save"]').nth(1).click();
+    await save();
+    await el('#navigation [href="#saved"]').click();
+    await page.reload();
+    await folder("重点联系").click();
+    await el('[aria-busy="false"] [data-pick]').waitFor();
+    assert.equal(await el("[data-pick]").count(), 1);
+    await bookmark();
+    assert.equal(await el(".folder-choices input:checked").count(), 3);
+    await el('.folder-choices input[value="重点联系"]').uncheck();
+    await page.keyboard.press("Escape");
+    await bookmark();
+    assert.ok(await el('.folder-choices input[value="重点联系"]').isChecked());
+    await el('.folder-choices input[value="重点联系"]').uncheck();
+    await save();
+    await page.getByText("重点联系 · 0 位导师").waitFor();
+    await folder("第二组 & <研究>").click();
+    await el("[data-do=rename]").click();
+    await el(".folder-form [name=folder]").fill("新名称");
+    await save();
+    await folder("新名称").waitFor();
+    await el("[data-do=delete]").click();
+    await save();
+    await folder("*").click();
+    await page.getByText("未分组 · 2 位导师").waitFor();
+    await el("[data-pick]").first().check();
+    await folder("重点联系").click();
+    await el("[data-do=join]").click();
+    await page.getByText("重点联系 · 1 位导师").waitFor();
+    assert.ok(await el("[data-pick]").isChecked());
+    await el("[data-do=leave]").click();
+    await page.getByText("重点联系 · 0 位导师").waitFor();
+    await folder("*").click();
+    await page.getByText("未分组 · 2 位导师").waitFor();
+    assert.equal(await el("[data-pick]:checked").count(), 1);
+    await bookmark();
+    await el("[data-unsave]").click();
+    await page.getByText("未分组 · 1 位导师").waitFor();
+    assert.equal(await el(".folder-list").count(), 1);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  } finally {
+    await browser.close();
+  }
+});
+
+test("账户信息页显示登录资料、用量与本机统计，退出后不再展示个人数据", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    let remaining = 4;
+    await page.addInitScript(() => {
+      sessionStorage.setItem("jiaoliu-access-token", "example");
+      localStorage.setItem("jiaoliu:v2:u1", JSON.stringify({ ids: ["cs__a"], groups: [["目标", ["cs__a"]]] }));
+    });
+    await page.route("**/*", route => {
+      const req = route.request(), path = new URL(req.url()).pathname;
+      const ok = data => route.fulfill({ json: { data } });
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+        return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
+      if (path === "/api/v2/disciplines") return ok({ items: [
+        { id: "cs", fields: [], schools: {}, presets: { balanced: [55, 15, 10, 10, 10] } }
+      ] });
+      if (path === "/api/v2/advisors") return ok({items: [], total: 0, page: 1, pageSize: 30});
+      if (path === "/api/v1/users/me") return ok({publicId:"u1", nickname:"小林 <L>", email:"lin@example.edu",
+        isEduVerified:true, createdAt:"2026-11-01T08:00:00+08:00", lastLoginAt:"2026-12-21T09:00:00+08:00"});
+      if (path === "/api/v2/usage" || path.endsWith("/quota"))
+        return ok({remaining, limit: 5, quotaScope: req.headers().authorization ? "account" : "ip", ipMasked: "127.0.0.0/24"});
+      if (path.endsWith("/logout")) return ok({loggedOut:true});
+      return route.abort();
+    });
+    await page.goto("http://127.0.0.1/");
+    await page.locator('[href="#profile"]').click();
+    assert.equal(new URL(page.url()).hash, "#profile");
+    await page.getByRole("heading", {name:"账户信息"}).waitFor();
+    const profile = page.locator(".profile-page");
+    assert.match(await profile.textContent(), /小林 <L>/);
+    assert.match(await profile.textContent(), /已认证/);
+    assert.match(await profile.textContent(), /1 位收藏导师/);
+    remaining = 2;
+    await page.locator("[data-action=refresh-quota]").click();
+    await page.locator("progress[value='2']").waitFor();
+    await page.setViewportSize({width: 320, height: 700});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator("[data-action=logout]").click();
+    await page.getByText("尚未登录").waitFor();
+    assert.doesNotMatch(await profile.textContent(), /lin@example|小林/);
+    assert.match(await profile.textContent(), /0 位收藏导师/);
   } finally {
     await browser.close();
   }
