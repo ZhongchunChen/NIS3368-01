@@ -109,6 +109,7 @@ v1、v2 共用后台向量同步。使用外部模型前确认数据授权，按
 - **微电子试点** 默认关闭。独立数据表和可选向量同步见[导入与回退](database/README.md#微电子)，方向筛选与评分见[接口说明](docs/frontend/api.md#微电子试点)。
 - **我的收藏** 支持分组、跨组勾选、粘贴经历或本地读取 TXT。一次确认最大额度，逐封生成，失败时停止队列。收藏按身份保存在本机，素材和草稿仅在页面内存中保存。
 - **运维验收** 参阅[接口与用量](docs/frontend/api.md)、[集成验收](backend/docs/verification.md)、[排序盲评](backend/evaluation/README.md)和[安全检查记录](docs/security_review.md)。
+- **后续开发** [系统邮箱与独立管理面板计划](docs/mail_admin_plan.md)涵盖双域部署、管理员权限迁移、邮箱验证和反馈工单。
 
 ---
 
