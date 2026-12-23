@@ -30,6 +30,7 @@ func TestMixedSnapshotStore(t *testing.T) {
 		ids  []string
 		want int
 	}{
+		{[]string{"cs", "math", Micro}, 7}, {[]string{"cs", Micro}, 5}, {[]string{"math", Micro}, 4},
 		{[]string{"cs", "math"}, 5}, {[]string{"math"}, 2}, {[]string{"cs"}, 3},
 	} {
 		store := Store{DB: db, Enabled: tc.ids, AllowFixtures: true}

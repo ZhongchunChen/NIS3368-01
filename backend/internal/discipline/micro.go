@@ -3,9 +3,10 @@ package discipline
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 	"gorm.io/gorm"
-	"slices"
 )
 
 const Micro = "microelectronics"

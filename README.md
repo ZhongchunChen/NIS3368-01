@@ -106,6 +106,7 @@ sudo ./scripts/deploy_cs.sh
 v1、v2 共用后台向量同步。使用外部模型前确认数据授权，按需在 `.env` 设置每日新增文档上限 `V2_EMBED_DAILY_DOCUMENTS`，示例默认 0。向量未就绪时保留浏览、排序和关键词匹配。两项功能开关 `V2_WORKSPACE_ENABLED` 和 `V2_MATCHING_ENABLED` 继续独立生效。学科接入、同步延迟和旧库兼容见[数据库说明](database/README.md#导师目录与向量同步)。
 
 - **导师信息** 合并检索和学术排序。AI 搜索先按硬条件筛选，最多召回 100 条任职。Go 按研究、招生、活跃度、引用和院校偏好计算分数与覆盖率，模型仅解释初排前五项。已有候选调权和翻页免费。
+- **微电子试点** 默认关闭。独立数据表和可选向量同步见[导入与回退](database/README.md#微电子)，方向筛选与评分见[接口说明](docs/frontend/api.md#微电子试点)。
 - **我的收藏** 支持分组、跨组勾选、粘贴经历或本地读取 TXT。一次确认最大额度，逐封生成，失败时停止队列。收藏按身份保存在本机，素材和草稿仅在页面内存中保存。
 - **运维验收** 参阅[接口与用量](docs/frontend/api.md)、[集成验收](backend/docs/verification.md)、[排序盲评](backend/evaluation/README.md)和[安全检查记录](docs/security_review.md)。
 

@@ -258,3 +258,39 @@ Local runs on 2026-12-22 used Go 1.27.5, Redis 8.0.6 and GOMAXPROCS=2. Both comp
 | 70b08e2 | 10 s | 23.97 ms | 35,263 | 0.367 ms | 8,840 | 79.09 ms |
 
 The short run checks the later code with the same workload. Only the first revision completed the full 15-minute interval.
+
+## 微电子集成核验
+
+按[数据库说明](../../database/README.md#微电子)准备隔离实例。使用仅指向临时 MySQL 的 `MYSQL_TEST_COMMAND` 和以 `/jiaoliu` 结尾的 `TEST_MYSQL_DSN`。Go 匹配测试要求新建的空 Redis Unix 套接字，每次全量复跑使用独立实例，避免之前的访客配额影响断言。
+
+```bash
+python3 -m unittest database.test_micro database.test_math_release
+(cd backend && go test -race ./internal/discipline ./internal/recommendation ./internal/handler)
+(cd ai && python -m pytest -q tests/test_retrieval.py)
+node --test frontend/preferences.test.cjs
+```
+
+浏览器端到端测试使用单独的本机测试服务，开启微电子并关闭外部模型。将 `database.test_micro.fixture(Path(directory), 32)` 生成的样例导入临时库，配置可用 Redis、同源地址及 Host。安装 playwright-core 并配置 CHROME_BIN。脚本从本地加载静态页面，将 API 请求发给真实 Go 服务。仅在隔离实例上运行。
+
+```bash
+JL_TEST_URL=http://127.0.0.1:39676/ node frontend/micro-smoke.cjs
+```
+
+### 2026-12-23 隔离结果
+
+- MySQL 8.4、Redis、Go 和 Chromium 验证三学科共存、微电子筛选、结构化评分、重排、收藏与模板起草。独立 API 角色无法读取原始署名，AI 角色无法读取档案，导入角色无法读取 CS 导师。模拟向量首轮写入 3,015 条，次轮全部跳过。持久化 Chroma 测试覆盖跨学科同名 ID、错误快照和关键词降级条件。
+- 合成压力样例为一所学校 3,015 名导师、6,030 个方向关联、同一篇论文的 3,015 条署名。离线校验约 91 ms，首次导入约 320 ms，相同内容重试约 6 ms。该次为导入函数计时，未含事后九表核验。测试库多批次 InnoDB 索引约 5.58 MiB。
+- 按任职查询署名和方向标签，MySQL 本机套接字使用 PyMySQL 各运行 30 次。下表单位为毫秒，含读取结果。首次查询未清空缓冲池。数据分布单一，不能推断真实全校性能。
+
+| 任职数 | 首次 | p95 |
+|---:|---:|---:|
+| 1 | 0.570 | 0.322 |
+| 20 | 0.244 | 0.202 |
+| 100 | 0.774 | 0.943 |
+| 3,015 | 9.245 | 9.302 |
+
+`EXPLAIN ANALYZE` 显示单人按主键查找，批量采用范围读取。所有导师均有 EDA 标签时，按该标签查询仍扫描同批次的 6,030 条关联。在线目录采用批量查询及内存筛选，暂不为年份和引用量额外建索引。真实数据到位后另测稀有标签、跨校过滤、冷启动内存和高并发延迟。
+
+### 正式开放前
+
+核对真实导出中的逐校人数、标签覆盖、署名、来源告警和引用观测日期。对短标签、无引用、共著、预印本、跨校同名及同日修订逐项抽查。按[盲评流程](../evaluation/README.md)记录前十召回、NDCG、前五命中、解释准确率和分方向覆盖，评估衰减与预设权重。现场验证 HTTPS、代理、账号权限、外部数据授权、限额及回退。未完成以上核验时维持微电子关闭。

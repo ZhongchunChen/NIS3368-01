@@ -122,3 +122,23 @@ CS 列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾�
 | 院校偏好 school | 10 | 首选 1，备选 0.7，其余 0，未选则停用 |
 
 活跃度只用核心教职可核验的个人署名。按人员去重后，至少 30 位有观测值才计算数学学科内的 log1p 第 95 百分位，分项为 log1p(原值) 除以该分位值，上限 1。未归属、分布不足等缺项剔除，剩余权重重新归一化。缺项会降低覆盖率。各项目任职分别打分，同一 personId 保留候选中得分最高的项目。重排只处理原候选。默认权重和衰减系数是待真实数据评估的初值。
+
+### 微电子试点
+
+学科 ID 为 `microelectronics`。目录项的 `topicNames` 将方向代码映射为显示名，`fields` 仅包含当前数据中的方向。列表用重复的 `field` 参数筛选。单学科仅支持姓名及已发表论文数排序。`hasSchoolRank` 和 `hasComparableCitations` 均为 false。原 CS 学校名次不展示，也不参与匹配。
+
+`POST /api/v2/matches` 示例使用零语义权重，可离线完成结构化匹配。实际页面另带当前目录的 `releaseId`。
+
+```json
+{
+  "disciplineIds": ["microelectronics"],
+  "filters": {"fieldCodes": ["analog", "eda"]},
+  "preferences": {"topics": ["eda", "digital"]},
+  "weights": {"semantic": 0, "admission": 0, "activity": 40, "citations": 0, "school": 0, "topic": 60}
+}
+```
+
+- `fieldCodes` 限制候选，选中任一项即通过。`preferences.topics` 只用于微电子单学科匹配，选项不得重复。示例中仅有 EDA 标签的导师通过硬筛选，方向分为 0.5。修改方向时重新匹配，单独调权时沿用原候选及参照分布。
+- 均衡预设依次为语义 40、招生 10、活跃度 15、引用 5、院校偏好 5、方向 25。引用的 5 为预留值，当前界面与后端均置零，各平台的观测值单独展示。没有目标的招生、院校、方向项也停用。剩余权重按有效项归一化。
+- `microelectronics.activity.v1` 统计近五年内可归属的已发表成果。命中任一偏好方向的论文只计一次，无偏好时统计所有带领域标签的论文。以距采集年 d 年的成果权重 0.85 的 d 次方累加。没有可核验发表记录时为未知。学科内按同样的方向条件计算 log1p 后的 P95，少于 30 个观测或分母为零时剔除该项。
+- 行对象 `microelectronics` 含 `topics`、`tier` 和 `sources`。短标签展示“待复核”，暂不施加未经评测的分数折扣。收藏用完整任职 ID，微电子从我的收藏调用 `/api/v2/drafts` 生成模板草稿，不消耗模型额度。混合学科只比较语义与院校偏好。

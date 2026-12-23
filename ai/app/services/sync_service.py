@@ -60,7 +60,10 @@ class VectorSyncService:
                         if len(subjects) == 1 or snapshot_date:
                             raise
                 if not summaries:
-                    raise LookupError("no available snapshot")
+                    if subjects == {"microelectronics"} and not snapshot_date:
+                        summaries.append(SyncSummary("disabled", 0, 0, 0))
+                    else:
+                        raise LookupError("no available snapshot")
                 summary = summaries[0]
             except Exception as exc:
                 self._last_error = f"{type(exc).__name__}: {exc}"

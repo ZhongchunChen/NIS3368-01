@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import uuid
 
-from database.import_micro import TOPICS, insert, load
+from database.import_micro import TOPICS, audit, insert, load, verify
 
 ROOT = Path(__file__).parent
 
@@ -50,6 +50,7 @@ class MicroTest(unittest.TestCase):
         sid, rows = load(self.root)
         self.assertEqual(sid, load(self.root)[0])
         self.assertEqual([("shared",)], rows["publications"])
+        self.assertEqual({"faculty": 2, "works": 1, "attributions": 2}, audit(sid, rows)["schools"]["cmu"])
         self.assertEqual(2, len(rows["faculty_publications"]))
         self.assertEqual(0, rows["citation_observations"][0][2])
 
@@ -78,6 +79,7 @@ class MicroTest(unittest.TestCase):
         sid, rows = load(self.root)
         self.assertTrue(insert(cmd, sid, rows))
         self.assertFalse(insert(cmd, sid, rows))
+        verify(cmd, sid, rows)
         fixture(self.root, 32)
         sid, rows = load(self.root)
         broken = dict(rows, faculty_topics=[("missing", "analog")])

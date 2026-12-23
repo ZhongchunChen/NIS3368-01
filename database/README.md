@@ -130,3 +130,34 @@ CS 使用最新的非测试 `faculty_snapshots.snapshot_date`。Go 在只读事�
 初始化 math_schema.sql，按需执行 roles.sql 和 math_roles.sql，导入数学试点数据后设置 V2_DISCIPLINES=cs,math 或 math，重建 backend 和 ai。两个服务按 captured_at 和 snapshot_id 选择最新的 journal-fractional-v1 快照，保留独立的七年统计窗口、项目任职和按合作者及机构数折算的成果。数学采集工具原有的 math_current_snapshot 仅供采集侧使用。仅运行 CS 时无需数学表。
 
 使用 MYSQL_TEST_COMMAND 指向隔离测试实例运行 `python3 -m unittest database.test_math_release`。同时提供以 /jiaoliu 结尾的 TEST_MYSQL_DSN 时，会在临时库中验证 Go 的 CS、数学、混合目录及同日变更。
+
+## 微电子
+
+微电子使用同库独立的九张 `micro_*` 表。默认只开放 CS，无需在关闭微电子的环境建表。现有 CS 和数学表不需要变更。下面的命令从仓库根目录执行，假设本地 MySQL 已配置管理员和导入者两个 login path，目标库为 `jiaoliu`。
+
+```bash
+mysql --login-path=admin jiaoliu < database/micro_schema.sql
+mysql --login-path=admin jiaoliu < database/micro_roles.sql
+```
+
+角色脚本针对默认库名。更换数据库时同步修改授权对象。管理员将 `jl_micro_import`、`jl_api`、`jl_ai` 分别设为导入、Go 和 AI 账号的默认角色。核对实际权限并撤销既有宽泛授权。AI 仅需快照标识、研究文本和论文标题等字段。原始档案和署名记录不授予在线服务读取权限。
+
+### 全量导入和对账
+
+使用 [采集工具](../data_update/README.md)完整运行后生成的“微电子导师库”目录。导入器读取根目录的 `覆盖与来源.json`、`覆盖率.json`、`faculty.jsonl` 和 `publications.jsonl`。不解压分校 ZIP，不叠加 DBLP 子集。仅主页包、显式跨学科包、重复署名、孤立记录、未知标签和数量不符的批次会被拒绝。按实际部署路径替换以下变量。
+
+```bash
+data=/path/to/微电子导师库
+python3 -m database.import_micro "$data"
+python3 -m database.import_micro "$data" --apply --login-path micro
+```
+
+第一条只做离线校验并输出批次摘要、分校人数、署名数、去重成果数、证据等级、方向分布、带日期的有效引用数及来源告警数。逐校与采集报告核对，关注未覆盖学校及领域分布变化。在隔离库验收后再向目标库执行第二条。数据库写入采用单事务，命令结束前核对九表行数。重复导入相同内容时跳过写入并再次对账。并发提交同一批次时唯一键保证不会产生两份数据，失败方可重试校验。
+
+每个快照内，`micro_publications` 仅保存去重作品键。采集器按作者选择论文版本，因此标题、年份、类型、链接、主题和署名证据保存在 `micro_faculty_publications`，同一导师的同一成果仅保留一次。原始记录保留供纠错。跨学科同名人员保持独立，`cs_comparison` 仅作为人工核验线索。
+
+### 开放与回退
+
+- 对账通过后，在原有 `V2_DISCIPLINES` 列表追加 `microelectronics`，例如 `cs,math,microelectronics`。重建 backend 与 ai。两个服务按采集日及同日批次序号倒序读取最近一次完整写入，补录旧日期不会覆盖较新数据。目录缓存最多 60 秒。目录变更后需重新匹配。
+- `MICRO_VECTOR_SYNC_ENABLED` 默认关闭。只有获准向供应商发送微电子研究证据与标题后才开启，并核对共享的 `VECTOR_SYNC_ENABLED` 和 `V2_EMBED_DAILY_DOCUMENTS`。开启后首轮可能产生费用。未生成向量时使用结构化评分或关键词降级。仅关闭同步不会撤销已有向量。
+- 回退时从学科列表移除该项，关闭微电子向量同步并重建两个服务。保留原有学科、历史批次及用户收藏。修订错误数据时提交完整修订包，使其日期不早于当前批次。完全相同的旧包重导不会切回旧版。若需恢复原数据，先在独立库恢复备份并核对，涉及撤下请求时一并清理对应向量与临时结果。
