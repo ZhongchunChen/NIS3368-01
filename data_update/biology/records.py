@@ -182,6 +182,19 @@ def publications(row, page):
     return list(result.values())
 
 
+def classify_role(title):
+    if not title:
+        return "unclassified"
+    primary = title.split(";")[0].lower()
+    if "emerit" in primary:
+        return "emeritus"
+    if "adjunct" in primary or primary.startswith("courtesy"):
+        return "affiliate_or_adjunct"
+    if "professor" in primary:
+        return "professorial_or_core"
+    return "unclassified"
+
+
 def enrich(row, page):
     cfg = SOURCES[row["school_key"]]
     source = row["official_profile"]
@@ -196,13 +209,7 @@ def enrich(row, page):
         extra = [clean(v) for v in title.split(";")[1:] if clean(v)]
         if extra:
             row["additional_roles"] = [{"value": v, "source": source} for v in extra]
-        primary = title.split(";")[0].lower()
-        if "emerit" in primary:
-            row["role_group"] = "emeritus"
-        elif "adjunct" in primary or primary.startswith("courtesy"):
-            row["role_group"] = "affiliate_or_adjunct"
-        elif "professor" in primary:
-            row["role_group"] = "professorial_or_core"
+        row["role_group"] = classify_role(title)
     for tag in page.select(".profile-research-areas a, .custm-pri-dpt-subgroup > div:not(.field-label)"):
         topic(row, tag.get("title") or txt(tag), source)
     for el in page.select(".field-hs-person-interests > div:not(.field-label), .profile-description"):

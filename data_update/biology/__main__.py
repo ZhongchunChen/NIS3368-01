@@ -232,7 +232,7 @@ def main():
     location.mkdir(parents=True, exist_ok=False)
     print("batch", location.name, flush=True)
     names = json.loads((ROOT / "school_sources.json").read_text(encoding="utf-8"))
-    manifest = {"schema": "biology-v3", "as_of": day, "limit_per_school": limit, "schools": []}
+    manifest = {"schema": "biology-v3", "discipline": "bio", "as_of": day, "limit_per_school": limit, "schools": []}
     if args.replay:
         manifest["replayed_from"] = args.replay.name
         manifest["as_of"] = json.loads((args.replay / "coverage.json").read_text(encoding="utf-8"))["as_of"]

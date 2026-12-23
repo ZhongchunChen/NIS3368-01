@@ -8,7 +8,7 @@ import random
 import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -18,7 +18,7 @@ from requests import RequestException
 from biology.__main__ import Reader, output_root, verify
 from biology.directory_index import RULES
 from biology.facets import FACETS, annotate
-from biology.records import laboratory, statement, topic
+from biology.records import classify_role, laboratory, statement, topic
 
 HOSTS = {
     "bcm": "www.bcm.edu",
@@ -73,43 +73,48 @@ def fetch(k, rows, folder):
         print("paused", k, flush=True)
         return
     readers = {}
-    for r in rows:
-        dest = folder / (r["directory_id"] + ".html")
-        if dest.exists():
-            continue
-        url = r["official_profile"]
-        host = urlsplit(url).netloc
-        try:
-            if host not in readers:
-                readers[host] = None
-                readers[host] = Reader(url)
-            if not readers[host]:
-                raise ValueError("robots unavailable")
+    try:
+        for r in rows:
+            dest = folder / (r["directory_id"] + ".html")
+            if dest.exists():
+                continue
+            url = r["official_profile"]
+            host = urlsplit(url).netloc
             try:
-                body = readers[host].get(
-                    url + "/"
-                    if k in ("vanderbilt", "rockefeller") and not url.endswith("/")
-                    else url
-                )
-            except ValueError as exc:
-                if (
-                    str(exc) not in ("HTTP 301", "HTTP 308")
-                    or url.endswith("/")
-                    or k in ("vanderbilt", "rockefeller")
-                ):
-                    raise
-                body = readers[host].get(url + "/")
-            tmp = dest.with_suffix(".tmp")
-            tmp.write_bytes(body)
-            tmp.replace(dest)
-        except (RequestException, ValueError) as ex:
-            with (folder / "errors.log").open("a", encoding="utf8") as f:
-                print(dest.stem, str(ex)[:160], file=f)
-            if str(ex) in ("HTTP 403", "HTTP 429"):
-                stop.write_text(str(ex), encoding="utf8")
-                break
-            if readers[host] is None:
-                break
+                if host not in readers:
+                    readers[host] = None
+                    readers[host] = Reader(url)
+                if not readers[host]:
+                    raise ValueError("robots unavailable")
+                try:
+                    body = readers[host].get(
+                        url + "/"
+                        if k in ("vanderbilt", "rockefeller") and not url.endswith("/")
+                        else url
+                    )
+                except ValueError as exc:
+                    if (
+                        str(exc) not in ("HTTP 301", "HTTP 308")
+                        or url.endswith("/")
+                        or k in ("vanderbilt", "rockefeller")
+                    ):
+                        raise
+                    body = readers[host].get(url + "/")
+                tmp = dest.with_suffix(".tmp")
+                tmp.write_bytes(body)
+                tmp.replace(dest)
+            except (RequestException, ValueError) as ex:
+                with (folder / "errors.log").open("a", encoding="utf8") as f:
+                    print(dest.stem, str(ex)[:160], file=f)
+                if str(ex) in ("HTTP 403", "HTTP 429"):
+                    stop.write_text(str(ex), encoding="utf8")
+                    break
+                if readers[host] is None:
+                    break
+    finally:
+        for reader in readers.values():
+            if reader:
+                reader.session.close()
     print(k, len(list(folder.glob("*.html"))), flush=True)
 
 
@@ -389,7 +394,7 @@ def publications(row, nodes):
             if pm
             else "doi:" + doi
             if doi
-            else "text:" + hashlib.sha256(c.encode()).hexdigest()[:24]
+            else "local:" + hashlib.sha256(c.encode()).hexdigest()[:24]
         )
         out[uid] = dict(
             faculty_id=row["id"],
@@ -472,7 +477,7 @@ def parse(r, file, names):
         department=cfg[0],
         country="US",
         title=title,
-        role_group="unclassified",
+        role_group=classify_role(title),
         scope_basis="official_directory_or_program",
         roster_sources=[source],
         profile_status="read",
@@ -632,6 +637,17 @@ def report(dest, stats):
             )
     (dest / "counts.json").write_text(
         json.dumps(dict(stats, TOTAL=total), indent=2), encoding="utf8"
+    )
+    manifest = {
+        "schema": "biology-v3",
+        "discipline": "bio",
+        "stage": dest.name,
+        "observed_on": datetime.now(timezone(timedelta(hours=8))).date().isoformat(),
+        "schools": sorted(stats),
+        "counts": dict(stats, TOTAL=total),
+    }
+    (dest / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf8"
     )
     print(dest, total, flush=True)
 

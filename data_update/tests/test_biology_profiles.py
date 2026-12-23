@@ -58,6 +58,7 @@ class ProfilesTest(TestCase):
             for _ in range(2):
                 fetch("uw", [row, row], Path(temp))
             reader.return_value.get.assert_called_once()
+            reader.return_value.session.close.assert_called_once()
 
     def test_publications(self):
         soup = BeautifulSoup(
@@ -120,6 +121,8 @@ class ProfilesTest(TestCase):
             self.assertFalse(removed.intersection(profile))
             checked_sample(d, ["uw"])
             self.assertTrue((d / "checked_sample/coverage.csv").exists())
+            manifest = json.loads((d / "checked_sample/manifest.json").read_text(encoding="utf8"))
+            self.assertEqual((manifest["schema"], manifest["discipline"], manifest["schools"]), ("biology-v3", "bio", ["uw"]))
 
     def test_harvard_adjacent_sections(self):
         s = BeautifulSoup(
@@ -147,3 +150,24 @@ class ProfilesTest(TestCase):
             ("Example paper title", "10.1000/test", 2022),
         )
         self.assertNotIn("Unrelated", paper["citation"])
+
+    def test_role_group_and_local_work_id(self):
+        with TemporaryDirectory() as temp:
+            d = Path(temp)
+            row = dict(
+                directory_id="a",
+                name="Alex Lee",
+                school_key="uw",
+                official_profile="https://biology.washington.edu/people/lee",
+                source="https://biology.washington.edu/people/faculty",
+                directory_tags=[],
+            )
+            (d / "a.html").write_text(
+                '<main><h1>Alex Lee</h1><div class="field-name-field-job-title">Associate Professor</div></main>'
+            )
+            evaluate("uw", [row], d, d / "full", {"uw": "University of Washington"})
+            profile = json.loads((d / "full/uw/faculty.jsonl").read_text(encoding="utf8"))
+            self.assertEqual(profile["role_group"], "professorial_or_core")
+        s = BeautifulSoup("<h5>Selected long paper title without external id (2023)</h5>", "lxml")
+        paper = publications(dict(id="a", publication_summary={}, school_key="yale", official_profile="https://example.edu"), s.select("h5"))[0]
+        self.assertTrue(paper["work_id"].startswith("local:"))
