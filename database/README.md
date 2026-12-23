@@ -161,3 +161,23 @@ python3 -m database.import_micro "$data" --apply --login-path micro
 - 对账通过后，在原有 `V2_DISCIPLINES` 列表追加 `microelectronics`，例如 `cs,math,microelectronics`。重建 backend 与 ai。两个服务按采集日及同日批次序号倒序读取最近一次完整写入，补录旧日期不会覆盖较新数据。目录缓存最多 60 秒。目录变更后需重新匹配。
 - `MICRO_VECTOR_SYNC_ENABLED` 默认关闭。只有获准向供应商发送微电子研究证据与标题后才开启，并核对共享的 `VECTOR_SYNC_ENABLED` 和 `V2_EMBED_DAILY_DOCUMENTS`。开启后首轮可能产生费用。未生成向量时使用结构化评分或关键词降级。仅关闭同步不会撤销已有向量。
 - 回退时从学科列表移除该项，关闭微电子向量同步并重建两个服务。保留原有学科、历史批次及用户收藏。修订错误数据时提交完整修订包，使其日期不早于当前批次。完全相同的旧包重导不会切回旧版。若需恢复原数据，先在独立库恢复备份并核对，涉及撤下请求时一并清理对应向量与临时结果。
+
+## 生物（Biology）
+
+生物数据使用独立隔离表，不写入 CS、数学或微电子表。由管理员在目标库执行 `database/bio_schema.sql` 与 `database/bio_roles.sql`，按最小权限分别授予 `jl_bio_import`、`jl_api`（不含 `dossier` 原文列）和 `jl_ai`（仅研究文本、分面与代表作标题）。
+
+### 校验与原子导入
+
+`database/import_bio.py` 支持单目录或多目录合并导入（例如同时传入 MIT/Stanford `coverage.json` 批次与 16 校 `full/manifest.json` 批次），按 `faculty_id` 全局去重并校验分面白名单、已核验招生公告与 `listed_count` 一致性，不入库 `admissions.review` 未核验文本。
+
+```bash
+python3 -m database.import_bio /path/to/mit_stanford_batch /path/to/profiles_full_batch
+python3 -m database.import_bio /path/to/mit_stanford_batch /path/to/profiles_full_batch --apply --login-path bio
+```
+
+第一条仅做离线校验并打印批次计数摘要；第二条在单 InnoDB 事务内原子写入 8 张 `bio_*` 表并在提交后逐表核对行数。重复导入相同内容自动跳过写入并复核。
+
+### 开放与回退
+
+- 默认保持关闭（`V2_DISCIPLINES=cs`、`BIO_VECTOR_SYNC_ENABLED=false`）。核验真实采集覆盖率、归属抽检与来源外传授权后，再向 `V2_DISCIPLINES` 追加 `bio`（必要时开启 `BIO_VECTOR_SYNC_ENABLED=true`）并重建 `backend` 与 `ai`。
+- 回退时从 `V2_DISCIPLINES` 移除 `bio` 并关闭 `BIO_VECTOR_SYNC_ENABLED`，重建服务即可，历史批次与其他学科不受影响。

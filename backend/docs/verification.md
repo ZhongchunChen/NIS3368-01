@@ -294,3 +294,16 @@ JL_TEST_URL=http://127.0.0.1:39676/ node frontend/micro-smoke.cjs
 ### 正式开放前
 
 核对真实导出中的逐校人数、标签覆盖、署名、来源告警和引用观测日期。对短标签、无引用、共著、预印本、跨校同名及同日修订逐项抽查。按[盲评流程](../evaluation/README.md)记录前十召回、NDCG、前五命中、解释准确率和分方向覆盖，评估衰减与预设权重。现场验证 HTTPS、代理、账号权限、外部数据授权、限额及回退。未完成以上核验时维持微电子关闭。
+
+## 生物集成核验
+
+按[生物数据库说明](../../database/README.md#生物biology)准备隔离实例后运行：
+
+```bash
+PYTHONPATH=data_update python3 -B -m unittest discover -s data_update/tests
+python3 -B -m unittest database.test_bio
+(cd backend && go test -race ./internal/discipline ./internal/recommendation ./internal/handler)
+(cd ai && ANONYMIZED_TELEMETRY=FALSE python -m pytest -q tests/test_retrieval.py tests/test_sync_vectors.py)
+```
+
+正式开启 `bio` 前，需完成 18 校真实采集、`database.import_bio` 离线对账、分面覆盖率与归属抽检，以及外部模型发送授权核准；未完成前维持 `V2_DISCIPLINES` 不含 `bio` 且 `BIO_VECTOR_SYNC_ENABLED=false`。

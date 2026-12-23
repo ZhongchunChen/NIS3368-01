@@ -61,7 +61,7 @@ jobs:
           python -m pip install -r ai/requirements.lock
           python -m pip check
           (cd ai && python -m pytest -q tests)
-          python -m unittest database.test_micro database.test_snapshot_merge database.test_releases backend.evaluation.test_blind
+          python -m unittest database.test_bio database.test_micro database.test_snapshot_merge database.test_releases backend.evaluation.test_blind
           node frontend/test.cjs
           node frontend/smoke.cjs
           npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund playwright-core@1.66.0

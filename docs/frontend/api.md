@@ -142,3 +142,9 @@ CS 列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾�
 - 均衡预设依次为语义 40、招生 10、活跃度 15、引用 5、院校偏好 5、方向 25。引用的 5 为预留值，当前界面与后端均置零，各平台的观测值单独展示。没有目标的招生、院校、方向项也停用。剩余权重按有效项归一化。
 - `microelectronics.activity.v1` 统计近五年内可归属的已发表成果。命中任一偏好方向的论文只计一次，无偏好时统计所有带领域标签的论文。以距采集年 d 年的成果权重 0.85 的 d 次方累加。没有可核验发表记录时为未知。学科内按同样的方向条件计算 log1p 后的 P95，少于 30 个观测或分母为零时剔除该项。
 - 行对象 `microelectronics` 含 `topics`、`tier` 和 `sources`。短标签展示“待复核”，暂不施加未经评测的分数折扣。收藏用完整任职 ID，微电子从我的收藏调用 `/api/v2/drafts` 生成模板草稿，不消耗模型额度。混合学科只比较语义与院校偏好。
+
+## 生物
+
+- 学科代码为 `bio`（默认不开放，需在 `V2_DISCIPLINES` 显式启用）。`GET /api/v2/disciplines` 返回可用分面字典 `bioFacets`（`subfields`、`model_organisms`、`biological_systems`、`research_methods`、`disease_focus`），并声明 `hasSchoolRank: false`、`hasComparableCitations: false`、`hasPublicationActivity: false`。
+- `GET /api/v2/advisors?discipline=bio` 支持 `field`（子领域）与 `organism`、`system`、`method`、`disease` 白名单硬筛选；禁用 `rank`、`citations`、`publications` 排序。行对象 `bio` 含 `department`、`roleGroup`、`labUrl`、`facets`、`sources` 与 `paperScope: "profile_selection"`；论文仅展示主页代表作，`advisor.publications` 与 `advisor.citations` 保持 `null`。
+- `POST /api/v2/matches` 暴露四项指标 `semantic`、`admission`、`school`、`bioFacet`（`bio.facets.v1`，计算 `preferences.bio` 命中比例；`citations` 与 `activity` 暂不参与排名），支持 `filters.bio` 硬条件与 `preferences.bio` 软偏好分离。未填招生或生物偏好时自动停用并等比缩放剩余权重；跨学科混合仅比较 `semantic` 与 `school`。
