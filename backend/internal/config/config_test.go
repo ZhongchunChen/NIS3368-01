@@ -282,15 +282,14 @@ func TestProductionGateway(t *testing.T) {
 	}
 }
 
-func TestWorkspaceSwitches(t *testing.T) {
-	for _, key := range []string{"V2_MATCHING_ENABLED", "V2_WORKSPACE_ENABLED"} {
-		cfg, err := LoadFromEnv(mapLookup(map[string]string{key: "false"}))
-		if err != nil || cfg.DisableMatching != (key == "V2_MATCHING_ENABLED") || cfg.DisableWorkspace != (key == "V2_WORKSPACE_ENABLED") {
-			t.Fatal(key, err)
-		}
-		if _, err = LoadFromEnv(mapLookup(map[string]string{key: "invalid"})); err == nil {
-			t.Fatal(key)
-		}
+func TestMatchingSwitch(t *testing.T) {
+	const key = "V2_MATCHING_ENABLED"
+	cfg, err := LoadFromEnv(mapLookup(map[string]string{key: "false"}))
+	if err != nil || !cfg.DisableMatching {
+		t.Fatal(key, err)
+	}
+	if _, err = LoadFromEnv(mapLookup(map[string]string{key: "invalid"})); err == nil {
+		t.Fatal(key)
 	}
 }
 

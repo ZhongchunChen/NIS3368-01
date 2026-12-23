@@ -6,6 +6,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const demoCatalog = require("./catalog.cjs");
 
+const previewDirectory = require("./preview.js");
 const api = "/api/v1";
 const academicFields = ["大语言模型", "自然语言处理", "多模态", "人工智能"];
 const pageSize = 30;
@@ -253,6 +254,10 @@ function createDraft(catalog, record) {
 function createHandler({ port = 4173, generationLimit = 25, now = Date.now, snapshot = null } = {}) {
   const catalog = snapshot?.advisors ?? demoCatalog;
   const schema = makeSchema(catalog, snapshot);
+  const preview = previewDirectory(catalog.map(a => ({
+    ...publicAdvisor(a), languages: a.languages, tags: a.tags,
+    recent: a.recent, recentPublications: a.recentPublications
+  })), schema.snapshotDate);
   const headers = snapshot ? { ...securityHeaders,
     "Content-Security-Policy": securityHeaders["Content-Security-Policy"].replace("img-src 'self'", "img-src 'self' https:")
   } : securityHeaders;
@@ -274,6 +279,14 @@ function createHandler({ port = 4173, generationLimit = 25, now = Date.now, snap
       }
       const advisorId = /^\/api\/v1\/advisors\/([a-z0-9_-]{1,64})$/.exec(url.pathname)?.[1];
       const getRoutes = new Map([
+        ["/api/v2/disciplines", () => preview.catalog],
+        ["/api/v2/usage", () => preview.usage],
+        ["/api/v2/advisors", () => {
+          const params = paramsFor(url, ["q", "school", "field", "period", "sort", "order", "discipline", "page", "id"]);
+          const page = params.get("page") || "1";
+          if (!/^[1-9]\d{0,3}$/.test(page)) throw new RequestError(400, "invalid_parameter", "分页参数无效。");
+          return preview.browse({ ...Object.fromEntries(params), id: params.getAll("id"), page: Number(page) });
+        }],
         [`${api}/health`, () => ({ status: "ok", mode: schema.dataset, snapshotDate: schema.snapshotDate })],
         [`${api}/filters`, () => schema],
         [`${api}/advisors`, () => advisorList(catalog, schema, url)],

@@ -104,3 +104,74 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     await browser.close();
   }
 });
+
+test("离线演示与本地联调共用双导航，套磁信只能从收藏起草", async () => {
+  const { createServer } = require("node:http");
+  const { once } = require("node:events");
+  const { pathToFileURL } = require("node:url");
+  const { createHandler } = require("./server.cjs");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  let handler;
+  const server = createServer((req, res) => handler(req, res));
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address();
+    handler = createHandler({ port });
+    for (const url of [pathToFileURL(join(__dirname, "demo.html")).href, "http://127.0.0.1:" + port]) {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.on("dialog", dialog => dialog.accept());
+      page.setDefaultTimeout(4000);
+      await page.goto(url);
+      await page.locator(".advisor-row").first().waitFor();
+      assert.deepEqual(await page.locator("#navigation a").allTextContents(), ["导师信息", "我的收藏"]);
+      await page.locator(".name-button").first().click();
+      assert.equal(await page.locator('[data-action="write"]').count(), 0);
+      await page.locator('.drawer [data-action="save"]').click();
+      await page.locator('[data-action="close-panel"]').click();
+      await page.locator('a[href="#saved"]').click();
+      await page.locator("[data-pick]").check();
+      await page.locator("#v2-experience").fill("A < B & C > D");
+      await page.locator('[data-do="generate"]').click();
+      await page.locator('[data-do="edit"]').click();
+      assert.match(await page.locator("#draft-body").inputValue(), /A < B & C > D/);
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await browser.close();
+  }
+});
+
+test("空目录可重试，重试后按旧链接打开收藏且不请求旧页面接口", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    const paths = [];
+    let attempts = 0;
+    await page.route("**/*", route => {
+      const path = new URL(route.request().url()).pathname;
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+        return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
+      paths.push(path);
+      if (path === "/api/v2/disciplines") return route.fulfill({ json: { data: {
+        items: ++attempts === 1 ? [] : [{ id: "cs", schools: {}, fields: [], presets: { balanced: [55,15,10,10,10] } }]
+      } } });
+      if (path === "/api/v2/usage") return route.fulfill({ json: { data: { remaining: 3, limit: 3 } } });
+      return route.abort();
+    });
+    await page.goto("http://127.0.0.1/#draft");
+    await page.getByRole("alert").waitFor();
+    await page.getByRole("button", { name: "重试" }).click();
+    await page.locator('a[href="#saved"][aria-current="page"]').waitFor();
+    assert.equal(attempts, 2);
+    assert.ok(!paths.some(path => path.startsWith("/api/v1/")));
+  } finally {
+    await browser.close();
+  }
+});

@@ -1,6 +1,6 @@
 "use strict";
 
-// Mounted when the gateway exposes a snapshot catalog.
+// Shared directory, personalized search, favorites and draft queue.
 window.createWorkspace = function createWorkspace(ui) {
   const {
     catalog,
@@ -33,7 +33,7 @@ window.createWorkspace = function createWorkspace(ui) {
     field: "",
     requiredTopics: [], topics: [],
     period: "all",
-    sort: catalog.items[0].id === "cs" ? "rank" : "name",
+    sort: catalog.items[0].id === "cs" && catalog.items[0].hasSchoolRank !== false ? "rank" : "name",
     order: "asc",
     discipline: [catalog.items[0].id],
     ai: false,
@@ -443,7 +443,7 @@ window.createWorkspace = function createWorkspace(ui) {
             ["publications", "论文数"],
             ["citations", "引用量"],
           ];
-    const quota = usage
+    const quota = usage?.preview ? "本地预览 · 仅使用模板起草" : usage
       ? `${esc(usage.ipMasked)} · ${usage.quotaScope === "ip" ? "访客" : "个人"}剩余 ${usage.remaining}/${usage.limit} 次 · ${esc(usage.resetAt?.slice(0, 10))} 重置`
       : "用量未知";
     const mode = { keywords: "关键词降级 · 免费", structured: "结构化评分 · 免费", semantic: "语义匹配" }[
@@ -497,7 +497,6 @@ window.createWorkspace = function createWorkspace(ui) {
             subject: data.subject,
             body: data.body,
             version: draft.version + 1,
-            experience: text,
             status: data.mode === "ai-template" ? "AI 草稿" : "模板草稿",
           });
           selected.delete(id);

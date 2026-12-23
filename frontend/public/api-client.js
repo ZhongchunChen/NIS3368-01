@@ -114,13 +114,6 @@
     browse: (params, signal) => request("/advisors", { params, signal, v2: true }),
     personalize: (body, signal) => request("/matches", { body, signal, v2: true, requestKey: globalThis.crypto?.randomUUID?.(), timeoutMs: 35000 }),
     reorder: (body, signal) => request("/matches/reorder", { body, signal, v2: true }),
-    filters: () => request("/filters"),
-    advisors: ({ query, school, college, majors, sort, page, ids }) => request("/advisors", { params: { q: query, school, college, major: majors, sort, page, id: ids } }),
-    advisor: id => request("/advisors/" + encodeURIComponent(id)),
-    rankings: ({ field, region, period, sort, ascending, page }) => request("/rankings", {
-      params: { field, region, period, sort, order: ascending === false ? "desc" : "asc", page }
-    }),
-    match: ({ direction, summary }) => request("/matches", { body: { direction, summary }, timeoutMs: aiTimeoutMs }),
     releaseDraft: ({ appointmentId, releaseId, experience, variant }) => request("/drafts", { v2: true, body: { appointmentId, releaseId, experience, variant } }),
     draft: ({ advisorId, experience, variant, releaseId }) => request("/drafts", { releaseId, body: { advisorId, experience, variant }, timeoutMs: aiTimeoutMs }),
     register: async ({ email, password, nickname }) => {
