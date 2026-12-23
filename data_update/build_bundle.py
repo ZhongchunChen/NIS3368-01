@@ -22,6 +22,8 @@ def build(*, code_only=False):
             "requirements.txt",
             "initial-audit.json.gz",
             "school_sources.json",
+            "microelectronics_sources.json",
+            "microelectronics.html",
             "search_template.html",
             "bundle_entrypoint.py",
             "build_bundle.py",

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>微电子 · 导师检索</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f7;color:#142c37;font:14px/1.6 system-ui,"PingFang SC",sans-serif}header{background:#0b313b;color:#fafffd;position:relative;overflow:hidden}header svg{position:absolute;right:2%;top:-65px;height:340px;opacity:.35;pointer-events:none}main,.inner{max-width:1250px;margin:auto;padding:26px 34px;position:relative}
+.kicker,.mini{letter-spacing:1.6px;font:600 12px/1.6 ui-monospace,monospace;color:#91dccf}h1{font-size:32px;letter-spacing:1px;margin:7px 0 11px}header p{color:#c8e2e2;margin:0;font-size:14px}.summary{display:flex;flex-wrap:wrap;gap:6px 28px;margin:17px 0 0;font-size:13px;color:#c7dedf}.summary b{font-size:22px;color:#fff;margin-right:5px;font-variant-numeric:tabular-nums}main{display:grid;grid-template-columns:233px 1fr;gap:25px}aside{align-self:start;position:sticky;top:14px}.box,article{background:#fff;border:1px solid #dae3e6;border-radius:13px;padding:17px}.box{margin-bottom:13px}label{display:block;color:#415966;font-size:13px;font-weight:600;margin:11px 0 5px}label:first-child{margin-top:0}input,select,button{font:inherit;color:inherit;background:white;border:1px solid #cedade;padding:9px 10px;border-radius:7px;width:100%;min-width:0}button,select,summary{cursor:pointer}button:hover,button.on{background:#104d54;border-color:#104d54;color:white}button{transition:background-color .15s}button:disabled{opacity:.4;pointer-events:none}input:focus,select:focus,button:focus-visible{outline:2px solid #329285;outline-offset:1px}#clear{margin-top:18px}.mini{color:#33766e;letter-spacing:.6px}.muted,aside details{color:#5d717b;font-size:13px}details p{margin:9px 1px}summary{color:#24655e;font-weight:600}
+.tabs{display:flex;gap:6px;margin:0 0 14px}.tabs button{width:auto;font-weight:600;padding:9px 15px}.tabs #count{margin-left:auto;align-self:center;font-size:14px}#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start;margin:13px 0}article{padding:19px 20px;overflow-wrap:anywhere}article .top{display:flex;justify-content:space-between;align-items:center;gap:8px}.school{font-size:13px;font-weight:650;color:#216b66}h2{font-size:21px;line-height:1.25;margin:9px 0 5px;letter-spacing:-.35px}a{color:#12645f;text-underline-offset:3px;text-decoration-color:#97bdb9}a:hover{text-decoration-color:#12645f}.tag,.tier{display:inline-block;background:#ecf3f6;color:#375765;font-size:12px;padding:3px 8px;border-radius:5px}.tier.both{background:#d3f3e7;color:#056350}.tier.papers,.tier.label,.tier.review{background:#fff0da;color:#8c560c}.tags,.links{display:flex;flex-wrap:wrap;gap:6px;margin:13px 0}.tag{background:#edf7f4;color:#17645f}.links{gap:5px 14px;margin-bottom:0;font-size:13px}.metric{display:flex;gap:7px 17px;flex-wrap:wrap;border-top:1px solid #edf0f0;padding:11px 0;font-size:13px;color:#506571}.metric b{font-weight:660;color:#182e39}.snippet{border-left:3px solid #8ec5ba;padding-left:11px;margin:4px 0 10px;color:#415761;font-size:13px;line-height:1.65}.excerpt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.evidence{font-size:13px}.evidence div{margin:10px 0}.evidence small{color:#627a84}.note{padding:10px 14px;background:#e4efef;color:#365862;border-radius:7px;font-size:13px}.paper{padding-bottom:6px;border-bottom:1px solid #edf2f2}#pager{display:flex;align-items:center;justify-content:center;gap:20px}#pager button{width:100px}#cards>p{grid-column:1/-1}.evidence .box{padding:11px;background:#f6faf9}.evidence .box p{margin:6px 0}.evidence .box a{overflow-wrap:anywhere}footer{font-size:12px;color:#61727c;padding:20px 0}section{min-width:0}
+@media(max-width:1020px){#cards{grid-template-columns:1fr}main{grid-template-columns:211px 1fr;gap:16px}}@media(max-width:720px){main{display:block;padding:15px}.inner{padding:20px}header svg{opacity:.15}h1{font-size:26px}.summary{gap:3px 18px}.summary b{font-size:19px}aside{position:static}.box{padding:13px}.tabs button{padding:8px}.tabs #count{font-size:12px}.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.filters label{margin:0}.filters select,.filters input{margin-top:4px;font-size:14px;font-weight:400}.full{grid-column:1/-1}#clear{margin:0;align-self:end}article{padding:16px}}
+</style></head>
+<body>
+<header><svg aria-hidden="true" viewBox="0 0 490 340" fill="none" stroke="#73d4c4" stroke-width="1.4"><defs><g id="pins"><path d="M-55 -65v-26l-38 -38v-58M-35 -65v-46l-35 -35v-41M-15 -65v-90M5 -65v-67l40 -40v-33M25 -65v-39l64 -64v-42M45 -65v-18l67 -67h60"/><circle cx="-15" cy="-157" r="4"/><circle cx="174" cy="-150" r="4"/></g></defs><g transform="translate(281 176) rotate(21)"><rect x="-65" y="-65" width="130" height="130" rx="7"/><rect x="-52" y="-52" width="104" height="104" rx="3"/><path d="M-43 -43h54v39h-54zM19 -43h24V42H19zM-43 4h24v38h-24zM-11 4h22v38h-22z"/><use href="#pins"/><use href="#pins" transform="rotate(90)"/><use href="#pins" transform="rotate(180)"/><use href="#pins" transform="rotate(270)"/></g></svg>
+<div class="inner"><div class="kicker" id="stamp"></div><h1>微电子导师检索</h1><p>按研究方向筛选，回到院系名录、教师页面和论文核对。</p><div id="stats" class="summary"></div></div></header>
+<main><aside>
+<div class="box filters">
+<label class="full">关键词<input type="search" id="query" placeholder="姓名、论文、研究原文"></label>
+<label>研究方向<select id="track"></select></label><label>学校<select id="school"></select></label>
+<label>证据类型<select id="level"></select></label><label>岗位类别<select id="role"></select></label>
+<label id="csLabel">CS 名单对照<select id="cs"></select></label>
+<label>资料可用性<select id="has"></select></label><button id="clear">重置筛选</button></div>
+<details class="box"><summary>如何读这份名单</summary><div id="scope"></div>
+<p>先查在职证据，再读学校专题名录、档案或个人与课题组页面。只有宽泛研究方向或单篇论文的，放入待核。</p>
+<p>“页面与论文同向”要求至少一个细分方向重合。“页面明确”允许论文缺失或方向不完全重合。“短标签待复核”指所有命中片段都是不超过七个词的简短标签，且缺少同向多篇论文支持，建议先排除这组。“多篇论文支持”要求同方向出现至少两个不同题名，其中至少一篇标记为正式发表。</p>
+<p>论文数按导师去重统计，方向命中只看题名。引用按 OpenAlex、Google Scholar、Semantic Scholar 各自的作者总量展示，不叠加。空白代表未核实。照片仅检查可用性。实验室为校方链接并有课题组标题的页面，可能由多位教师共享。</p>
+<p>同校未匹配可能受姓名变体和学校调动影响。岗位类别和研究方向供筛选使用，是否实际招生需另查。</p></details>
+</aside><section>
+<div class="tabs"><button id="mainTab" class="on"></button><button id="reviewTab"></button><span id="count" aria-live="polite"></span></div>
+<div id="notice" class="note"></div><div id="cards"></div>
+<div id="pager"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div>
+<footer id="foot"></footer>
+</section></main>
+<script id="database" type="application/json">__FACULTY_DATA__</script>
+<script>
+const $=id=>document.getElementById(id),{info:s,rows}=JSON.parse($('database').textContent);
+const esc=x=>String(x??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const a=(url,t)=>/^https?:\/\//i.test(url||'')?'<a rel="noopener noreferrer" target="_blank" href="'+esc(url)+'">'+esc(t)+'</a>':esc(t);
+const options=(id,start,pairs)=>$(id).replaceChildren(...[['',start],...pairs].map(([v,t])=>new Option(t,v)));
+let review=false,page=1;const size=16,year=+s.day.slice(0,4);
+$('stamp').textContent='EE / ECE    ·    '+s.day;
+$('stats').innerHTML=[[Object.keys(s.schools).length,'所学校'],[s.count,'位候选'],[s.fields.direct_topic,'位有页面依据'],[s.fields.home_or_lab,'位有主页或实验室'],[s.fields.publications,'位有论文']].map(([n,t])=>'<span><b>'+n+'</b>'+t+'</span>').join('');
+$('scope').textContent='名录条目（含跨院系重列） '+s.cards+' 条，任职初筛通过 '+s.current+' 位。专题名录学校为 '+(Object.values(s.schools).filter(x=>x.area_only).map(x=>x.school).join('、')||'无')+'。';
+$('foot').textContent=s.profiles_only?'本次仅采集页面，未查询论文及引用。':'论文窗口为 '+(year-4)+'–'+year+' 年，数据取自 DBLP、OpenAlex 和教师网站。多方向可重叠。';
+$('mainTab').textContent='入选 '+s.count;$('reviewTab').textContent='待核 '+s.review;
+options('school','全部学校',Object.entries(s.schools).map(([k,v])=>[k,v.school]));
+options('role','全部岗位',[...new Set(rows.map(x=>x.role))].map(x=>[x,x]));
+options('cs','全部记录',[['new','同校未匹配'],['seen','同校可能重合']]);if(!s.cs_rows)$('csLabel').style.display='none';
+options('has','全部资料',[['home','个人主页'],['labs','实验室入口'],['labpaper','实验室论文页'],['members','实验室成员页'],['positions','实验室加入说明'],['pi','实验室内有教师姓名依据'],['paper','有方向相关论文'],['zero','未取到论文'],['cite','有作者引用'],['openalex','有 OpenAlex 读数'],['gs','有 Google Scholar 读数'],['s2','有 Semantic Scholar 读数'],['missing','引用待核']]);
+function menu(){
+ $('mainTab').classList.toggle('on',!review);$('reviewTab').classList.toggle('on',review);
+ options('level','全部证据',review?[['lead','有论文线索'],['broad','仅页面线索']]:[['filtered','排除短标签'],...Object.entries(s.tiers).slice(0,4)]);
+ options('track',review?'全部交叉方向':'全部方向',review?[...new Set(rows.filter(r=>r.tier==='review').flatMap(r=>r.related))].sort().map(x=>[x,x]):Object.entries(s.labels).map(([t,n])=>[t,n+' ('+(s.tracks[t]||0)+')']));
+ $('notice').textContent=review?'此处保留交叉方向、零散论文或任职待核的记录，未计入入选名单。':'先列页面与论文同向的教师。可在证据类型中排除短标签。研究方向可重叠，招生状态需另查。';
+ if(s.source_warnings.length)$('notice').textContent+=' 有 '+s.source_warnings.length+' 个名录入口需核查，详见覆盖率文件。';
+}
+function card(r){
+ const tag=$('track').value,quotes=[...r.proof],papers=[...r.papers];
+ if(tag&&!review){quotes.sort((a,b)=>b[2].includes(tag)-a[2].includes(tag));papers.sort((a,b)=>b[3].includes(tag)-a[3].includes(tag))}
+ const top=quotes.find(q=>q[2].length&&(!tag||q[2].includes(tag)))||papers[0]||quotes[0];
+ let snippet=top?(typeof top[0]==='number'?'论文 · '+esc(top[1]):'页面 · '+esc(top[0])):'';
+ const links=[[r.roster,'任职出处'],[r.profile,r.named?'教师页面':'名录链接'],[r.home,'个人主页'],...r.labs.map((l,i)=>[l.url,'实验室'+(i?i+1:'')]),[r.photo,'照片']].filter(([u],i,ls)=>u&&ls.findIndex(t=>t[0]===u)===i).map(([u,t])=>a(u,t)).join('');
+ const citations=Object.entries(r.readings).map(([key,q])=>'<span>'+esc(key)+' <b>'+a(q.url,q.value.toLocaleString())+'</b></span>').join('')||'<span>引用待核</span>';
+ const labs=r.labs.map(l=>'<div class="box"><b>'+a(l.url,l.title)+'</b> · '+a(l.source,'学校或教师链接')+'<br>'+(l.pages||[]).filter(v=>v.section!=='home').map(v=>a(v.url,({pi:'负责人',people:'成员',research:'研究',publications:'论文',join:'加入说明'})[v.section])).join('　')+(l.investigator?'<p>姓名依据　'+a(l.investigator.source,l.investigator.quote)+'</p>':'<p>未独立确认负责人</p>')+(l.pages||[]).flatMap(v=>v.guidance||[]).slice(0,1).map(t=>'<p>页面节选 · 请核对年份和名额<br>'+esc(t)+'</p>').join('')+'</div>').join('');
+ const tags=(review?r.related:r.tags.map(t=>s.labels[t])).map(x=>'<span class="tag">'+esc(x)+'</span>').join('');
+ return '<article><div class="top"><span class="school">'+esc(r.school)+'</span><span class="tier '+r.tier+'">'+esc(s.tiers[r.tier])+'</span></div><h2>'+esc(r.name)+'</h2><div class="muted">'+esc(r.title)+'</div><div class="tags">'+tags+'</div><div class="metric"><span>论文 <b>'+(s.profiles_only?'—':r.total)+'</b></span><span>方向命中 <b>'+(s.profiles_only?'—':papers.length)+'</b></span>'+citations+'</div><div class="snippet excerpt">'+snippet+'</div><details class="evidence"><summary>查看方向依据、实验室与论文</summary><div class="muted">'+esc(r.role)+(s.cs_rows?' · '+esc(s.comparison[r.match]):'')+' · '+esc(r.groups.join(' / '))+'</div>'+labs+quotes.map(q=>'<div>'+a(q[1],q[2].length?'方向原文':'背景线索')+'　'+esc(q[0])+'</div>').join('')+papers.map(w=>'<div class="paper"><small>'+esc(w[0])+' · '+({published:'已发表',preprint:'预印本'}[w[4]]||'类型待核')+'</small><br>'+a(w[2],w[1])+'</div>').join('')+'</details><div class="links">'+links+'</div></article>';
+}
+const searchable=new Map(rows.map(r=>[r.id,[r.name,r.title,r.school,...r.groups,...r.tags.map(t=>s.labels[t]),...r.related,...r.proof.map(q=>q[0]),...r.papers.map(w=>w[1]),...r.labs.map(l=>l.title)].join(' ').toLowerCase()]));
+function render(){
+ const [q,t,k,l,b,c,h]=['query','track','school','level','role','cs','has'].map(id=>$(id).value.trim());
+ const result=rows.filter(r=>review===(r.tier==='review')&&(!k||r.k===k)&&(!t||(review?r.related:r.tags).includes(t))&&(!b||r.role===b)&&(!c||(c==='new')===(r.match==='unmatched'))&&(!l||(review?(l==='lead')===(r.papers.length>0):(l==='filtered'?r.tier!=='label':r.tier===l)))&&(!h||({home:r.home,labs:r.labs.length,paper:r.papers.length,zero:!r.total,cite:Object.keys(r.readings).length,missing:!Object.keys(r.readings).length,pi:r.has_pi_evidence,labpaper:r.sections.includes('publications'),members:r.sections.includes('people'),positions:r.sections.includes('join'),openalex:r.readings.OpenAlex,gs:r.readings['Google Scholar'],s2:r.readings['Semantic Scholar']})[h])&&(!q||q.toLowerCase().split(/\s+/).every(w=>searchable.get(r.id).includes(w))));
+ const pages=Math.max(1,Math.ceil(result.length/size));page=Math.max(1,Math.min(page,pages));
+ $('count').textContent=result.length+' 位符合';$('page').textContent=page+' / '+pages;$('prev').disabled=page===1;$('next').disabled=page===pages;
+ $('cards').innerHTML=result.slice((page-1)*size,page*size).map(card).join('')||'<p class="box">没有符合当前条件的记录。可更换关键词或重置筛选。</p>';
+}
+function reset(){for(let x of document.querySelectorAll('select,input'))x.value='';page=1;render()}
+for(let x of document.querySelectorAll('select,input'))x.addEventListener('input',()=>{page=1;render()});
+$('mainTab').onclick=()=>{review=false;menu();reset()};$('reviewTab').onclick=()=>{review=true;menu();reset()};$('clear').onclick=reset;
+for(let id of ['prev','next'])$(id).onclick=()=>{page+=id==='prev'?-1:1;render();$('mainTab').scrollIntoView({block:'start'})};
+menu();render();
+</script></body></html>

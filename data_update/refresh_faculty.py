@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh, verify or schedule the 30-school faculty dataset."""
+"""Refresh, verify or schedule CS data, or collect an independent EE/ECE cohort."""
 
 import argparse
 import json
@@ -20,6 +20,11 @@ def main():
         "--config", type=Path, default=CODE / "settings.json", help="Path to the JSON configuration file"
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
+    micro = sub.add_parser("microelectronics", help="Collect EE/ECE faculty into a new, separate directory")
+    micro.add_argument("--output", type=Path, required=True, help="A new directory for this collection")
+    micro.add_argument("--sources", type=Path, default=CODE / "microelectronics_sources.json")
+    micro.add_argument("--compare-cs", type=Path, help="Extracted CS release for read-only overlap checks")
+    micro.add_argument("--profiles-only", action="store_true", help="Skip bibliographies and citations")
     refresh = sub.add_parser("run", help="Verify sources and publish a new release now")
     refresh.add_argument(
         "--fresh",
@@ -40,7 +45,11 @@ def main():
     args = parser.parse_args()
     config = args.config.expanduser().resolve()
     s = settings(config)
-    if args.cmd == "run":
+    if args.cmd == "microelectronics":
+        from cs30.discipline import run as collect_microelectronics
+
+        result = collect_microelectronics(s, args.output, args.sources, args.compare_cs, args.profiles_only)
+    elif args.cmd == "run":
         result = run(isolated(s) if args.fresh else s)
     elif args.cmd == "verify":
         version = args.version or s["history_dir"] / "latest"

@@ -1,0 +1,599 @@
+{
+  "mit": {
+    "urls": [
+      "https://www.eecs.mit.edu/role/faculty-ee/"
+    ],
+    "card": ".people-entry",
+    "name": "h5 a",
+    "title": "h5 + p",
+    "topics": ".people-research a",
+    "programs": [
+      {
+        "url": "https://dmse.mit.edu/people/faculty/",
+        "unit": "Materials Science",
+        "card": ".faculty-teaser",
+        "name": ".faculty-teaser__name",
+        "title": ".faculty-teaser__title",
+        "profile": "a"
+      },
+      {
+        "url": "https://www.mtl.mit.edu/people/core-faculty",
+        "unit": "Microsystems Technology Laboratories",
+        "card": ".teaser--profile",
+        "name": "h2 a",
+        "title": ".field--name-field-profile-title"
+      }
+    ]
+  },
+  "stanford": {
+    "urls": [
+      "https://ee.stanford.edu/people/faculty"
+    ],
+    "card": ".orglist__row",
+    "name": "h3 a",
+    "title": ".orglist__person-title",
+    "topics": ".orglist__area-link",
+    "next": ".pager__item--next a[href],a[rel=next]",
+    "programs": [
+      {
+        "url": "https://appliedphysics.stanford.edu/people/faculty",
+        "unit": "Applied Physics",
+        "card": ".hb-card",
+        "name": "h3 a",
+        "title": ".hb-subtitle",
+        "topics": ".views-field-field-hs-person-research-areas a"
+      },
+      {
+        "url": "https://mse.stanford.edu/people/faculty",
+        "unit": "Materials Science",
+        "card": ".su-card",
+        "name": ".su-card__link a",
+        "title": ".su-card__contents",
+        "trim_name": true
+      }
+    ]
+  },
+  "illinois": {
+    "urls": [
+      "https://ece.illinois.edu/about/directory/faculty"
+    ],
+    "card": ".item.person",
+    "name": ".name a",
+    "title": ".details .title",
+    "groups": [
+      {
+        "url": "https://ece.illinois.edu/research/areas/circuits",
+        "label": "Circuits",
+        "selector": "main a[href*=\"/about/faculty/\"]"
+      },
+      {
+        "url": "https://ece.illinois.edu/research/areas/microelectronics",
+        "label": "Microelectronics and photonics",
+        "selector": "main a[href*=\"/about/faculty/\"]"
+      }
+    ],
+    "programs": [
+      {
+        "url": "https://matse.illinois.edu/people/faculty",
+        "unit": "Materials Science",
+        "card": ".item.person",
+        "name": ".name a",
+        "title": ".title"
+      }
+    ]
+  },
+  "gatech": {
+    "urls": [
+      "https://ece.gatech.edu/directory/faculty"
+    ],
+    "card": ".directory-person",
+    "name": ".field--name-field-person-name",
+    "title": ".field--name-field-person-official-job-title .field__item",
+    "profile": "a.directory-person-wrapper-link",
+    "next": ".pager__item--next a[href],a[rel=next]",
+    "groups": [
+      {
+        "url": "https://ece.gatech.edu/directory/tig/nano",
+        "label": "Nanotechnology",
+        "selector": ".field--name-field-person-name"
+      },
+      {
+        "url": "https://ece.gatech.edu/directory/tig/vlsi",
+        "label": "VLSI Systems and Digital Design",
+        "selector": ".field--name-field-person-name"
+      }
+    ]
+  },
+  "purdue": {
+    "urls": [
+      "https://engineering.purdue.edu/ECE/People/Faculty"
+    ],
+    "card": ".people-list .list-info",
+    "name": ".list-name > a",
+    "title": ".short-title",
+    "groups": [
+      {
+        "url": "https://engineering.purdue.edu/ECE/People/Faculty/Areas?area_id=2592",
+        "label": "Microelectronics and Nanotechnology",
+        "selector": ".list-name a"
+      },
+      {
+        "url": "https://engineering.purdue.edu/ECE/People/Faculty/Areas?area_id=2593",
+        "label": "VLSI and Circuit Design",
+        "selector": ".list-name a"
+      }
+    ]
+  },
+  "utexas": {
+    "urls": [
+      "https://www.ece.utexas.edu/people/faculty"
+    ],
+    "card": ".facentry",
+    "name": "h4 a",
+    "title": "p.facpos",
+    "programs": [
+      {
+        "url": "https://www.mrc.utexas.edu/people/faculty",
+        "unit": "Microelectronics Research Center",
+        "card": "article.utprof-profile",
+        "name": ".utprof-profile-listing__title a",
+        "title": ".utprof-profile-listing__designation"
+      }
+    ]
+  },
+  "uw": {
+    "urls": [
+      "https://www.ece.uw.edu/people/faculty/"
+    ],
+    "card": ".stafftemplate--entry",
+    "name": ".stafftemplate--name a",
+    "title": ".stafftemplate--title",
+    "topics": ".stafftemplate--interests",
+    "additional_domains": [
+      "uw.edu"
+    ]
+  },
+  "ucsd": {
+    "urls": [
+      "https://www.ece.ucsd.edu/people/faculty"
+    ],
+    "card": ".faculty-member",
+    "name": "h2 a",
+    "title": ".col-sm-8 p",
+    "groups": [
+      {
+        "url": "https://ece.ucsd.edu/faculty-research/ece-research-areas/electronic-circuits-systems-impacted",
+        "label": "Electronic Circuits & Systems (Impacted)",
+        "selector": ".research-area-fac h3"
+      },
+      {
+        "url": "https://ece.ucsd.edu/faculty-research/ece-research-areas/applied-physics-electronic-devices-materials",
+        "label": "Applied Physics - Electronic Devices & Materials",
+        "selector": ".research-area-fac h3"
+      }
+    ]
+  },
+  "princeton": {
+    "urls": [
+      "https://engineering.princeton.edu/departments/electrical-computer-engineering"
+    ],
+    "card": "article.faculty-card",
+    "name": "h3",
+    "title": null,
+    "topics": null,
+    "profile_title": "main h3",
+    "profile": "a.card__link"
+  },
+  "ucla": {
+    "urls": [
+      "https://www.ee.ucla.edu/albertl-faculty/"
+    ],
+    "card": "tr",
+    "name": "td a",
+    "title": null,
+    "topics": null,
+    "profile_title": "article.entry-content"
+  },
+  "cornell": {
+    "urls": [
+      "https://www.duffield.cornell.edu/ece/circuits-electronic-systems/",
+      "https://www.duffield.cornell.edu/ece/physical-electronics-devices-plasma-science/"
+    ],
+    "card": ".ce-block__people-list-item",
+    "name": ".ce-block__people-list-item-link",
+    "title": ".ce-block__people-list-person-title",
+    "area_directory": true,
+    "programs": [
+      {
+        "url": "https://www.duffield.cornell.edu/mse/faculty/",
+        "unit": "Materials Science",
+        "card": ".ce-block__people-list-item",
+        "name": ".ce-block__people-list-item-link",
+        "title": ".ce-block__people-list-person-title"
+      }
+    ]
+  },
+  "berkeley": {
+    "urls": [
+      "https://www2.eecs.berkeley.edu/Research/Areas/INC/",
+      "https://www2.eecs.berkeley.edu/Research/Areas/PHY/index.html",
+      "https://www2.eecs.berkeley.edu/Research/Areas/CPSDA/"
+    ],
+    "card": "main li:has(a[href*=\"/Faculty/Homepages/\"])",
+    "name": "a[href*=\"/Faculty/Homepages/\"]",
+    "title": null,
+    "topics": null,
+    "profile_title": "main h3",
+    "area_directory": true
+  },
+  "cmu": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://www.ece.cmu.edu/directory/faculty.html",
+        "unit": "ECE",
+        "card": "#faculty > div",
+        "name": "h2 a",
+        "title": "h3"
+      }
+    ]
+  },
+  "caltech": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://www.ee.caltech.edu/people/faculty",
+        "unit": "EE",
+        "card": ".person-teaser",
+        "name": ".person-teaser__title",
+        "title": ".person-teaser__job-title",
+        "profile": ".person-teaser__link"
+      },
+      {
+        "url": "https://www.aphms.caltech.edu/people",
+        "unit": "Applied Physics & Materials Science",
+        "card": ".person-teaser",
+        "name": ".person-teaser__title",
+        "title": ".person-teaser__job-title",
+        "profile": ".person-teaser__link",
+        "topics": ".person-teaser__category__name"
+      }
+    ]
+  },
+  "harvard": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://seas.harvard.edu/electrical-engineering/people?role%5B46%5D=46",
+        "unit": "Electrical Engineering",
+        "card": ".person__detailed",
+        "name": ".person-directory__titles h2 a",
+        "title": ".person-directory__primary-title",
+        "next": ".pager__item--next a"
+      },
+      {
+        "url": "https://seas.harvard.edu/applied-physics/people?role%5B46%5D=46",
+        "unit": "Applied Physics",
+        "card": ".person__detailed",
+        "name": ".person-directory__titles h2 a",
+        "title": ".person-directory__primary-title",
+        "next": ".pager__item--next a"
+      }
+    ]
+  },
+  "maryland": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://ece.umd.edu/clark/faculty",
+        "unit": "ECE",
+        "card": ".faculty_row",
+        "name": ".field-directory-name-title-wrapper > a",
+        "title": ".title-wrapper h3",
+        "surname_first": true
+      },
+      {
+        "url": "https://mse.umd.edu/clark/faculty",
+        "unit": "Materials Science",
+        "card": ".faculty_row",
+        "name": ".field-directory-name-title-wrapper > a",
+        "title": ".title-wrapper h3",
+        "surname_first": true
+      }
+    ]
+  },
+  "penn": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://directory.seas.upenn.edu/electrical-and-systems-engineering/",
+        "unit": "ESE",
+        "card": ".SingleStaffList",
+        "name": ".StaffListName a",
+        "title": ".StaffListTitles > div"
+      },
+      {
+        "url": "https://mse.seas.upenn.edu/people/faculty/",
+        "unit": "Materials Science",
+        "card": ".card.offset-image",
+        "name": ".card-headline",
+        "title": ".body-copy p",
+        "profile": ".arrow"
+      }
+    ]
+  },
+  "duke": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://ece.duke.edu/faculty/",
+        "unit": "ECE",
+        "card": "article.faculty-overview",
+        "name": "h3 a",
+        "title": ".faculty-overview__info p",
+        "next": "a.next.page-numbers"
+      }
+    ]
+  },
+  "usc": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://minghsiehece.usc.edu/directory/faculty/",
+        "unit": "ECE",
+        "card": "a:has(> .faculty-member)",
+        "name": "h5.resultName",
+        "title": ".faculty-text",
+        "profile": "self",
+        "trim_name": true
+      }
+    ]
+  },
+  "brown": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://engineering.brown.edu/people/faculty",
+        "unit": "Engineering",
+        "card": ".people_item_inner",
+        "name": ".people_item_name a",
+        "title": ".people_item_title"
+      }
+    ]
+  },
+  "nyu": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://engineering.nyu.edu/academics/departments/electrical-and-computer-engineering/people",
+        "unit": "ECE",
+        "card": "article.node--type-profile",
+        "name": "h3 a",
+        "title": ".field--name-field-title"
+      }
+    ]
+  },
+  "northwestern": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://www.mccormick.northwestern.edu/electrical-computer/people/core-electrical-engineering-faculty.html",
+        "unit": "EE",
+        "card": ".faculty.cf",
+        "name": ".faculty-info h3 a",
+        "title": ".faculty-info p"
+      },
+      {
+        "url": "https://www.mccormick.northwestern.edu/electrical-computer/people/core-computer-engineering-faculty.html",
+        "unit": "Computer Engineering",
+        "card": ".faculty.cf",
+        "name": ".faculty-info h3 a",
+        "title": ".faculty-info p"
+      },
+      {
+        "url": "https://www.mccormick.northwestern.edu/materials-science/people/faculty/",
+        "unit": "Materials Science",
+        "card": ".faculty.cf",
+        "name": ".faculty-info h3 a",
+        "title": ".faculty-info p"
+      }
+    ]
+  },
+  "ne": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://ece.northeastern.edu/fac/faculty-directory/",
+        "unit": "ECE",
+        "card": ".block-small:has(.contact__name)",
+        "name": ".contact__name",
+        "title": "div.caption",
+        "topics": ".contact__title ~ div.caption",
+        "next": "a.next.page-numbers"
+      }
+    ]
+  },
+  "chicago": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://quantum.pme.uchicago.edu/faculty",
+        "unit": "Quantum Engineering",
+        "card": ".card-spotlight",
+        "name": "a.card-spotlight__title",
+        "title": ".card-spotlight__position",
+        "topics": ".card-spotlight__research-topics .field__item,.card-spotlight__research-scholar-intrest .field__item"
+      }
+    ],
+    "area_directory": true
+  },
+  "wisc": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://engineering.wisc.edu/departments/electrical-computer-engineering/people/",
+        "unit": "ECE faculty",
+        "card": ".faculty-card, .person-card, .people-card",
+        "name": "h3 a",
+        "title": ".title"
+      },
+      {
+        "url": "https://engineering.wisc.edu/departments/materials-science-engineering/people/",
+        "unit": "Materials Science faculty",
+        "card": ".faculty-card, .person-card, .people-card",
+        "name": "h3 a",
+        "title": ".title"
+      },
+      {
+        "url": "https://directory.engr.wisc.edu/ece",
+        "unit": "ECE",
+        "card": ".profileDisplay",
+        "name": "h3 a",
+        "title": "p.title"
+      },
+      {
+        "url": "https://directory.engr.wisc.edu/mse",
+        "unit": "Materials Science",
+        "card": ".profileDisplay",
+        "name": "h3 a",
+        "title": "p.title"
+      },
+      {
+        "url": "https://wqi.wisc.edu/faculty/",
+        "unit": "Wisconsin Quantum Institute",
+        "card": ".faculty-member",
+        "name": "h3 a",
+        "title": ".faculty-member-content p",
+        "topics": ".bio p"
+      }
+    ]
+  },
+  "michigan": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://www.eecs.umich.edu/inems/people.html",
+        "unit": "iNEMS",
+        "card": "td[valign=top]",
+        "name": "a strong",
+        "title": null,
+        "profile": "a",
+        "surname_first": true,
+        "kind": "inems"
+      },
+      {
+        "url": "https://maveric.eecs.umich.edu/meet-our-researchers/",
+        "unit": "Michigan Semiconductor Research and Innovation Center",
+        "card": ".uagb-ifb-content",
+        "name": ".uagb-ifb-title-prefix",
+        "title": ".uagb-ifb-title",
+        "kind": "focus",
+        "topics": ".uagb-ifb-desc"
+      }
+    ],
+    "area_directory": true
+  },
+  "umass": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://websites.umass.edu/mseidgp/faculty/",
+        "unit": "Materials Science graduate faculty",
+        "card": "main tr",
+        "name": ".column-1 a",
+        "title": null,
+        "topics": ".column-3",
+        "kind": "faculty_listing"
+      }
+    ],
+    "area_directory": true
+  },
+  "columbia": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://bulletin.columbia.edu/columbia-engineering/academic-departments-programs/electrical-engineering/",
+        "unit": "Electrical Engineering",
+        "card": null,
+        "name": null,
+        "title": null,
+        "kind": "bulletin"
+      },
+      {
+        "url": "https://bulletin.columbia.edu/columbia-engineering/academic-departments-programs/applied-physics-applied-mathematics/",
+        "unit": "Applied Physics and Materials Science",
+        "card": null,
+        "name": null,
+        "title": null,
+        "kind": "bulletin"
+      },
+      {
+        "url": "https://cisl.columbia.edu/people.html",
+        "unit": "Columbia Integrated Systems Lab",
+        "card": "td.people",
+        "name": "span:first-child",
+        "title": "span:nth-of-type(2)",
+        "profile": "a.people",
+        "field": "Integrated Circuits"
+      }
+    ]
+  },
+  "yale": {
+    "urls": [],
+    "programs": [
+      {
+        "url": "https://engineering.yale.edu/research-and-faculty/faculty-directory/load_faculty/172",
+        "unit": "ECE",
+        "card": null,
+        "name": null,
+        "title": null,
+        "department": "300",
+        "kind": "yale",
+        "directory": "https://engineering.yale.edu/research-and-faculty/faculty-directory"
+      },
+      {
+        "url": "https://engineering.yale.edu/research-and-faculty/faculty-directory/load_faculty/172",
+        "unit": "Applied Physics",
+        "card": null,
+        "name": null,
+        "title": null,
+        "department": "287",
+        "kind": "yale",
+        "directory": "https://engineering.yale.edu/research-and-faculty/faculty-directory"
+      },
+      {
+        "url": "https://engineering.yale.edu/research-and-faculty/faculty-directory/load_faculty/172",
+        "unit": "Materials Science",
+        "card": null,
+        "name": null,
+        "title": null,
+        "department": "396",
+        "kind": "yale",
+        "directory": "https://engineering.yale.edu/research-and-faculty/faculty-directory"
+      }
+    ]
+  },
+  "jhu": {
+    "urls": [],
+    "programs": [
+      {
+        "unit": "ECE primary appointments",
+        "url": "https://engineering.jhu.edu/ece/faculty/",
+        "card": ".entity",
+        "name": "h2.entity_name a",
+        "title": ".entity_title",
+        "topics": ".entity_description"
+      },
+      {
+        "url": "https://www.cs.jhu.edu/people/cs-affiliates/joint-and-secondary-faculty/",
+        "unit": "ECE appointments listed by the CS department",
+        "card": ".contact",
+        "name": ".contact_name",
+        "title": ".contact_title",
+        "profile": "a.contact_link",
+        "requires": "^(?!.*Biomedical).*(?:Electrical|Materials Science)"
+      }
+    ],
+    "area_directory": false
+  }
+}

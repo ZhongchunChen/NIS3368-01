@@ -586,7 +586,7 @@ def query_person(job):
                     metrics["pages_attempted"] += 1
                 source_status[url]["lookup_method"] = "name_in_ucsd_register"
     ranked = [
-        r for r in official if level(r.get("title")) and not inactive(r.get("title"), r.get("section") or "")
+        r for r in official if (level(r.get("title")) or r.get("listed_member")) and not inactive(r.get("title"), r.get("section") or "")
     ]
     ended = [
         (r["roster"], r.get("title") or r.get("section"), inactive(r.get("title"), r.get("section") or ""))
@@ -663,7 +663,7 @@ def query_person(job):
         if ranked:
             r = ranked[0]
             t = r["title"]
-            u = r["roster"]
+            u = r.get("rank_source") or r["roster"]
             q = t
             method = (
                 "university_appointment_register"
@@ -700,6 +700,9 @@ def query_person(job):
         )
         p["title"] = {"value": t, "source": u}
         p["role_group"] = role(t, scope)
+        if ranked and ranked[0].get("listed_member"):
+            p["role_group"]="program_faculty_unspecified"
+            p["current_appointment"].update(method="graduate_faculty_roster",quote="Faculty")
         if ref:
             ent = ref["csr"]
             p["csrankings"] = {
