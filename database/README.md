@@ -29,7 +29,7 @@ mysql --default-character-set=utf8mb4 --host=127.0.0.1 --user=root -p < ./databa
 
 ## 导入自动更新产物
 
-Compose 的 `data-update` 服务在 Asia/Shanghai 时区每日 23:59 自动采集并写入已初始化的 MySQL。从仓库根目录手动启动和补导入分别使用以下命令。
+Compose 的 `data-update` 统一管理四科。请先阅读[建表、账号与调度说明](../data_update/README.md#docker-四学科统一更新)。使用 `run --all` 全量采集并入库，使用 `sync --all` 复核并导入最近一次手动采集。以下不带学科参数的兼容命令仅操作 CS 增量发布包。
 
 ```sh
 docker compose run --rm data-update run

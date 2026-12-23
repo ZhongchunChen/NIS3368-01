@@ -34,7 +34,7 @@
 | `ai/` | Python 3.12 / FastAPI 内部 AI 微服务：PII 脱敏、注入防护、Chroma 进程内向量同步、两阶段语义匹配、套磁信生成 | [backend/README.md](backend/README.md) |
 | `database/` | MySQL 8.4 权威建表脚本 `schema.sql`、快照校验导入工具 `init_mysql.py`、本地 Mock 测试数据 | [database/README.md](database/README.md) |
 | `nginx/` | Nginx 同源网关配置（`S11` 安全响应头、`S12` 静态资源白名单、防伪造 `X-Forwarded-For`） | [nginx/nginx.conf](nginx/nginx.conf) |
-| `data_update/` | 30 校公开数据采集、发布校验和每日 23:59 MySQL 更新 | [采集与定时更新](data_update/README.md) |
+| `data_update/` | 四学科统一采集、校验、入库与调度 | [采集与定时更新](data_update/README.md) |
 | `data_update/math_pilot/` | 五校数学项目、导师名录和分研究方向的论文统计，含质检与 MySQL 定时入库 | [数学数据试点](data_update/math_pilot/README.md) |
 | `compose.yaml` | 生产/集成全栈 Docker Compose 编排（Nginx + Go + AI + MySQL + Redis） | [backend/docs/verification.md](backend/docs/verification.md) |
 | `.env.example` | 环境变量配置模板（包含 Chat 与 Embedding 解耦配置及生产密钥校验说明） | [.env.example](.env.example) |
@@ -82,10 +82,10 @@ sudo docker compose exec -T mysql \
 - **方式 B：采集真实院校资料，校验并合并到 MySQL**
 
 ```bash
-sudo docker compose run --rm data-update run
+sudo docker compose run --rm data-update run --all
 ```
 
-每日 23:59（Asia/Shanghai），Compose 的 `data-update` 服务自动执行同一流程。已有日期的历史快照保留，同一天重复导入按唯一键合并。已有发布包可用 `sudo docker compose run --rm data-update sync` 补导入。见 [采集与定时更新](data_update/README.md)。
+首次升级已有数据库请先按[四学科更新说明](data_update/README.md#docker-四学科统一更新)补建学科表。只采集和校验可用 `sudo docker compose run --rm --no-deps data-update collect --all`。默认北京时间 23:59 调度，CS 每日更新，其余三科每七天更新。单独指定 cs、math、microelectronics 或 bio 可只运行对应学科。
 
 - **手动触发共享 Chroma 向量同步**（AI 服务每 `VECTOR_SYNC_INTERVAL_SECONDS=300` 秒也会自动在进程内轮询同步）：
 

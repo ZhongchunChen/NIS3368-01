@@ -15,6 +15,7 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 from requests import RequestException
 
+from biology import passed
 from biology.__main__ import Reader, output_root, verify
 from biology.directory_index import RULES
 from biology.facets import FACETS, annotate
@@ -604,16 +605,6 @@ def counts_for(rows, papers, n, downloaded):
     for key in ["work_id", "title", "doi", "pmid", "year", "venue"]:
         counts["paper_" + key] = len({p["faculty_id"] for p in papers if p.get(key)})
     return counts
-
-
-def passed(c):
-    n = c["requested"]
-    return bool(
-        n
-        and c["matched"] >= 0.9 * n
-        and c["title"] >= 0.7 * n
-        and c["research_any"] >= 0.6 * n
-    )
 
 
 def report(dest, stats):

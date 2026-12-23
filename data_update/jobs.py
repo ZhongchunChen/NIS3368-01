@@ -1,0 +1,249 @@
+"""Collect and validate independent faculty batches. No database access until sync."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess
+import sys
+from datetime import datetime
+from types import SimpleNamespace
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from database import import_bio, import_micro
+from database.init_mysql import import_to_mysql, load_snapshot
+
+from .biology import passed
+from .biology.directory_index import RULES
+from .biology.sources import SOURCES
+from .cs30 import discipline
+from .cs30.engine import CODE, TITLE
+from .cs30.net import writejson
+from .cs30.runner import isolated, locked, run
+from .cs30.verify import verify
+from .math_pilot import database, pipeline
+from .math_pilot.__main__ import collect_and_write
+
+SUBJECTS = ("cs", "math", "microelectronics", "bio")
+LOG = logging.getLogger(__name__)
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def single(root, pattern):
+    matches = list(root.glob(pattern))
+    require(len(matches) == 1, f"Expected exactly one {pattern} under {root}")
+    return matches[0]
+
+
+def collect_bio(root):
+    def invoke(module, *args):
+        subprocess.run([sys.executable, "-u", "-m", module, *args], cwd=CODE, check=True,
+                       env={**os.environ, "JIAOLIU_BIO_OUTPUT": str(root)})
+
+    invoke("biology", "--all-profiles")
+    invoke("biology.directory_index")
+    directory = single(root, "directory-*")
+    check_directories(directory)
+    invoke("biology.profiles", "--directory", directory, "--batch", root / "profiles", "--full")
+
+
+def check_directories(directory):
+    report = read(directory / "report.json")
+    require(set(report) == set(RULES), "Missing biology directories")
+    for key, count in report.items():
+        require(type(count) is int and count > 0, f"Biology directory failed: {key}")
+        require(sum(1 for _ in import_bio.read_jsonl(directory / f"{key}.jsonl")) == count,
+                f"Biology directory count mismatch: {key}")
+    return report
+
+
+def load_bio(root):
+    pilot = single(root, "*/coverage.json").parent
+    full = root / "profiles/full"
+    directories = check_directories(single(root, "directory-*"))
+    coverage = read(pilot / "coverage.json")
+    reports = coverage["schools"]
+    require(coverage["limit_per_school"] is None and "replayed_from" not in coverage
+            and len(reports) == len(SOURCES) and {r["school_key"] for r in reports} == set(SOURCES),
+            "Expected a full, live MIT/Stanford batch")
+    expected = {}
+    for r in reports:
+        key = r["school_key"]
+        require(r["status"] == "ok" and not r["sample_limited"]
+                and r["sample_size"] == r["directory_unique"] > 0,
+                f"Incomplete biology profiles: {key}")
+        expected[key] = r["sample_size"]
+    manifest = read(full / "manifest.json")
+    require(manifest["stage"] == "full" and sorted(manifest["schools"]) == sorted(RULES),
+            "Expected all biology schools to pass the pilot")
+    for key, n in directories.items():
+        stats = manifest["counts"][key]
+        require(stats["requested"] == n and n >= stats["downloaded"] >= stats["matched"]
+                and passed(stats)
+                and not (root / "profiles/cache" / key / "paused.txt").exists(),
+                f"Biology full coverage failed: {key}")
+        expected[key] = stats["matched"]
+    sid, rows = import_bio.load(pilot, full)
+    actual = import_bio.audit(sid, rows)["schools"]
+    require({k: v["faculty"] for k, v in actual.items()} == expected, "Biology roster mismatch")
+    return sid, rows
+
+
+def collect(config, subject, root):
+    if subject == "cs":
+        fresh = isolated(dict(config, history_dir=root))
+        run(fresh)
+    elif subject == "math":
+        collect_and_write(SimpleNamespace(output=root, cache_dir=None, cache_hours=24,
+                                         cache_only=False, publication_pages=100, profile_limit=10000))
+    elif subject == "microelectronics":
+        discipline.run(config, root / "export", CODE / "microelectronics_sources.json")
+    elif subject == "bio":
+        collect_bio(root)
+    else:
+        raise ValueError(subject)
+
+
+def validate(subject, root):
+    if subject == "cs":
+        release = single(root, "isolated/*/history/versions/*")
+        verify(release)
+        require(not read(release / "质量监控.json")["critical"], "Critical CS coverage loss")
+        snapshot = load_snapshot(release / TITLE)
+        return snapshot, {"date": str(snapshot[0]), "faculty": len(snapshot[3]["faculty"])}
+    if subject == "math":
+        payload = read(single(root, "snapshots/*/snapshot.json"))
+        pipeline.check(payload)
+        require(payload["works"] and {a["school_key"] for a in payload["appointments"]}
+                == set(read(pipeline.SETTINGS)["schools"]), "Missing math schools or journal works")
+        return payload, {"snapshotId": payload["snapshot_id"], **payload["quality"]["totals"],
+                         "completeQueries": payload["quality"]["complete_publication_queries"]}
+    if subject == "microelectronics":
+        sid, rows = import_micro.load(root / "export/微电子导师库")
+        require({key for key, _ in rows["schools"]} == set(read(CODE / "microelectronics_sources.json")),
+                "Incomplete microelectronics school set")
+        report = read(root / "export/微电子导师库/覆盖率.json")
+        require(all(s["cards"] > 0 for s in report["schools"].values()),
+                "Missing microelectronics directory cards")
+        return (sid, rows), import_micro.audit(sid, rows)
+    if subject == "bio":
+        sid, rows = load_bio(root)
+        return (sid, rows), import_bio.audit(sid, rows)
+    raise ValueError(subject)
+
+
+def mysql(subject):
+    prefix = {"math": "MATH", "microelectronics": "MICRO", "bio": "BIO"}.get(subject)
+    user = os.getenv(f"{prefix}_MYSQL_USER") if prefix else None
+    password = os.environ[f"{prefix}_MYSQL_PASSWORD" if user else "MYSQL_PASSWORD"]
+    command = [
+        os.getenv("MYSQL_CLIENT", "mysql"), "--no-defaults", "--default-character-set=utf8mb4",
+        "--binary-mode", "--connect-timeout=10", "--protocol=TCP", "--ssl-mode=REQUIRED",
+        "--host=" + os.getenv("MYSQL_HOST", "mysql"), "--port=" + os.getenv("MYSQL_PORT", "3306"),
+        "--user=" + (user or os.getenv("MYSQL_USER", "jiaoliu")),
+    ]
+    return command, {**os.environ, "MYSQL_PWD": password}
+
+
+def publish(subject, data):
+    command, env = mysql(subject)
+    name = os.getenv("MYSQL_DATABASE", "jiaoliu")
+    if subject == "cs":
+        import_to_mysql(command, name, data, initialize_schema=False, env=env)
+        return
+    command = [*command, "--database=" + name]
+    if subject == "math":
+        database.publish_snapshot(command, env, data)
+        return
+    importer = {"bio": import_bio, "microelectronics": import_micro}[subject]
+    importer.insert(command, *data, env=env)
+    importer.verify(command, *data, env=env)
+
+
+def workspace(config, subject):
+    parent = config["data_parent"] if "data_parent" in config else config["history_dir"]
+    return parent / "jobs" / subject
+
+
+def job(config, subject, action, *, cycle=None, interval=1):
+    """Separate scheduled batches from manual ones. A failed attempt never selects an older batch."""
+    base = workspace(config, subject)
+    journal = base / ("schedule.json" if cycle else "manual.json")
+    with locked(base / ".lock"):
+        state = read(journal) if journal.exists() else {}
+        if cycle:
+            if state.get("phase") in ("collected", "pending"):
+                action = "sync"
+            elif state.get("cycle"):
+                elapsed = (cycle - datetime.fromisoformat(state["cycle"]).date()).days
+                if elapsed < (interval if state["phase"] == "imported" else 1):
+                    return
+        if action in ("collect", "run"):
+            batch = datetime.now(ZoneInfo(config["timezone"])).strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:8]
+            state = {"batch": batch, "phase": "collecting", "cycle": cycle.isoformat() if cycle else None}
+            writejson(journal, state)
+            root = base / batch
+            root.mkdir()
+            LOG.info("%s collecting in %s", subject, root)
+            try:
+                collect(config, subject, root)
+            except Exception:
+                state["phase"] = "collection_failed"
+                writejson(journal, state)
+                raise
+            state["phase"] = "collected"
+            writejson(journal, state)
+        else:
+            require(state and state["phase"] not in ("collecting", "collection_failed"),
+                    f"No completed {subject} batch in {journal}")
+            root = base / state["batch"]
+            require(root.resolve().parent == base.resolve() and not root.is_symlink(), "Invalid batch path")
+        try:
+            data, summary = validate(subject, root)
+        except Exception:
+            state["phase"] = "invalid"
+            writejson(journal, state)
+            raise
+        writejson(root / "verified.json", summary)
+        LOG.info("%s verified %s", subject, root)
+        if action in ("run", "sync"):
+            state["phase"] = "pending"
+            writejson(journal, state)
+            try:
+                publish(subject, data)
+            except Exception:
+                LOG.error("Import pending for %s at %s", subject, root)
+                raise
+            state["phase"] = "imported"
+        elif state["phase"] != "imported":
+            state["phase"] = "verified"
+        writejson(journal, state)
+        LOG.info("%s %s %s", subject, state["phase"], state["batch"])
+
+
+def dispatch(config, subjects, action):
+    failures = []
+    for subject in subjects:
+        try:
+            if action == "status":
+                base = workspace(config, subject)
+                scheduled = (config["history_dir"] / "database-update.json"
+                             if subject == "cs" else base / "schedule.json")
+                for path in (base / "manual.json", scheduled):
+                    print(subject, path.name, read(path) if path.exists() else "idle")
+            else:
+                job(config, subject, action)
+        except Exception:
+            LOG.exception("%s %s failed", subject, action)
+            failures.append(subject)
+    if failures:
+        raise SystemExit("Failed: " + ", ".join(failures))
