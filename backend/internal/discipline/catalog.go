@@ -2,16 +2,15 @@
 package discipline
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"sync"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -52,109 +51,70 @@ type Store struct {
 	Enabled       []string
 	DB            *gorm.DB
 	mu            sync.Mutex
-	active        *Catalog
+	cached        *Catalog
+	expires       time.Time
 }
 
 func (s *Store) Load(ctx context.Context) (*Catalog, error) {
 	if s == nil || s.DB == nil {
-		return nil, errors.New("release store unavailable")
+		return nil, errors.New("snapshot store unavailable")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	db := s.DB.WithContext(ctx)
-	var active struct {
-		ReleaseID string `gorm:"column:release_id"`
+	if s.cached != nil && time.Now().Before(s.expires) {
+		return s.cached, nil
 	}
-	query := "SELECT release_id FROM active_release JOIN data_releases USING(release_id) WHERE slot=1"
-	if !s.AllowFixtures {
-		query += " AND batch_revision NOT IN ('smoke','mock','test')"
-	}
-	tx := db.Raw(query).Scan(&active)
-	if tx.Error != nil {
-		return nil, tx.Error
-	}
-	if tx.RowsAffected == 0 || active.ReleaseID == "" {
-		return nil, gorm.ErrRecordNotFound
-	}
-	id := active.ReleaseID
-	if s.active != nil && s.active.ID == id {
-		return s.active, nil
-	}
-	var release struct {
-		Projection []byte `gorm:"column:projection"`
-		Checksum   string `gorm:"column:projection_checksum"`
-	}
-	tx = db.Raw("SELECT projection,projection_checksum FROM data_releases WHERE release_id=?", id).Scan(&release)
-	if tx.Error != nil {
-		return nil, tx.Error
-	}
-	if tx.RowsAffected == 0 || len(release.Projection) == 0 {
-		return nil, gorm.ErrRecordNotFound
-	}
-	c, err := decode(id, release.Checksum, release.Projection)
-	if err != nil {
-		return nil, err
-	}
-	if err = c.limitTo(s.Enabled); err != nil {
-		return nil, err
-	}
-	s.active = c
-	return c, nil
-}
-
-func decode(id, checksum string, blob []byte) (*Catalog, error) {
-	if fmt.Sprintf("%x", sha256.Sum256(blob)) != checksum {
-		return nil, errors.New("projection checksum mismatch")
-	}
-	z, err := gzip.NewReader(bytes.NewReader(blob))
-	if err != nil {
-		return nil, err
-	}
-	defer z.Close()
-	raw, err := io.ReadAll(io.LimitReader(z, (128<<20)+1))
-	if err != nil || len(raw) > 128<<20 {
-		return nil, errors.New("invalid compressed projection")
-	}
-	c := &Catalog{ID: id, ByID: map[string]*Entry{}}
-	if err = json.Unmarshal(raw, c); err != nil {
-		return nil, err
-	}
-	if (c.Version != "cs-v2.0" && c.Version != "multi-v2.1") || len(c.Entries) == 0 || c.Last < c.First || c.First < 1900 || c.Last > 2200 {
-		return nil, errors.New("invalid release")
-	}
-	for i := range c.Entries {
-		e := &c.Entries[i]
-		if !c.validSource(e) || e.Discipline == "" || e.Advisor.ID == "" || e.ID != e.Discipline+"__"+e.Advisor.ID || c.ByID[e.ID] != nil {
-			return nil, errors.New("invalid appointment")
+	c := &Catalog{Version: "cs-v2.0", Sources: map[string]Window{}, ByID: map[string]*Entry{}}
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if slices.Contains(s.Enabled, "cs") {
+			if err := c.loadCS(tx, s.AllowFixtures); err != nil {
+				return err
+			}
 		}
-		c.ByID[e.ID] = e
+		if slices.Contains(s.Enabled, "math") {
+			if err := c.loadMath(tx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, err
 	}
+	if err = c.validate(); err != nil {
+		return nil, err
+	}
+	// Keep the client contract for stale match sessions. There is no SQL version pointer.
+	h := sha256.New()
+	if err = json.NewEncoder(h).Encode(c); err != nil {
+		return nil, err
+	}
+	c.ID = fmt.Sprintf("%x", h.Sum(nil)[:16])
+	s.cached = c
+	s.expires = time.Now().Add(time.Minute)
 	return c, nil
 }
 
-// limitTo runs once, before publishing the catalog to concurrent readers.
-// Rebuild both views together, so direct ID lookups cannot bypass the gate.
-func (c *Catalog) limitTo(enabled []string) error {
-	if len(enabled) == 0 {
-		return errors.New("no enabled discipline")
-	}
-	c.Entries = slices.DeleteFunc(c.Entries, func(e Entry) bool { return !slices.Contains(enabled, e.Discipline) })
+func (c *Catalog) validate() error {
 	if len(c.Entries) == 0 {
-		return errors.New("no published appointments for enabled disciplines")
+		return gorm.ErrRecordNotFound
 	}
-	for id := range c.Sources {
-		if !slices.Contains(enabled, id) {
-			delete(c.Sources, id)
+	if c.Version == "multi-v2.1" {
+		w, ok := c.Sources["cs"]
+		if !ok {
+			w = c.Sources["math"]
 		}
+		c.First, c.Last, c.Date = w.First, w.Last, w.Date
 	}
-	if len(c.Sources) == 1 {
-		for _, w := range c.Sources {
-			c.First, c.Last, c.Date = w.First, w.Last, w.Date
-		}
+	if c.First < 1900 || c.Last < c.First || c.Last > 2200 {
+		return errors.New("invalid snapshot window")
 	}
-	clear(c.ByID)
+	c.ByID = make(map[string]*Entry, len(c.Entries))
 	for i := range c.Entries {
 		e := &c.Entries[i]
+		if !c.validSource(e) || e.Advisor.ID == "" || e.ID != e.Discipline+"__"+e.Advisor.ID || c.ByID[e.ID] != nil {
+			return errors.New("invalid appointment")
+		}
 		c.ByID[e.ID] = e
 	}
 	return nil

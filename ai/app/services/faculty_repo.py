@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import json
 from typing import Protocol
 
 from app.config import Settings
@@ -99,7 +100,7 @@ class MySQLFacultyRepository:
                 else:
                     cur.execute(
                         "SELECT snapshot_date AS d "
-                        "FROM faculty_snapshots ORDER BY snapshot_date DESC LIMIT 1"
+                        "FROM faculty_snapshots WHERE COALESCE(manifest->>'$.mock','false') <> 'true' ORDER BY snapshot_date DESC LIMIT 1"
                     )
                 row = cur.fetchone()
                 if not row or not row["d"]:
@@ -107,6 +108,35 @@ class MySQLFacultyRepository:
                 return str(row["d"])
         finally:
             conn.close()
+
+    def math_documents(self):
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT snapshot_id,observed_on FROM math_snapshots "
+                        "WHERE method_version='journal-fractional-v1' ORDER BY captured_at DESC,snapshot_id DESC LIMIT 1")
+            row = cur.fetchone()
+            if not row:
+                raise LookupError("no math snapshot")
+            sid = row["snapshot_id"]
+            cur.execute("""SELECT a.program_key,a.person_key,a.roster_role,a.research_interests,p.school_key
+                           FROM math_appointments a JOIN math_programs p USING(snapshot_id,program_key)
+                           WHERE a.snapshot_id=%s""", (sid,))
+            appointments = cur.fetchall()
+            cur.execute("""SELECT a.pilot_matches,w.title FROM math_authorships a JOIN math_works w
+                           USING(snapshot_id,work_key) WHERE a.snapshot_id=%s AND JSON_LENGTH(a.pilot_matches)>0
+                           AND a.openalex_author_id IS NOT NULL ORDER BY w.publication_year DESC,w.work_key""", (sid,))
+            papers = {}
+            for work in cur.fetchall():
+                for owner in json.loads(work["pilot_matches"]).items():
+                    papers.setdefault(owner, []).append(work["title"])
+        docs = []
+        for a in appointments:
+            key = compute_content_hash(json.dumps([a["program_key"], a["person_key"]]))
+            labels = [i["label"] for i in json.loads(a["research_interests"])]
+            if a["roster_role"] == "core":
+                labels.extend(papers.get((a["school_key"], a["person_key"]), [])[:5])
+            docs.append(FacultyDocument(str(row["observed_on"]), key, a["school_key"], "", "", "",
+                                        a["roster_role"], topics=tuple(labels)))
+        return sid, docs
 
     def load_snapshot_documents(self, snapshot_date: str) -> list[FacultyDocument]:
         conn = self._connect()
@@ -117,7 +147,7 @@ class MySQLFacultyRepository:
                     "f.name, f.title, f.role_group "
                     "FROM faculty AS f "
                     "JOIN schools AS s ON s.snapshot_date = f.snapshot_date AND s.school_key = f.school_key "
-                    "WHERE f.snapshot_date = %s "
+                    "WHERE f.snapshot_date = %s AND COALESCE(f.profile->>'$.mock','false') <> 'true' "
                     "ORDER BY f.faculty_id ASC",
                     (snapshot_date,),
                 )
@@ -139,7 +169,7 @@ class MySQLFacultyRepository:
                     "FROM faculty_publications AS fp "
                     "JOIN publications AS p ON p.snapshot_date = fp.snapshot_date AND p.dblp_key = fp.dblp_key "
                     "WHERE fp.snapshot_date = %s "
-                    "ORDER BY fp.faculty_id ASC, p.publication_year DESC, p.dblp_key ASC",
+                    "ORDER BY fp.faculty_id ASC, publication_year DESC, p.dblp_key ASC",
                     (snapshot_date,),
                 )
                 pub_rows = cur.fetchall()
@@ -184,7 +214,7 @@ class MySQLFacultyRepository:
                     "FROM faculty_publications AS fp "
                     "JOIN publications AS p ON p.snapshot_date = fp.snapshot_date AND p.dblp_key = fp.dblp_key "
                     f"WHERE fp.snapshot_date = %s AND fp.faculty_id IN ({placeholders}) "
-                    "ORDER BY fp.faculty_id ASC, p.publication_year DESC, p.dblp_key ASC",
+                    "ORDER BY fp.faculty_id ASC, publication_year DESC, p.dblp_key ASC",
                     params,
                 )
                 pub_rows = cur.fetchall()

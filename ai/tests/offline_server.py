@@ -32,9 +32,14 @@ if __name__ == "__main__":
                           VECTOR_SYNC_ENABLED="false", LLM_API_KEY="", EMBEDDING_API_KEY="",
                           LLM_API_BASE_URL="http://127.0.0.1:1", EMBEDDING_API_BASE_URL="http://127.0.0.1:1")
         from app.routers import release_drafts, retrieval
-        from worker import index_release
-        index_release.OpenAICompatibleLLMClient = LocalModel
+        from app.config import load_settings
+        from app.services.vector_store import ChromaVectorStore, VectorRecord
+        day = "2026-12-07"
+        ChromaVectorStore(tmp).upsert_records([
+            VectorRecord(f"{day}:{key}", day, key, "", "", "hash", "robotics", [1., 0.],
+                         load_settings().llm_embedding_model)
+            for key in ("stanford-alice-chen", "stanford-bob-lee", "mit-carol-wang")
+        ])
         release_drafts.OpenAICompatibleLLMClient = LocalModel
         retrieval.OpenAICompatibleLLMClient = LocalModel
-        index_release.main()
         uvicorn.run("app.main:app", host="127.0.0.1", port=int(os.environ["AI_SERVICE_PORT"]), access_log=False)

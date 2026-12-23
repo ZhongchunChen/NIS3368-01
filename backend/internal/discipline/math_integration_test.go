@@ -11,11 +11,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// Use a disposable database with the mixed release from database.test_math_release.
-func TestMixedReleaseStore(t *testing.T) {
+// Use a disposable database with the mixed snapshots from database.test_math_release.
+func TestMixedSnapshotStore(t *testing.T) {
 	dsn := os.Getenv("MATH_TEST_DSN")
 	if dsn == "" {
-		t.Skip("requires disposable mixed release")
+		t.Skip("requires disposable mixed snapshots")
 	}
 	db, err := gorm.Open(mysql.Open(dsn))
 	if err != nil {
@@ -32,7 +32,7 @@ func TestMixedReleaseStore(t *testing.T) {
 	}{
 		{[]string{"cs", "math"}, 5}, {[]string{"math"}, 2}, {[]string{"cs"}, 3},
 	} {
-		store := Store{DB: db, Enabled: tc.ids}
+		store := Store{DB: db, Enabled: tc.ids, AllowFixtures: true}
 		cat, err := store.Load(context.Background())
 		if err != nil || len(cat.ByID) != tc.want {
 			t.Fatal(err, tc)
@@ -42,5 +42,30 @@ func TestMixedReleaseStore(t *testing.T) {
 				t.Fatal(e)
 			}
 		}
+	}
+
+	tx := db.Begin()
+	defer tx.Rollback()
+	live := Store{DB: tx, Enabled: []string{"cs"}}
+	if _, err := live.Load(context.Background()); err == nil {
+		t.Fatal("served mock-only snapshot")
+	}
+	if err := tx.Exec("UPDATE faculty_snapshots SET manifest=JSON_OBJECT()").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Exec("UPDATE faculty SET profile=JSON_OBJECT()").Error; err != nil {
+		t.Fatal(err)
+	}
+	before, err := live.Load(context.Background())
+	if err != nil || len(before.Entries) != 3 {
+		t.Fatal(err)
+	}
+	if err := tx.Exec("UPDATE faculty SET name='Revised' WHERE faculty_id='mit-carol-wang'").Error; err != nil {
+		t.Fatal(err)
+	}
+	live.cached = nil
+	after, err := live.Load(context.Background())
+	if err != nil || before.ID == after.ID || after.ByID["cs__mit-carol-wang"].Advisor.Name != "Revised" {
+		t.Fatal("stale catalog", err)
 	}
 }

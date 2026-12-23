@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import threading
+import os
 from zoneinfo import ZoneInfo
 
 from app.services.faculty_repo import FacultyReadRepository
@@ -27,7 +28,9 @@ class VectorSyncService:
         vector_store: VectorStore,
         batch_size: int = 64,
         timezone: str = "Asia/Shanghai",
+        settings=None,
     ) -> None:
+        self._settings = settings
         self._repo = repo
         self._llm = llm_client
         self._store = vector_store
@@ -41,13 +44,21 @@ class VectorSyncService:
     def sync_once(self, snapshot_date: str | None = None) -> SyncSummary:
         with self._lock:
             try:
-                summary = sync_snapshot_vectors(
-                    snapshot_date,
-                    repo=self._repo,
-                    llm_client=self._llm,
-                    vector_store=self._store,
-                    batch_size=self._batch_size,
-                )
+                subjects = {x.strip().lower() for x in os.getenv("V2_DISCIPLINES", "cs").split(",")}
+                options = dict(repo=self._repo, llm_client=self._llm, vector_store=self._store,
+                               batch_size=self._batch_size, settings=self._settings)
+                summaries = []
+                for subject in (["cs"] if snapshot_date else sorted(subjects)):
+                    if subject not in ("cs", "math"):
+                        raise ValueError("unsupported vector sync discipline")
+                    try:
+                        summaries.append(sync_snapshot_vectors(snapshot_date, math=subject == "math", **options))
+                    except LookupError:
+                        if len(subjects) == 1 or snapshot_date:
+                            raise
+                if not summaries:
+                    raise LookupError("no available snapshot")
+                summary = summaries[0]
             except Exception as exc:
                 self._last_error = f"{type(exc).__name__}: {exc}"
                 raise

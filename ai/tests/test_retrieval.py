@@ -4,8 +4,7 @@ from app.routers.retrieval import scoped
 
 def test_scoped():
     class Collection:
-        def query(self, where, **kwargs):
-            ids = where["appointment"]["$in"]
+        def query(self, ids, **kwargs):
             return dict(ids=[ids], distances=[[int(i)/100 for i in ids]])
     hits = scoped(Collection(), [str(n) for n in range(150)], [1], 16)
     assert len(hits) == 100 and hits["0"] == 1 and hits["50"] == .5
@@ -25,11 +24,11 @@ def test_recall_and_explanation_contract(monkeypatch):
     class Collection:
         metadata = {"model": "fake", "expected": 1}
 
-        def count(self):
-            return 1
+        def get(self, ids, **kwargs):
+            return {"ids": ids, "metadatas": [self.metadata]}
 
-        def query(self, **kwargs):
-            return {"ids": [["cs__z"]], "distances": [[.2]]}
+        def query(self, ids, **kwargs):
+            return {"ids": [ids], "distances": [[.2]]}
 
     class Model:
         def embed_texts(self, texts):
@@ -44,13 +43,13 @@ def test_recall_and_explanation_contract(monkeypatch):
             ]}))
 
     from app.config import load_settings
-    cfg = load_settings({"CHROMA_PERSIST_DIR": "/unused", "EMBEDDING_MODEL": "fake"})
+    cfg = load_settings({"APP_ENV": "test", "CHROMA_PERSIST_DIR": "/unused", "EMBEDDING_MODEL": "fake"})
     request = SimpleNamespace(state=SimpleNamespace(ai_deadline=None), app=SimpleNamespace(state=SimpleNamespace(settings=cfg)))
     monkeypatch.setattr(retrieval, "_client", lambda cfg: Model())
     db = SimpleNamespace(get_collection=lambda name: Collection())
     monkeypatch.setitem(sys.modules, "chromadb", SimpleNamespace(PersistentClient=lambda path: db))
     text = "robotics private@example.org"
-    payload = retrieval.Recall(text=text, release="a"*32, ids=["cs__z"])
+    payload = retrieval.Recall(text=text, release="a"*32, snapshots={"cs": "2026-12-07"}, ids=["cs__z"])
     assert retrieval.recall(payload, request)["data"]["hits"] == {"cs__z": .8}
     payload = retrieval.Explain(text=text, evidence={"cs__a": "biology private@example.org", "cs__z": "robotics"})
     assert retrieval.explain(payload, request)["data"] == {"cs__z": "robotics match"}
@@ -69,7 +68,7 @@ def test_persistent_release(tmp_path, monkeypatch):
 
     monkeypatch.setenv("ANONYMIZED_TELEMETRY", "FALSE")
     pytest.importorskip("chromadb")
-    cfg = load_settings({"CHROMA_PERSIST_DIR": str(tmp_path / "db"),
+    cfg = load_settings({"APP_ENV": "test", "CHROMA_PERSIST_DIR": str(tmp_path / "db"),
                          "INTERNAL_API_TOKEN": "test-only-01234567890123456789",
                          "VECTOR_SYNC_ENABLED": "false"})
     entries = [dict(appointmentId="cs__" + k, disciplineId="cs", research=k, advisor={"papers": []})
@@ -96,10 +95,17 @@ def test_persistent_release(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="invalid release"):
         index_release.verified_release(path)
 
+    from app.services.vector_store import ChromaVectorStore, VectorRecord
+    store = ChromaVectorStore(cfg.chroma_persist_dir)
+    day = "2026-12-07"
+    store.upsert_records([
+        VectorRecord(f"{day}:{k}", day, k, "", "", "hash", k, LocalVectors().embed_texts([k])[0],
+                     cfg.llm_embedding_model) for k in ("robotics", "math", "art")
+    ])
     app = create_app(cfg, match_service=object(), draft_service=object(), sync_service=object())
     with TestClient(app) as client:
         url = "/internal/v2/recall"
-        payload = dict(ids=["cs__art", "cs__math"], release=key, text="robotics")
+        payload = dict(ids=["cs__art", "cs__math"], snapshots={"cs": day}, release=key, text="robotics")
         assert client.post(url, json=payload).status_code == 401
         headers = {"X-Internal-Token": cfg.internal_api_token}
         for budget, code in [("1", 504), ("bad", 400), ("60001", 400)]:

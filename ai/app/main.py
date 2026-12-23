@@ -6,7 +6,6 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime
 import logging
-import os
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
@@ -19,7 +18,7 @@ from app.routers.release_drafts import router as release_draft_router
 from app.middleware.internal_auth import InternalAuthMiddleware, REQUEST_ID_HEADER
 from app.routers.drafts import router as drafts_router
 from app.routers.match import router as match_router
-from app.routers.sync import publisher, router as sync_router
+from app.routers.sync import router as sync_router
 from app.services.draft_pipeline import OutreachDraftService
 from app.services.factory import build_service_bundle
 from app.services.match_pipeline import TwoStageMatchService
@@ -57,12 +56,6 @@ def create_app(
 ) -> FastAPI:
     cfg = settings or load_settings()
     tz = ZoneInfo(cfg.timezone)
-    token = os.getenv("V2_PUBLISH_TOKEN", "")
-    if token and (len(token) < 32 or token == cfg.internal_api_token or not token.isascii()
-                  or not token.isprintable() or token.strip() != token):
-        raise ValueError("V2_PUBLISH_TOKEN must be a dedicated printable ASCII secret of at least 32 characters")
-    if token and int(os.getenv("V2_EMBED_DAILY_DOCUMENTS", "0")) < 0:
-        raise ValueError("V2_EMBED_DAILY_DOCUMENTS must be non-negative")
 
     if match_service is None or draft_service is None or sync_service is None:
         default_match, default_draft, default_sync = build_service_bundle(cfg)
@@ -76,7 +69,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         sync_task: asyncio.Task | None = None
-        if cfg.vector_sync_enabled and not token and application.state.sync_service is not None:
+        if cfg.vector_sync_enabled and application.state.sync_service is not None:
             sync_task = asyncio.create_task(
                 _vector_sync_loop(application.state.sync_service, cfg.vector_sync_interval_seconds)
             )
@@ -108,7 +101,6 @@ def create_app(
     app.include_router(release_draft_router)
     app.include_router(drafts_router)
     app.include_router(sync_router)
-    app.include_router(publisher)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:

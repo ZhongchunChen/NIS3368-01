@@ -14,6 +14,8 @@ import urllib.error
 import urllib.request
 
 from app.config import load_settings
+from app.services.pii_redactor import redact_pii
+from worker.budget import reserve
 from app.services.faculty_repo import (
     FacultyReadRepository,
     MySQLFacultyRepository,
@@ -45,13 +47,19 @@ def sync_snapshot_vectors(
     llm_client: LLMClient,
     vector_store: VectorStore,
     batch_size: int = 64,
+    settings=None,
+    math=False,
 ) -> SyncSummary:
     """Idempotently embed, upsert, and prune faculty profiles for one snapshot in Chroma."""
     if batch_size < 1:
         raise ValueError("batch_size must be >= 1")
 
-    resolved_date = repo.resolve_snapshot_date(snapshot_date)
-    docs = repo.load_snapshot_documents(resolved_date)
+    if math:
+        resolved_date, docs = repo.math_documents()
+    else:
+        resolved_date = repo.resolve_snapshot_date(snapshot_date)
+        docs = repo.load_snapshot_documents(resolved_date)
+    model = settings.llm_embedding_model if settings else ""
     existing_hashes = vector_store.get_existing_hashes(resolved_date)
 
     current_ids: set[str] = set()
@@ -61,20 +69,32 @@ def sync_snapshot_vectors(
         doc_id = make_vector_doc_id(resolved_date, doc.faculty_id)
         current_ids.add(doc_id)
         emb_text = build_embedding_text(doc)
-        content_hash = compute_content_hash(emb_text)
+        if settings:
+            # Only send research evidence and paper titles to the embedding provider.
+            emb_text = redact_pii("\n".join([*doc.topics, *doc.statements,
+                                              *(p.title for p in doc.papers[:5] if p.kind != "other")])[:4000]).text.strip()
+            if not emb_text:
+                current_ids.discard(doc_id)
+                continue
+        content_hash = compute_content_hash(model + "\0" + emb_text)
         if existing_hashes.get(doc_id) == content_hash:
             skipped += 1
             continue
         pending.append((doc_id, emb_text, content_hash, doc))
 
     upserted = 0
+    if settings:
+        batch_size = min(batch_size, 20)
     for start in range(0, len(pending), batch_size):
         batch = pending[start : start + batch_size]
-        texts = [item[1] for item in batch]
-        vectors = llm_client.embed_texts(texts)
-        if len(vectors) != len(batch):
-            raise RuntimeError("embedding provider returned mismatched batch length")
-
+        cached = vector_store.reusable([item[2] for item in batch]) if isinstance(vector_store, ChromaVectorStore) else {}
+        missing = [item for item in batch if item[2] not in cached]
+        if settings:
+            reserve(settings, len(missing))
+        if missing:
+            fresh = llm_client.embed_texts([item[1] for item in missing])
+            cached.update(zip((item[2] for item in missing), fresh, strict=True))
+        vectors = [cached[item[2]] for item in batch]
         records: list[VectorRecord] = []
         for (doc_id, emb_text, content_hash, doc_obj), vec in zip(batch, vectors):
             records.append(
@@ -87,6 +107,7 @@ def sync_snapshot_vectors(
                     content_hash=content_hash,
                     document=emb_text,
                     embedding=vec,
+                    model=model,
                 )
             )
         vector_store.upsert_records(records)
@@ -98,7 +119,7 @@ def sync_snapshot_vectors(
         deleted += vector_store.delete_ids(stale_ids[start : start + batch_size])
 
     return SyncSummary(
-        snapshot_date=resolved_date,
+        snapshot_date=docs[0].snapshot_date if math and docs else resolved_date,
         total_faculty=len(docs),
         upserted=upserted,
         skipped_unchanged=skipped,
@@ -168,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     repo = MySQLFacultyRepository(settings)
-    llm_client = OpenAICompatibleLLMClient(settings)
+    llm_client = OpenAICompatibleLLMClient(settings, max_retries=0)
     vector_store = ChromaVectorStore(settings.chroma_persist_dir)
 
     summary = sync_snapshot_vectors(
@@ -177,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         llm_client=llm_client,
         vector_store=vector_store,
         batch_size=args.batch_size,
+        settings=settings,
     )
     print(
         f"Synced snapshot {summary.snapshot_date}: total={summary.total_faculty} "

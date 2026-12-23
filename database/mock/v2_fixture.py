@@ -1,7 +1,7 @@
-"""Emit SQL for a disposable test database only. Never opens a database connection."""
+"""Generate an offline synthetic vector test input. Never opens a database connection."""
 import hashlib
 import json
-from database.releases import activate, canonical_bytes, encode, project
+from database.releases import canonical_bytes, project
 
 
 def fixture():
@@ -28,10 +28,5 @@ if __name__ == "__main__":
                         help="confirm this fixture targets an isolated test database")
     args = parser.parse_args()
     key, data = fixture()
-    checksum, blob = encode(data)
     with args.output.open("x") as out:
         json.dump(dict(releaseId=key, batchRevision="smoke", **data), out)
-    print(f"""INSERT INTO data_releases
- (release_id,snapshot_date,batch_revision,ranking_version,index_collection,projection_checksum,projection)
- VALUES ('{key}','2026-12-07','smoke','cs-v2.0','jl_{key}','{checksum}',X'{blob.hex()}');""")
-    print(activate(key))

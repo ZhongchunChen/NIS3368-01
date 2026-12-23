@@ -313,7 +313,7 @@ func TestV2BudgetAndSaturation(t *testing.T) {
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		_, err := client.RecallV2(ctx, "r", "robotics", []string{"cs__a"}, "test-request")
+		_, err := client.RecallV2(ctx, "r", "robotics", []string{"cs__a"}, nil, "test-request")
 		result <- err
 	}()
 	select {

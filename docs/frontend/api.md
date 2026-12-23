@@ -53,9 +53,9 @@
 | `google_scholar.total_citations`、`observed_at` | 全时段引用量和观测日期。 |
 | `admissions.verified_notices` | 招生公告、年份口径和名额上下限。 |
 
-## 已发布目录与匹配 v2
+## 快照目录与匹配 v2
 
-`GET /api/v2/disciplines` 返回 releaseId、snapshotDate、firstYear、lastYear 和学科目录。尚未激活时返回 503，页面继续使用 v1。目录有效后切换为导师信息和我的收藏。详情与列表中的 appointmentId 在 CS 为 cs__ 加原导师 ID。
+`GET /api/v2/disciplines` 返回 releaseId、snapshotDate、firstYear、lastYear 和学科目录。releaseId 是目录内容摘要，数据直接来自最新业务快照。无可用快照时返回 503，页面继续使用 v1。目录有效后切换为导师信息和我的收藏。详情与列表中的 appointmentId 在 CS 为 cs__ 加原导师 ID。
 
 - `GET /api/v2/advisors` 支持多值 discipline、school、field、id，以及 q、period（all/recent）、sort（rank/name/publications/citations）、order（asc/desc）、page、page_size（1 到 50）。结果按任职封装 advisor。详情路径为 /api/v2/advisors/{appointmentId}。
 - `GET /api/v2/usage` 返回 ipMasked、quotaScope、limit、remaining、resetAt、aiEnabled。服务器识别的网络前缀只作提示。
@@ -67,9 +67,9 @@
 
 - 前端在本机按带学科前缀的 appointmentId 保存收藏。多选学科时按共同可比指标算分，多学科普通列表按姓名排序。仅确认同一 personId 时才在匹配结果中合并任职。
 - CS 搜索参数和匹配 filters 可同时指定 degree 与 entryYear 作为明确开放的招生硬条件。preferences 中的学位和年份仅影响评分。学位支持 phd、ms、summer。未确认年份口径不算命中。
-- CS 队列向旧起草接口附带 X-Release-ID，服务端锁定发布版本及任职，模板与内部 AI 起草使用同一份不可变资料，避免同日补导导致证据变化。另提供 POST /api/v2/drafts，接收 releaseId、appointmentId、experience 与 variant（1 或 2），只用发布投影生成免费核验模板。不同学科共用这一模板路径。
+- CS 队列向旧起草接口附带 X-Release-ID，服务端核对目录摘要及任职，模板与内部 AI 起草使用同一份不可变资料，避免同日补导导致证据变化。另提供 POST /api/v2/drafts，接收 releaseId、appointmentId、experience 与 variant（1 或 2），只用当前目录生成免费核验模板。不同学科共用这一模板路径。
 
-### 发布控制与硬条件
+### 功能开关与硬条件
 
 目录返回 workspaceEnabled 和 matchingEnabled。后端环境变量 V2_WORKSPACE_ENABLED=false 让新加载的页面使用 v1，V2_MATCHING_ENABLED=false 还会撤下 v2 匹配及重排路由，保留目录和起草。两项默认开启，改动后重建后端并刷新浏览器。生产首次迁移可先同时关闭。
 
@@ -81,7 +81,7 @@ CS 列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾�
 
 重排临时失败时保留原结果和句柄，允许手动重试。版本冲突或会话过期后重新匹配。可在装有 playwright-core 的环境运行 `CHROME_BIN=/path/to/chrome node --test frontend/preferences.test.cjs`，所有请求由本地测试样例响应。
 
-新版页面提交匹配时附带目录提供的 releaseId。旧客户端可省略。版本已切换时在创建会话和预扣前返回 409。访客先请求 usage 取得 HttpOnly 会话 Cookie，后续请求复用 Cookie 和同一次操作的幂等键。硬筛选与软偏好同时指定招生目标时必须一致。超过 20,000 条合格任职时返回 400 和 scope_too_large，需先缩小范围。
+新版页面提交匹配时附带目录提供的 releaseId。旧客户端可省略。目录内容已更新时在创建会话和预扣前返回 409。访客先请求 usage 取得 HttpOnly 会话 Cookie，后续请求复用 Cookie 和同一次操作的幂等键。硬筛选与软偏好同时指定招生目标时必须一致。超过 20,000 条合格任职时返回 400 和 scope_too_large，需先缩小范围。
 
 | 返回字段 | 计数对象 |
 |---|---|
@@ -90,11 +90,11 @@ CS 列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾�
 | candidateCount | 保存供重排的任职，最多 100 条 |
 | total | 当前权重下有分且完成人员去重的可翻页结果数 |
 
-### 学科发布范围
+### 学科开放范围
 
-后端环境变量 V2_DISCIPLINES 使用逗号分隔的学科代码，默认只开放 cs。变更后重建后端。每个开放代码都要在服务端注册评分策略，拼写错误或未注册会使启动失败。v2 目录与详情、任职 ID 直查、匹配、模板及带发布 ID 的起草使用相同的可见集合。被关闭的学科不会出现在这些结果中。旧会话包含已关闭的学科时重排返回 409。
+后端环境变量 V2_DISCIPLINES 使用逗号分隔的学科代码，默认只开放 cs。变更后重建后端。每个开放代码都要在服务端注册评分策略，拼写错误或未注册会使启动失败。v2 目录与详情、任职 ID 直查、匹配、模板及带目录摘要 的起草使用相同的可见集合。被关闭的学科不会出现在这些结果中。旧会话包含已关闭的学科时重排返回 409。
 
-这个开关控制 v2 的读取范围。库中原始记录、向量和未带发布 ID 的旧版 CS 接口有各自的生命周期。完全撤下某个来源时须同时处理旧接口、归档、缓存和索引。当前注册 cs 与 math。数学为试点，真实数据验收后按需开启。
+这个开关控制 v2 的读取范围。库中原始记录、向量和未带目录摘要 的旧版 CS 接口有各自的生命周期。完全撤下某个来源时须同时处理旧接口、归档、缓存和索引。当前注册 cs 与 math。数学为试点，真实数据验收后按需开启。
 
 ### 数学试点
 

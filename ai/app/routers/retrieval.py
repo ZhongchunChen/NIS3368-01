@@ -1,4 +1,4 @@
-"""Immutable scoped semantic retrieval. Ranking remains in Go."""
+"""Snapshot-scoped semantic retrieval. Ranking remains in Go."""
 import json
 import math
 from typing import Annotated
@@ -20,6 +20,7 @@ class Query(BaseModel):
 
 
 class Recall(Query):
+    snapshots: dict[str, str]
     release: str = Field(pattern=r"^[0-9a-f]{32}$")
     ids: list[Identifier] = Field(min_length=1, max_length=20000)
 
@@ -49,7 +50,7 @@ def scoped(collection, ids, vector, size=256, *, deadline=None):
     for start in range(0, len(keys), size):
         remaining_seconds(deadline)
         block = keys[start:start+size]
-        result = collection.query(query_embeddings=[vector], where={"appointment": {"$in": block}},
+        result = collection.query(query_embeddings=[vector], ids=block,
                                   n_results=min(len(block), 100), include=["distances"])
         for key, dist in zip(result["ids"][0], result["distances"][0], strict=True):
             if key not in block or not math.isfinite(dist):
@@ -62,14 +63,34 @@ def scoped(collection, ids, vector, size=256, *, deadline=None):
 def recall(payload: Recall, request: Request):
     import chromadb
     cfg = request.app.state.settings
-    collection = chromadb.PersistentClient(path=cfg.chroma_persist_dir).get_collection("jl_" + payload.release)
-    if collection.metadata.get("model") != cfg.llm_embedding_model or collection.metadata.get("expected") != collection.count():
-        raise HTTPException(409, "index unavailable")
+    store = chromadb.PersistentClient(path=cfg.chroma_persist_dir)
+    deadline = request.state.ai_deadline
+    from app.services.vector_store import COLLECTION_NAME
+    try:
+        collection = store.get_collection(COLLECTION_NAME)
+    except chromadb.errors.NotFoundError:
+        raise HTTPException(409, "snapshot indexing in progress") from None
+    mapping = {}
+    for appointment in payload.ids:
+        discipline, _, ident = appointment.partition("__")
+        snapshot = payload.snapshots.get(discipline)
+        if not snapshot or discipline not in ("cs", "math") or not ident:
+            raise HTTPException(400, "invalid snapshot scope")
+        mapping[f"{snapshot}:{ident}"] = appointment
+    keys = list(mapping)
+    for start in range(0, len(keys), 256):
+        remaining_seconds(deadline)
+        block = keys[start:start+256]
+        rows = collection.get(ids=block, include=["metadatas"])
+        if (set(rows["ids"]) != set(block) or
+                any(meta.get("model") != cfg.llm_embedding_model for meta in rows["metadatas"])):
+            raise HTTPException(409, "snapshot indexing in progress")
     text = redact_pii(payload.text).text.strip()
     if not text:
         raise HTTPException(400, "empty query")
     vector = _client(bounded_settings(request)).embed_texts([text])[0]
-    return {"data": {"release": payload.release, "hits": scoped(collection, payload.ids, vector, deadline=request.state.ai_deadline)}}
+    hits = scoped(collection, mapping, vector, deadline=deadline)
+    return {"data": {"release": payload.release, "hits": {mapping[k]: v for k, v in hits.items()}}}
 
 
 @router.post("/explain")

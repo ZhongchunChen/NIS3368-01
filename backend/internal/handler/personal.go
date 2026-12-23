@@ -379,13 +379,19 @@ func (h *V2) Match(c *gin.Context) {
 		}()
 		confirm = func() { setQuotaHeaders(c, quota) }
 		if !skip && charged {
-			ids := make([]string, len(entries))
-			for i, e := range entries {
-				ids[i] = e.ID
+			ids := make([]string, 0, len(entries))
+			for _, e := range entries {
+				if evidence(e) != "" {
+					ids = append(ids, e.ID)
+				}
 			}
 			stage, stop := context.WithTimeout(ctx, 12*time.Second)
 			start = time.Now()
-			observed, err := h.AI.RecallV2(stage, dir.ID, text, ids, response.RequestID(c))
+			snapshots := map[string]string{"cs": dir.WindowFor("cs").Date}
+			if w, ok := dir.Sources["math"]; ok {
+				snapshots["math"] = w.SnapshotID
+			}
+			observed, err := h.AI.RecallV2(stage, dir.ID, text, ids, snapshots, response.RequestID(c))
 			stats.Recall = time.Since(start)
 			stop()
 			if err == nil && len(observed) > 0 && len(observed) <= 100 {

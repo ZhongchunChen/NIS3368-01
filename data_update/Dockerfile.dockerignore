@@ -8,7 +8,3 @@ data_update/.venv/
 data_update/**/__pycache__/
 data_update/baseline/
 data_update/基线/
-
-!database/releases.py
-!frontend/
-!frontend/import_faculty.py

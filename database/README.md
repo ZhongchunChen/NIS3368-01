@@ -114,68 +114,19 @@ WHERE a.snapshot_date = '2026-12-07'
 ORDER BY f.school_key, f.name;
 ```
 
-## v2 不可变发布
+## 导师目录与向量同步
 
-旧库先在目标库执行 `database/migrations/001_releases.sql`。新库初始化已包含这两张表。使用已校验、完整、已导入同一 MySQL 实例的归档，确认质量报告和任职列表后从仓库根目录执行。输出文件放在仓库外的私有目录。以下示例使用已配置的 MySQL 登录路径。
+CS 使用最新的非测试 `faculty_snapshots.snapshot_date`。Go 在只读事务中批量读取导师、院校、研究证据、招生和论文归属，按任职统计年度成果。目录在进程内缓存 60 秒，过期后按需刷新。当天补导沿用业务表的合并语义，归属撤销需在源表纠正。数据导入提交后无需另行发布，浏览和结构化评分不等待向量索引。
 
-```sh
-python3 -m database.releases --source "$SNAPSHOT" --revision r1 --output "$PRIVATE/release.json" > "$PRIVATE/stage.sql"
-mysql --login-path=jiaoliu jiaoliu < "$PRIVATE/stage.sql"
-```
+- **旧库升级**　重建 backend、ai、data-update 即可。已有 `active_release`、`data_releases` 和旧 Chroma 集合保留原样，服务不再读取。历史迁移 001 和 002 仅供维护旧部署，新库不执行。旧版指针回滚随之移除，如需恢复数据请使用已验证的业务库备份。
+- **测试数据**　只在独立测试库加载 seed.sql。新版目录仅在 Go 的 APP_ENV=test 允许带 mock 标记的 CS 快照与导师。AI 后台同步跳过标记的模拟档案。
+- **接口兼容**　releaseId 仍为 32 位十六进制字符串，来自当前目录内容摘要。它用于识别过期的重排、翻页和起草请求。收到 409 时刷新目录并重新匹配。
+- **向量更新**　AI 默认每 300 秒轮询，和 v1 共用 Chroma 集合。CS 按快照日期与导师 ID 检索，数学按快照 ID 与项目任职 ID 检索。模型和脱敏文本相同的向量可跨日期复用。新日期的候选向量尚未齐备时回退到关键词匹配，不扣语义匹配日额度。同日修订到下一次同步前可能短暂使用旧向量。
+- **费用**　V2_EMBED_DAILY_DOCUMENTS 限制后台索引每天新增的文档份数，默认 0。每份至多 4000 字符，按 AI 时区自然日计算，调用前按小批次预留。计数存放在 Chroma 持久卷，失败也保留已预留量。它不限制用户查询或供应商的实际金额。不要并行运行离线写入器。
+- **验证**　`sudo ./scripts/deploy_cs.sh` 会对照 CS 的两个目录。可用 `sudo docker compose logs --tail 100 ai` 查看后台同步。手动触发同步见根目录 README。
 
-记录命令打印的 32 位 release ID。在切换前用同一 JSON 构建独立向量集合，核对数量、抽样、模型与校验值，失败则停止。SQL 存储压缩投影，按实际文件大小检查 max_allowed_packet。禁止从累计合并行重建当日关联。激活和回退均用已验证的目标 ID，核对返回值。
+## 数学试点
 
-```sh
-python3 -m database.releases --activate "$RELEASE_ID" | mysql --login-path=jiaoliu jiaoliu
-```
+初始化 math_schema.sql，按需执行 roles.sql 和 math_roles.sql，导入数学试点数据后设置 V2_DISCIPLINES=cs,math 或 math，重建 backend 和 ai。两个服务按 captured_at 和 snapshot_id 选择最新的 journal-fractional-v1 快照，保留独立的七年统计窗口、项目任职和按合作者及机构数折算的成果。数学采集工具原有的 math_current_snapshot 仅供采集侧使用。仅运行 CS 时无需数学表。
 
-切换只改唯一活动指针。旧会话请求遇版本差异返回 409。保留旧投影和向量集合。停用 v2 后可用 001_rollback.sql 改名归档。日常服务只需读取发布表。主键直接定位版本，唯一索引限制日期和批次，年度计数在归档阶段预聚合。未取得真实 EXPLAIN 数据前不添加推测性业务索引。
-
-离线建索引前停用共享同一 Chroma 目录的进程，使用与线上一致的 Python 3.12 环境、嵌入模型和 CHROMA_PERSIST_DIR。建索引会向嵌入供应商发送脱敏研究文本并产生费用，仅对已批准来源和预算执行。发布 ID 取规范 JSON 字节与批次名拼接后 SHA-256 的前 32 位，独立于 gzip 实现。worker 会复算 ID 并拒绝篡改和重复任职。MySQL 另存压缩字节的校验值。旧版缺少 batchRevision 的中间 JSON 请从完整归档重新生成并使用新批次名。
-
-先做离线预检。此步骤只统计任职、学科、脱敏后文档数、字符总数和模型名，不连接 Chroma 或模型。字符数不能直接换算为供应商计费 token。PRIVATE 应使用绝对路径。
-
-```sh
-(cd ai && python -m worker.index_release "$PRIVATE/release.json" --dry-run)
-```
-
-在来源和预算核准后构建集合。构建完成后自动逐条回读核对。第二条命令可以单独复验已建集合，不调用模型。嵌入式 Chroma 的读取服务在构建和复验时都应保持停止。
-
-```sh
-(cd ai && python -m worker.index_release "$PRIVATE/release.json")
-(cd ai && python -m worker.index_release "$PRIVATE/release.json" --verify)
-```
-
-校验包含模型名、余弦距离、规模、完整 ID 集合、归属元数据和脱敏文本 SHA-256。旧版缺少 text_sha256 的集合不能通过新校验，应使用新批次构建并保留旧版供回滚。摘要能发现映射错误与文本变化，无法证明模型实际产出的向量质量。发布前仍需人工核对来源和抽样查询。
-
-核对输出的 ID 与条数再重启读取服务。建库中断后保留旧活动指针，新建批次进行重试，禁止把不完整集合标记为已验收。切换 SQL 仅检查投影完整性，无法代替外部向量集合的抽样检查。
-
-## 数学试点与联合发布
-
-数学导入与线上推荐分开切换。采集器维护 `math_current_snapshot`，v2 API 只读 `active_release` 指向的不可变投影。只运行 CS 时无需建数学表或执行 002。
-
-1. 在已有 v2 库上先执行 `database/math_schema.sql`，再一次性执行 `database/migrations/002_math_releases.sql`。已有 CS 版本保留原日期外键。数学使用快照内容 ID 外键，联合发布同时绑定两者。每次发布使用新批次名。
-2. 使用专用导入账号时，由管理员执行 `database/math_roles.sql`，将 `jl_math_import` 设为该账号的默认角色。示例库名为 jiaoliu。配置 `MATH_MYSQL_USER`、`MATH_MYSQL_PASSWORD`。API 角色无需访问数学原表。
-3. 按[试点流程](../data_update/math_pilot/README.md)核验并同步同一份 snapshot.json。确认来源授权、样本范围、署名归属和任职身份。使用安装了 data_update/requirements.lock 的环境从仓库根目录执行下列命令。CS_ARCHIVE 指向已入库的完整 CS 归档，MATH_JSON 指向同一数学快照文件，PRIVATE 为私有工作目录。
-
-```sh
-python -m database.releases --source "$CS_ARCHIVE" --math-snapshot "$MATH_JSON" \
-  --revision joint_001 --output "$PRIVATE/joint.json" > "$PRIVATE/joint.sql"
-mysql --login-path=jiaoliu jiaoliu < "$PRIVATE/joint.sql"
-(cd ai && python -m worker.index_release "$PRIVATE/joint.json" --dry-run)
-```
-
-4. 仅发数学时省略 `--source`。按上节执行向量构建、独立复验和激活，使用对应 JSON 与发布 ID。按需设置 `V2_DISCIPLINES=cs,math` 或 `math` 并重建后端。若开放学科与发布内容没有交集，目录不可用。只改当前数学快照指针不会刷新推荐。
-5. 回切旧版 CS 前先确保开放范围包含 cs，再激活已验证的 CS 发布 ID。无需删除数学表。002_rollback.sql 仅用于已无任何数学发布引用的库，仍有引用时会拒绝执行。保留历史版本供复验。
-
-`python -m unittest database.test_math_release` 使用合成署名与项目。设置 MYSQL_TEST_COMMAND 后会创建并清理独立测试库，验证采集入库、重复同步、迁移、三种发布和回切。另提供以 /jiaoliu 结尾的 TEST_MYSQL_DSN 时，会调用 Go 校验联合发布及学科开关。仅在可丢弃的测试实例执行。
-
-## CS 自动发布
-
-自动发布复用现有两张发布表和同一 MySQL。首次启用前确认数据库已完成 001 迁移、原始快照已入库，并保留对应的完整发布目录。不能用累积合并的业务行代替当天完整归档。测试库与实际运行库分离。仅 `APP_ENV=test` 接受 `smoke`、`mock`、`test` 三个保留的发布批次。
-
-- **授权**　分权环境由迁移账号重放 `roles.sql`，AI 的 `jl_ai` 只读两张发布表，导入账号保留 `jl_import`，另为 `PUBLISH_MYSQL_USER` 和 `PUBLISH_MYSQL_PASSWORD` 指定已启用 `jl_publish` 的账号。未配置时复用导入凭据。AI 与 data-update 共享独立的 `V2_PUBLISH_TOKEN`，只能用于内网建索引接口。请勿放进前端或提交到 Git。
-- **运行**　启用后由 data-update 调度器、run 或 sync 触发。检查质量报告和完整归档，根据内容和模型生成版本，写入不可变投影。在 AI 进程内按任职 ID、模型、脱敏文本摘要复用已有向量，增量写入独立 Chroma 集合。逐项验证集合后才有条件地切换活动指针。只有存在研究文本或论文标题的任职才生成向量。日志分别记录任职数、文档数和压缩前后字节数。保留现有压缩存储，首次全量运行时检查 SQL 十六进制载荷约为压缩体积的两倍，须低于服务器 max_allowed_packet。
-- **额度**　`V2_EMBED_DAILY_DOCUMENTS` 仅限制自动发布新增的文档份数，按 AI 时区自然日计数。每份最多 4000 个字符，发送前脱敏。额度按整批新增需求预留，记录在 Chroma 持久卷内的 SQLite 文件中。发生超时或失败也不返还预留量。它不限制在线查询、套磁信、手动离线脚本或供应商实际金额。使用单个 AI 进程持有嵌入式 Chroma，禁止同时运行离线写入器。
-- **故障处理**　导入与发布分别记入 history/database-update.json。索引失败不会切换指针，调度器五分钟后重试，已写入且摘要匹配的文档不再重复请求。用 `sudo docker compose logs --tail 100 ai data-update` 排查。已启用独立发布密钥时旧版定时向量同步停用。不要同时为同一批次手动触发 v1 同步。
-- **回滚**　先暂停 data-update 并确认已无在途任务，再按上文使用已核验的历史 ID 执行 --activate。已记为发布成功的同一归档不会在常规轮询时重新激活。强制 sync、新快照或变更模型会再次触发发布。长期冻结时保持调度器暂停或同时取消两端的发布密钥并关闭旧版定时同步。CS 自动任务拒绝替换更新日期的发布以及数学、联合发布。切换至联合发布前应停用 CS 单独自动发布。
+使用 MYSQL_TEST_COMMAND 指向隔离测试实例运行 `python3 -m unittest database.test_math_release`。同时提供以 /jiaoliu 结尾的 TEST_MYSQL_DSN 时，会在临时库中验证 Go 的 CS、数学、混合目录及同日变更。

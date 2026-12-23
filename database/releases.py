@@ -1,11 +1,8 @@
 """Build an immutable v2 projection from a verified complete archive, never an upsert union."""
-import argparse
 import gzip
 import hashlib
 import json
-from pathlib import Path
 import re
-import sys
 from collections import defaultdict
 
 from database.init_mysql import load_snapshot
@@ -80,47 +77,3 @@ def canonical_bytes(data):
 def encode(data):
     blob = gzip.compress(canonical_bytes(data), mtime=0)
     return hashlib.sha256(blob).hexdigest(), blob
-
-
-def activate(key):
-    if not re.fullmatch("[0-9a-f]{32}", key):
-        raise ValueError("invalid release id")
-    return f"""INSERT INTO active_release(slot,release_id)
- SELECT 1,release_id FROM data_releases WHERE release_id='{key}' AND SHA2(projection,256)=projection_checksum
- ON DUPLICATE KEY UPDATE release_id='{key}', activated_at=CURRENT_TIMESTAMP;
-SELECT release_id FROM active_release WHERE slot=1;"""
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--activate")
-    parser.add_argument("--source", type=Path)
-    parser.add_argument("--math-snapshot", type=Path)
-    parser.add_argument("--revision")
-    parser.add_argument("--output", type=Path)
-    args = parser.parse_args()
-    if args.activate:
-        print(activate(args.activate))
-        return
-    if not ((args.source or args.math_snapshot) and args.output and re.fullmatch("[a-z0-9_-]{1,64}", args.revision or "")):
-        parser.error("provide --source or --math-snapshot, --revision and --output")
-    data = build(args.source) if args.source else None
-    math_col = math_value = ""
-    if args.math_snapshot:
-        from database.math_release import combine
-        data = combine(data, args.math_snapshot)
-        math_col = ",math_snapshot_id"
-        math_value = ",'" + data["sources"]["math"]["snapshotId"] + "'"
-    cs_date = "'" + data["snapshotDate"] + "'" if args.source else "NULL"
-    checksum, blob = encode(data)
-    key = hashlib.sha256(canonical_bytes(data) + args.revision.encode()).hexdigest()[:32]
-    with args.output.open("x") as out:
-        json.dump(dict(releaseId=key, batchRevision=args.revision, **data), out, ensure_ascii=False)
-    print(f"""INSERT INTO data_releases
- (release_id,snapshot_date,batch_revision,ranking_version,index_collection,projection_checksum,projection{math_col})
- VALUES ('{key}',{cs_date},'{args.revision}','{data["rankingVersion"]}','jl_{key}','{checksum}',X'{blob.hex()}'{math_value});""")
-    print(key, file=sys.stderr)
-
-
-if __name__ == "__main__":
-    main()

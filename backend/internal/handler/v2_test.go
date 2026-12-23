@@ -60,7 +60,7 @@ func TestV2Catalog(t *testing.T) {
 
 type testRetrieval struct{ calls int }
 
-func (m *testRetrieval) RecallV2(ctx context.Context, release, text string, ids []string, requestID string) (map[string]float64, error) {
+func (m *testRetrieval) RecallV2(ctx context.Context, release, text string, ids []string, snapshots map[string]string, requestID string) (map[string]float64, error) {
 	m.calls++
 	if text == "bad" {
 		return map[string]float64{"outside": 1}, nil

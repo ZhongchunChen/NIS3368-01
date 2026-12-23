@@ -60,7 +60,7 @@ jobs:
       - run: |
           python -m pip install -r ai/requirements.lock
           python -m pip check
-          (cd ai && JL_RELEASE_TEST_PORT=3307 python -m pytest -q tests)
+          (cd ai && python -m pytest -q tests)
           python -m unittest database.test_snapshot_merge database.test_releases backend.evaluation.test_blind
           node frontend/test.cjs
           node frontend/smoke.cjs

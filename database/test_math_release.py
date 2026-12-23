@@ -1,21 +1,16 @@
 """Offline pilot snapshot and optional disposable MySQL release round trip."""
-import io
 import json
 import os
 import subprocess
-import tempfile
 import unittest
-from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 from data_update.math_pilot import database as pilot
 from data_update.math_pilot.pipeline import snapshot_id
-from database import releases
 from database.init_mysql import import_to_mysql
 from database.math_release import PILOT_METHOD, project_math
-from database.mock.v2_fixture import fixture
 
 ROOT = Path(__file__).parent
 
@@ -67,7 +62,7 @@ class MathRelease(unittest.TestCase):
             project_math(data)
 
     @unittest.skipUnless(os.environ.get("MYSQL_TEST_COMMAND"), "requires disposable MySQL")
-    def test_activate(self):
+    def test_direct_snapshot(self):
         cmd = json.loads(os.environ["MYSQL_TEST_COMMAND"])
         db = "math_test_" + uuid4().hex
         self.addCleanup(subprocess.run, cmd, input=f"DROP DATABASE IF EXISTS {db}", text=True, check=True)
@@ -78,37 +73,14 @@ class MathRelease(unittest.TestCase):
             return subprocess.check_output(cmd, input=statement, text=True).strip()
 
         sql((ROOT/"math_schema.sql").read_text())
-        migrate = (ROOT/"migrations/002_math_releases.sql").read_text()
-        sql(migrate)
-        sql((ROOT/"migrations/002_rollback.sql").read_text())
-        sql(migrate)
         with patch.object(pilot, "connection", return_value=(cmd, os.environ.copy())):
             pilot.publish(None, sample())
             pilot.publish(None, sample())
         self.assertEqual(sql("SELECT COUNT(*) FROM math_appointments"), "2")
-        sql("INSERT INTO faculty_snapshots VALUES ('2026-12-07',2022,2026,'{}')")
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder)/"snapshot.json"
-            path.write_text(json.dumps(sample()))
-            keys = []
-            for rev in ("cs", "math", "both"):
-                out = Path(folder)/(rev+".json")
-                args = ["releases", "--revision", rev, "--output", str(out)]
-                if rev != "math":
-                    args += ["--source", folder]
-                if rev != "cs":
-                    args += ["--math-snapshot", str(path)]
-                with patch("sys.argv", args), patch.object(releases, "build", return_value=fixture()[1]), \
-                        redirect_stdout(io.StringIO()) as buf, redirect_stderr(io.StringIO()):
-                    releases.main()
-                sql(buf.getvalue())
-                payload = json.loads(out.read_text())
-                keys.append(payload["releaseId"])
-                self.assertEqual(sql(releases.activate(keys[-1])), keys[-1])
-            self.assertEqual(len(payload["entries"]), 5)
-            dsn = os.environ.get("TEST_MYSQL_DSN", "")
-            if dsn.endswith("/jiaoliu"):
-                env = dict(os.environ, MATH_TEST_DSN=dsn.removesuffix("jiaoliu")+db)
-                subprocess.run(["go", "test", "-count=1", "-tags=integration", "./internal/discipline",
-                                "-run", "TestMixedReleaseStore"], cwd=ROOT.parent/"backend", env=env, check=True)
-            self.assertEqual(sql(releases.activate(keys[0])), keys[0])
+        sql((ROOT/"mock/seed.sql").read_text().replace("`jiaoliu`", f"`{db}`"))
+        self.assertEqual(sql("SHOW TABLES LIKE 'active_release'"), "")
+        dsn = os.environ.get("TEST_MYSQL_DSN", "")
+        if dsn.endswith("/jiaoliu"):
+            env = dict(os.environ, MATH_TEST_DSN=dsn.removesuffix("jiaoliu")+db+"?parseTime=true")
+            subprocess.run(["go", "test", "-count=1", "-tags=integration", "./internal/discipline",
+                            "-run", "TestMixedSnapshotStore"], cwd=ROOT.parent/"backend", env=env, check=True)

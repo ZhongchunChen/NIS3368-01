@@ -159,3 +159,42 @@ def test_sync_snapshot_vectors_prunes_removed_faculty_without_affecting_other_sn
     # Earlier snapshot remains untouched
     nov_hits = [h.faculty_id for h in store.query("2026-11-30", [1.0, 0.0, 0.0], top_k=10)]
     assert nov_hits == ["stanford-alice-chen"]
+
+
+def test_shared_live_vectors_limit_and_recall(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.config import load_settings
+    from app.routers import retrieval
+    from app.services.vector_store import ChromaVectorStore
+
+    cfg = load_settings({"CHROMA_PERSIST_DIR": str(tmp_path), "EMBEDDING_MODEL": "local"})
+    store = ChromaVectorStore(str(tmp_path))
+    monkeypatch.setenv("V2_EMBED_DAILY_DOCUMENTS", "3")
+    docs = _sample_docs()
+    repo = _FakeRepo(docs)
+    model = _FakeEmbedder()
+    options = dict(repo=repo, llm_client=model, vector_store=store, settings=cfg)
+    sync_snapshot_vectors("2026-12-07", **options)
+    assert len(model.calls) == 1
+    assert "Alice" not in str(model.calls)
+    day = "2026-12-08"
+    docs.extend([replace(d, snapshot_date=day) for d in docs])
+    assert sync_snapshot_vectors(day, **options).upserted == 3
+    assert len(model.calls) == 1
+    docs[-1] = replace(docs[-1], topics=("changed",))
+    with pytest.raises(OverflowError):
+        sync_snapshot_vectors(day, **options)
+    request = SimpleNamespace(state=SimpleNamespace(ai_deadline=None),
+                              app=SimpleNamespace(state=SimpleNamespace(settings=cfg)))
+    monkeypatch.setattr(retrieval, "_client", lambda cfg: model)
+    payload = retrieval.Recall(text="language", ids=["cs__stanford-alice-chen", "cs__stanford-bob-lee"],
+                               snapshots={"cs": day}, release="a"*32)
+    hits = retrieval.recall(payload, request)["data"]["hits"]
+    assert hits == pytest.approx({"cs__stanford-alice-chen": 1., "cs__stanford-bob-lee": 0.})
+    payload.snapshots["cs"] = "2026-12-09"
+    with pytest.raises(HTTPException) as exc:
+        retrieval.recall(payload, request)
+    assert exc.value.status_code == 409

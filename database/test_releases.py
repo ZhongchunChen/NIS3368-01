@@ -1,5 +1,5 @@
 import unittest
-from database.releases import project, encode, activate
+from database.releases import project, encode
 
 
 class Releases(unittest.TestCase):
@@ -17,8 +17,6 @@ class Releases(unittest.TestCase):
         self.assertEqual(entry([])["advisor"]["papers"], [])
         with self.assertRaises(ValueError):
             entry([work, work])
-        with self.assertRaises(ValueError):
-            activate("bad")
 
     def test_archive_formats_and_per_appointment_evidence(self):
         from pathlib import Path

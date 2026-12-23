@@ -70,7 +70,7 @@ sudo docker compose exec -T mysql \
 ```
 
 ### Vector Synchronization (Automatic + On-Demand After Snapshot Import)
-The `ai` service runs an **in-process background vector sync scheduler** automatically on startup and every `VECTOR_SYNC_INTERVAL_SECONDS` (default `300s`) sharing the live `ChromaVectorStore` instance. Whenever a new snapshot is imported into MySQL (e.g., via `database/init_mysql.py` or `seed.sql`), the scheduler picks it up automatically with zero SQLite lock contention.
+The `ai` service runs an **in-process background vector sync scheduler** automatically on startup and every `VECTOR_SYNC_INTERVAL_SECONDS` (default `300s`) sharing the live `ChromaVectorStore` instance. Whenever a new snapshot is imported into MySQL (e.g., via `database/init_mysql.py`), the scheduler picks it up automatically with zero SQLite lock contention.
 
 To trigger an **immediate** sync right after loading a snapshot (without waiting for the next polling interval):
 ```bash
@@ -185,21 +185,10 @@ When a newer `snapshot_date` row is inserted into `faculty_snapshots` (e.g., via
 
 ---
 
-## 4. v2 Release-Backed Directory, Personalized Matching & Rollout Verification
+## 4. v2 Snapshot Directory and Personalized Matching
 
-### 4.1 Immutable Release Migration, Roles & Offline Indexing
-For existing databases, apply `database/migrations/001_releases.sql` (fresh databases include `data_releases` and `active_release` in `database/schema.sql`) and least-privilege roles from `database/roles.sql`:
-```bash
-mysql -h 127.0.0.1 -P 3307 -u root -p jiaoliu < database/migrations/001_releases.sql
-mysql -h 127.0.0.1 -P 3307 -u root -p < database/roles.sql
-```
-Stage, index (using the locked Python 3.12 AI environment), and atomically activate a verified snapshot release (see `database/README.md` for full rollback steps with `001_rollback.sql`):
-```bash
-python3 -m database.releases --source "$SNAPSHOT_DIR" --revision r1 --output "$PRIVATE/release.json" > "$PRIVATE/stage.sql"
-mysql -h 127.0.0.1 -P 3307 -u root -p jiaoliu < "$PRIVATE/stage.sql"
-(cd ai && ANONYMIZED_TELEMETRY=FALSE python -m worker.index_release "$PRIVATE/release.json")
-python3 -m database.releases --activate "$RELEASE_ID" | mysql -h 127.0.0.1 -P 3307 -u root -p jiaoliu
-```
+### 4.1 Read from MySQL
+Use the regular CS import and database roles. For a local CS stack run `sudo ./scripts/deploy_cs.sh` from the repository root. Verify identical snapshot dates and counts across both directory endpoints. Check that keyword fallback is available while background vector sync catches up. No activation command or release tables are required.
 
 ### 4.2 Automated v2 Unit, Redis, MySQL & Recall Diagnostics
 ```bash
@@ -234,7 +223,7 @@ curl -sS "$BASE/api/v2/usage"
 #   V2_WORKSPACE_ENABLED=false  -> frontend falls back to v1 workspace while keeping v2 APIs testable
 #   V2_MATCHING_ENABLED=false   -> unmounts /api/v2/matches and /api/v2/matches/reorder (returns 404)
 ```
-Against a disposable loopback stack with `APP_ENV=test`, `python -m database.mock.v2_fixture /private/test.json --disposable-test-db` and `ai/tests/offline_server.py`:
+Against a disposable loopback stack with `APP_ENV=test`, `database/mock/seed.sql` and `ai/tests/offline_server.py`:
 ```bash
 # Scoped semantic match, guest cookie isolation (410 cross-guest), Idempotency-Key replay/conflict (409),
 # stale X-Release-ID draft rejection (409), and middle-draft template fallback refund:

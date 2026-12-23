@@ -87,25 +87,23 @@ sudo docker compose run --rm data-update run
 
 每日 23:59（Asia/Shanghai），Compose 的 `data-update` 服务自动执行同一流程。已有日期的历史快照保留，同一天重复导入按唯一键合并。已有发布包可用 `sudo docker compose run --rm data-update sync` 补导入。见 [采集与定时更新](data_update/README.md)。
 
-- **仅限旧版且未启用自动发布时，触发 Chroma 向量同步**（AI 服务每 `VECTOR_SYNC_INTERVAL_SECONDS=300` 秒也会自动在进程内轮询同步）：
+- **手动触发共享 Chroma 向量同步**（AI 服务每 `VECTOR_SYNC_INTERVAL_SECONDS=300` 秒也会自动在进程内轮询同步）：
 
 ```bash
 sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
 ```
 
-完成后访问 `http://127.0.0.1:8080/`。尚未激活 v2 发布版本时，浏览器使用原有四个入口。上述定时同步和手动触发仅更新 v1 向量集合。
+完成后访问 `http://127.0.0.1:8080/`。新版直接读取业务表，用已有 MySQL 数据即可启动。导入成功后，导师目录最多缓存 60 秒，无需准备归档、发布密钥或切换版本。
 
-### 4. 启用新版导师信息与我的收藏
+### 4. 新版导师信息与我的收藏
 
-已有数据库先确认已执行 `database/migrations/001_releases.sql`。CS 每日导入与发布现已串联。一次性在本机 `.env` 设置独立随机密钥 `V2_PUBLISH_TOKEN`（至少 32 个字符，与内部 API 密钥不同），并按来源授权和费用预算设置 `V2_EMBED_DAILY_DOCUMENTS`。默认空密钥关闭自动发布，零额度只允许复用向量。分权部署先更新 [角色授权和运行说明](database/README.md#cs-自动发布)。
-
-已有 `faculty_data/history/latest` 且通过质量检查时，可在项目根目录执行以下命令。脚本构建镜像，检查归档，启动服务并通过网关核对版本、快照日期及人数。
+已有全套服务的本机可运行以下命令重建服务并通过网关对照两个接口的 CS 日期及人数。
 
 ```bash
 sudo ./scripts/deploy_cs.sh
 ```
 
-首次没有归档时先按第 3 节采集。启用自动发布后，调度器会补发已导入的最新归档，此后每次成功导入都会触发发布。v1 定时向量同步随之停用，账号等原有接口继续使用。未激活可用版本时前端可回退到 v1。保留 `V2_WORKSPACE_ENABLED` 和 `V2_MATCHING_ENABLED` 两个独立开关。数学与联合发布仍按[手动发布说明](database/README.md#v2-不可变发布)运行。
+v1、v2 共用后台向量同步。使用外部模型前确认数据授权，按需在 `.env` 设置每日新增文档上限 `V2_EMBED_DAILY_DOCUMENTS`，示例默认 0。向量未就绪时保留浏览、排序和关键词匹配。两项功能开关 `V2_WORKSPACE_ENABLED` 和 `V2_MATCHING_ENABLED` 继续独立生效。学科接入、同步延迟和旧库兼容见[数据库说明](database/README.md#导师目录与向量同步)。
 
 - **导师信息** 合并检索和学术排序。AI 搜索先按硬条件筛选，最多召回 100 条任职。Go 按研究、招生、活跃度、引用和院校偏好计算分数与覆盖率，模型仅解释初排前五项。已有候选调权和翻页免费。
 - **我的收藏** 支持分组、跨组勾选、粘贴经历或本地读取 TXT。一次确认最大额度，逐封生成，失败时停止队列。收藏按身份保存在本机，素材和草稿仅在页面内存中保存。
@@ -145,4 +143,4 @@ sudo ./scripts/deploy_cs.sh
 
 使用 `./data_update/refresh-faculty run --fresh` 可在独立目录中执行空库更新。新快照包含独立的 DBLP 账本、合并后的逐篇署名和按来源记录的总引用。建议先检查版本证据、作者归属与字段缺口，再导入数据库。详见[采集、验收与导入说明](data_update/README.md)。
 
-数学试点可单独或与 CS 联合发布，默认仍只开放 CS。参见[数据库迁移与回切](database/README.md#数学试点与联合发布)和[数学推荐指标](docs/frontend/api.md#数学试点)。
+数学试点可单独展示或与 CS 混合检索，默认只开放 CS。参见[数学数据接入](database/README.md#数学试点)和[数学推荐指标](docs/frontend/api.md#数学试点)。

@@ -25,7 +25,7 @@ type ReleaseSource interface {
 }
 
 type Retrieval interface {
-	RecallV2(context.Context, string, string, []string, string) (map[string]float64, error)
+	RecallV2(context.Context, string, string, []string, map[string]string, string) (map[string]float64, error)
 	ExplainV2(context.Context, string, map[string]string, string) map[string]string
 }
 
@@ -54,7 +54,7 @@ type directory struct {
 func (h *V2) catalog(c *gin.Context) *directory {
 	cat, err := h.Source.Load(c.Request.Context())
 	if err != nil {
-		response.ServiceUnavailable(c, "no verified release")
+		response.ServiceUnavailable(c, "no available snapshot")
 		return nil
 	}
 	h.mu.Lock()
@@ -68,7 +68,7 @@ func (h *V2) catalog(c *gin.Context) *directory {
 	}
 	engines, err := registry.Build(cat)
 	if err != nil {
-		response.ServiceUnavailable(c, "unsupported release")
+		response.ServiceUnavailable(c, "unsupported snapshot")
 		return nil
 	}
 	dir := &directory{Catalog: cat, bySchool: make(map[string][]*d.Entry), schools: map[string]string{}, fields: []string{}, engines: engines, registry: registry}

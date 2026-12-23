@@ -17,8 +17,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 RUN python -m playwright install --with-deps --only-shell chromium \
     && find /var/lib/apt/lists -type f -delete
 COPY data_update/ ./data_update/
-COPY database/init_mysql.py database/schema.sql database/releases.py ./database/
-COPY frontend/import_faculty.py ./frontend/
+COPY database/init_mysql.py database/schema.sql ./database/
 RUN mkdir -p /workspace/faculty_data && chown updater:updater /workspace/faculty_data
 
 USER updater

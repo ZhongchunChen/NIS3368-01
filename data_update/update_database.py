@@ -60,39 +60,7 @@ def merge_release(release):
     )
 
 
-def checked_source(release):
-    report = release / "质量监控.json"
-    if not report.is_file() or json.loads(report.read_bytes()).get("critical") is not False:
-        raise ValueError("missing or failed coverage gate")
-    return release / TITLE
-
-
-def publish_pending(release, state, journal, *, force=False, strict=False):
-    if not release or not os.getenv("V2_PUBLISH_TOKEN"):
-        return
-    marker = [release.name, os.environ["EMBEDDING_MODEL"]]
-    if not force and state.get("published") == marker and state.get("retry_marker") != marker:
-        return
-    if not force and state.get("retry_marker") == marker and state.get("retry_publish_at", 0) > time.time():
-        return
-    from .publish import publish
-    try:
-        key = publish(checked_source(release))
-    except Exception as exc:
-        state["retry_marker"] = marker
-        state["retry_publish_at"] = int(time.time()) + RETRY_SECONDS
-        writejson(journal, state)
-        LOG.error("V2 publication failed (%s), keeping previous release", type(exc).__name__)
-        if strict:
-            raise
-        return
-    state.update(published=marker, release_id=key)
-    state.pop("retry_publish_at", None)
-    state.pop("retry_marker", None)
-    writejson(journal, state)
-
-
-def update(config, *, cycle=None, sync_only=False, force=False, strict=False):
+def update(config, *, cycle=None, sync_only=False, force=False):
     history = config["history_dir"]
     journal = history / "database-update.json"
     with locked(history / ".database-update.lock"):
@@ -109,12 +77,10 @@ def update(config, *, cycle=None, sync_only=False, force=False, strict=False):
                 state.pop("pending")
                 if pending["cycle"] == cycle and not sync_only:
                     writejson(journal, state)
-                    publish_pending(release, state, journal, strict=strict)
                     return
             writejson(journal, state)
 
         if sync_only:
-            publish_pending(release, state, journal, force=force, strict=strict)
             if force and release is None:
                 raise ValueError("No verified faculty release is available to import.")
             return
@@ -133,7 +99,6 @@ def update(config, *, cycle=None, sync_only=False, force=False, strict=False):
         if cycle:
             state["completed_cycle"] = cycle
         writejson(journal, state)
-        publish_pending(release, state, journal, strict=strict)
 
 
 def daily_window(now, start_time):
@@ -182,7 +147,7 @@ def main():
         schedule(config)
     else:
         syncing = args.command == "sync"
-        update(config, sync_only=syncing, force=syncing, strict=True)
+        update(config, sync_only=syncing, force=syncing)
 
 
 if __name__ == "__main__":
