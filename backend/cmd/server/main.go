@@ -20,9 +20,11 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/recommendation"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/telemetry"
 )
 
 func main() {
+	telemetry.ConfigureLogs("backend")
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "server exited with error: %v\n", err)
 		os.Exit(1)
@@ -107,8 +109,12 @@ func run() error {
 		return fmt.Errorf("init jwt manager: %w", err)
 	}
 
+	var traffic, aiTraffic telemetry.Counter
 	aiClient := service.NewBoundedHTTPAIClient(cfg.AI.ServiceURL, cfg.AI.InternalToken, cfg.AI.Timeout, cfg.AI.MaxInFlight)
 
+	if client, ok := aiClient.(*service.HTTPAIClient); ok {
+		client.Traffic = &aiTraffic
+	}
 	snapshotSvc := service.NewSnapshotService(snapshotRepo)
 	schoolSvc := service.NewSchoolService(snapshotSvc, schoolRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
 	facultySvc := service.NewFacultyService(snapshotSvc, schoolRepo, facultyRepo).WithCache(queryCache, cfg.Cache.QueryTTL)
@@ -122,8 +128,9 @@ func run() error {
 	generation := handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc, authSvc, log)
 	generation.Releases = &discipline.Store{DB: db, Enabled: cfg.V2Disciplines, AllowFixtures: cfg.AppEnv == "test"}
 	retrieval, _ := aiClient.(handler.Retrieval)
-	var metrics observation
+	metrics := observation{redis: repository.PingRedis(redisClient)}
 	router := newRouter(cfg, log, RouterDeps{
+		Traffic:  &traffic,
 		Feedback: &handler.Feedback{DB: db},
 		ReadyChecks: map[string]handler.CheckFunc{
 			"mysql": repository.PingMySQL(db),
@@ -167,6 +174,8 @@ func run() error {
 	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go metrics.run(sigCtx, db, cfg.AI.ServiceURL)
+	go traffic.Run(sigCtx, db, "backend")
+	go aiTraffic.Run(sigCtx, db, "ai")
 
 	select {
 	case err := <-errCh:
@@ -184,6 +193,8 @@ func run() error {
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			return fmt.Errorf("graceful shutdown: %w", err)
 		}
+		traffic.Flush(shutdownCtx, db, "backend")
+		aiTraffic.Flush(shutdownCtx, db, "ai")
 		log.Info("backend server stopped cleanly")
 		return nil
 	}

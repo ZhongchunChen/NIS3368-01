@@ -15,6 +15,7 @@ import (
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/private"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/telemetry"
 )
 
 func address(key string) string {
@@ -48,6 +49,7 @@ func provider() mailer.MailProvider {
 	return mailer.SMTP{Addr: private.Required("SMTP_ADDR"), Username: private.Required("SMTP_USER"), Password: private.Required("SMTP_PASSWORD")}
 }
 func main() {
+	telemetry.ConfigureLogs("mail-worker")
 	if len(os.Args) > 1 {
 		if len(os.Args) != 2 || os.Args[1] != "test-send" {
 			log.Fatal("usage: mail-worker [test-send]")

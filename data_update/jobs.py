@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -156,6 +157,29 @@ def mysql(subject):
     return command, {**os.environ, "MYSQL_PWD": password}
 
 
+_PHASES = {"collecting", "collected", "collection_failed", "invalid", "pending",
+           "import_failed", "imported"}
+
+
+def record_event(subject, batch, phase, scheduled):
+    """Send only fixed event labels. Telemetry cannot change a publish decision."""
+    if os.getenv("COLLECTION_METRICS", "").lower() != "true":
+        return
+    if (subject not in SUBJECTS or phase not in _PHASES
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", batch)):
+        return
+    try:
+        command, env = mysql(subject)
+        # Every string interpolated below is restricted to a fixed alphabet.
+        sql = ("INSERT INTO ops_collection_events(discipline_id,batch,phase,scheduled) "
+               f"VALUES('{subject}','{batch}','{phase}',{int(bool(scheduled))})")
+        subprocess.run([*command, "--database=" + os.getenv("MYSQL_DATABASE", "jiaoliu")],
+                       input=sql.encode(), env=env, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True, timeout=5)
+    except (KeyError, OSError, subprocess.SubprocessError):
+        LOG.warning("collection telemetry unavailable for %s", subject)
+
+
 def publish(subject, data):
     command, env = mysql(subject)
     name = os.getenv("MYSQL_DATABASE", "jiaoliu")
@@ -189,10 +213,17 @@ def job(config, subject, action, *, cycle=None, interval=1):
                 elapsed = (cycle - datetime.fromisoformat(state["cycle"]).date()).days
                 if elapsed < (interval if state["phase"] == "imported" else 1):
                     return
+
+        def checkpoint():
+            writejson(journal, state)
+            # Offline collect and verify commands must never contact MySQL.
+            if action in ("run", "sync"):
+                record_event(subject, state["batch"], state["phase"], cycle)
+
         if action in ("collect", "run"):
             batch = datetime.now(ZoneInfo(config["timezone"])).strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:8]
             state = {"batch": batch, "phase": "collecting", "cycle": cycle.isoformat() if cycle else None}
-            writejson(journal, state)
+            checkpoint()
             root = base / batch
             root.mkdir()
             LOG.info("%s collecting in %s", subject, root)
@@ -200,10 +231,10 @@ def job(config, subject, action, *, cycle=None, interval=1):
                 collect(config, subject, root)
             except Exception:
                 state["phase"] = "collection_failed"
-                writejson(journal, state)
+                checkpoint()
                 raise
             state["phase"] = "collected"
-            writejson(journal, state)
+            checkpoint()
         else:
             require(state and state["phase"] not in ("collecting", "collection_failed"),
                     f"No completed {subject} batch in {journal}")
@@ -213,22 +244,23 @@ def job(config, subject, action, *, cycle=None, interval=1):
             data, summary = validate(subject, root)
         except Exception:
             state["phase"] = "invalid"
-            writejson(journal, state)
+            checkpoint()
             raise
         writejson(root / "verified.json", summary)
         LOG.info("%s verified %s", subject, root)
         if action in ("run", "sync"):
             state["phase"] = "pending"
-            writejson(journal, state)
+            checkpoint()
             try:
                 publish(subject, data)
             except Exception:
+                record_event(subject, state["batch"], "import_failed", cycle)
                 LOG.error("Import pending for %s at %s", subject, root)
                 raise
             state["phase"] = "imported"
         elif state["phase"] != "imported":
             state["phase"] = "verified"
-        writejson(journal, state)
+        checkpoint()
         LOG.info("%s %s %s", subject, state["phase"], state["batch"])
 
 

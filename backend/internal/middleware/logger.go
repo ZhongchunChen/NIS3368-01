@@ -44,11 +44,11 @@ func Logger(log *zap.Logger) gin.HandlerFunc {
 		status := c.Writer.Status()
 
 		fields := []zap.Field{
-			zap.String("request_id", response.RequestID(c)),
+			zap.String("service", "backend"), zap.String("request_id", response.RequestID(c)),
 			zap.String("method", c.Request.Method),
 			zap.String("route", c.FullPath()),
 			zap.Int("status", status),
-			zap.Duration("latency", latency),
+			zap.Duration("latency", latency), zap.Int64("latency_ms", latency.Milliseconds()),
 			zap.Int("bytes", c.Writer.Size()),
 		}
 		if value, ok := c.Get(matchStatsKey); ok {
@@ -89,7 +89,7 @@ func Recovery(log *zap.Logger) gin.HandlerFunc {
 		defer func() {
 			if rec := recover(); rec != nil {
 				log.Error("panic recovered",
-					zap.String("request_id", response.RequestID(c)),
+					zap.String("service", "backend"), zap.String("request_id", response.RequestID(c)),
 					zap.String("method", c.Request.Method),
 					zap.String("route", c.FullPath()),
 				)

@@ -10,9 +10,14 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 )
 
-type observation struct{ Semantic, Keywords atomic.Int64 }
+type observation struct {
+	Semantic, Keywords atomic.Int64
+	redis              func(context.Context) error
+}
 
 func (o *observation) record(mode string) {
 	switch mode {
@@ -48,6 +53,20 @@ func (o *observation) flush(parent context.Context, db *gorm.DB, base string) {
 		}
 	}
 	gauges := map[string]int{"app": 1, "ai": 0}
+	if sqlDB, err := db.DB(); err == nil {
+		pool := sqlDB.Stats()
+		gauges["mysql_open"] = pool.OpenConnections
+		gauges["mysql_in_use"] = pool.InUse
+		gauges["mysql_waits"] = int(pool.WaitCount)
+	}
+	if o.redis != nil {
+		probe, done := context.WithTimeout(ctx, time.Second)
+		gauges["redis"] = 0
+		if o.redis(probe) == nil {
+			gauges["redis"] = 1
+		}
+		done()
+	}
 	if base != "" {
 		probe, done := context.WithTimeout(ctx, 2*time.Second)
 		defer done()
@@ -64,7 +83,7 @@ func (o *observation) flush(parent context.Context, db *gorm.DB, base string) {
 				}
 				if res.StatusCode == 200 && json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&health) == nil && health.Data.Status == "ok" {
 					gauges["ai"] = 1
-					for _, discipline := range []string{"cs", "math", "microelectronics", "bio"} {
+					for _, discipline := range discipline.IDs() {
 						if c, ok := health.Data.Sync.Coverage[discipline]; ok && c.Total >= c.Indexed && c.Indexed >= 0 {
 							gauges[discipline+"_indexed"] = c.Indexed
 							gauges[discipline+"_total"] = c.Total

@@ -10,11 +10,13 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/telemetry"
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
 )
 
 // RouterDeps bundles optional/wired handlers and probes injected into the HTTP router.
 type RouterDeps struct {
+	Traffic            *telemetry.Counter
 	Feedback           *handler.Feedback
 	V2                 *handler.V2
 	ReadyChecks        map[string]handler.CheckFunc
@@ -58,6 +60,15 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 	r.Use(middleware.RequestID())
 	r.Use(middleware.SecurityHeaders())
 	r.Use(middleware.Logger(log))
+	if deps.Traffic != nil {
+		r.Use(func(c *gin.Context) {
+			start := time.Now()
+			c.Next()
+			if c.FullPath() != "/healthz" && c.FullPath() != "/readyz" {
+				deps.Traffic.Record(c.Writer.Status(), time.Since(start))
+			}
+		})
+	}
 	r.Use(middleware.Recovery(log))
 	r.Use(middleware.HostAllowlist(cfg.Security.AllowedHosts))
 

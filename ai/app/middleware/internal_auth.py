@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hmac
+import json
+import logging
+from datetime import datetime, timezone
 import re
 import uuid
 from time import monotonic
@@ -27,6 +30,14 @@ def sanitize_request_id(raw: str | None) -> str:
     return str(uuid.uuid4())
 
 
+# Do not enable raw HTTP access logging: it includes request targets.
+requests_log = logging.getLogger("jiaoliu.requests")
+if not requests_log.handlers:
+    requests_log.addHandler(logging.StreamHandler())
+requests_log.propagate = False
+requests_log.setLevel(logging.INFO)
+
+
 class InternalAuthMiddleware(BaseHTTPMiddleware):
     """Enforces X-Internal-Token on /internal/* routes and propagates X-Request-ID."""
 
@@ -38,6 +49,23 @@ class InternalAuthMiddleware(BaseHTTPMiddleware):
         request_id = sanitize_request_id(request.headers.get(REQUEST_ID_HEADER))
         request.state.request_id = request_id
 
+        started = monotonic()
+        status = 500
+        try:
+            response = await self._dispatch(request, call_next, request_id)
+            status = response.status_code
+            return response
+        finally:
+            if request.url.path != "/healthz":
+                route = getattr(request.scope.get("route"), "path", "unknown")
+                requests_log.info(json.dumps({
+                    "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                    "service": "ai", "request_id": request_id, "route": route,
+                    "method": request.method, "status": status,
+                    "latency_ms": round(1000 * (monotonic() - started)),
+                }, separators=(",", ":")))
+
+    async def _dispatch(self, request: Request, call_next: Callable, request_id: str) -> Response:
         if request.url.path.startswith("/internal/"):
             provided = (request.headers.get(INTERNAL_TOKEN_HEADER) or "").strip()
             if not provided:

@@ -22,6 +22,21 @@ class Jobs(unittest.TestCase):
         self.root = Path(tmp.name)
         self.config = dict(data_parent=self.root, timezone="Asia/Shanghai")
 
+    def test_events_dont_connect_during_offline_runs_or_interrupt_collection(self):
+        with patch.dict(os.environ, COLLECTION_METRICS="true", MYSQL_PASSWORD="disposable"), \
+                patch.object(jobs, "collect"), patch.object(jobs, "validate", return_value=(1, {})), \
+                patch.object(jobs, "publish") as publish, \
+                patch.object(jobs.subprocess, "run", side_effect=OSError()) as send:
+            jobs.job(self.config, "math", "collect")
+            jobs.job(self.config, "math", "verify")
+            jobs.record_event("math", "batch'unsafe", "collecting", None)
+            send.assert_not_called()
+            with self.assertLogs(jobs.LOG, "WARNING"):
+                jobs.job(self.config, "math", "sync")
+            publish.assert_called_once()
+            self.assertEqual(send.call_count, 2)
+            self.assertIn(b"imported", send.call_args.kwargs["input"])
+
     def test_commands(self):
         with patch.object(jobs, "dispatch") as dispatch, patch.object(update_database, "schedule") as schedule:
             for action in ("collect", "verify", "sync", "run", "status"):

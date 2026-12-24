@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/telemetry"
 )
 
 const (
@@ -93,6 +95,7 @@ type AIDraftResponse struct {
 
 // HTTPAIClient communicates with the internal FastAPI AI microservice over HTTP/JSON.
 type HTTPAIClient struct {
+	Traffic       *telemetry.Counter
 	baseURL       string
 	internalToken string
 	httpClient    *http.Client
@@ -163,11 +166,19 @@ type aiErrorEnvelope struct {
 	} `json:"error"`
 }
 
-func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, body any, dst any) error {
+func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, body any, dst any) (result error) {
 	if c == nil {
 		return ErrAIUnavailable
 	}
 
+	started := time.Now()
+	status := http.StatusServiceUnavailable
+	defer func() {
+		if result != nil && status == http.StatusOK {
+			status = http.StatusBadGateway
+		}
+		c.Traffic.Record(status, time.Since(started))
+	}()
 	// Bound outbound work without queuing user profiles in memory.
 	select {
 	case c.slots <- struct{}{}:
@@ -206,6 +217,7 @@ func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, bod
 		return fmt.Errorf("%w: %v", ErrAIUnavailable, err)
 	}
 	defer resp.Body.Close()
+	status = resp.StatusCode
 
 	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBodyBytes+1))
 	if err != nil {

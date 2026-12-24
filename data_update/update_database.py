@@ -50,6 +50,16 @@ def merge_release(release):
     )
 
 
+def monitored_merge(release, cycle):
+    jobs.record_event("cs", release.name, "pending", cycle)
+    try:
+        merge_release(release)
+    except Exception:
+        jobs.record_event("cs", release.name, "import_failed", cycle)
+        raise
+    jobs.record_event("cs", release.name, "imported", cycle)
+
+
 def update(config, *, cycle=None, sync_only=False, force=False):
     history = config["history_dir"]
     journal = history / "database-update.json"
@@ -59,7 +69,7 @@ def update(config, *, cycle=None, sync_only=False, force=False):
         pending = state.get("pending")
         # A published but uncommitted release survives process and MySQL failures.
         if release and (force or release.name != state.get("imported")):
-            merge_release(release)
+            monitored_merge(release, cycle or (pending or {}).get("cycle"))
             state["imported"] = release.name
             if pending and release.name == pending["version"]:
                 if pending["cycle"]:
@@ -81,9 +91,16 @@ def update(config, *, cycle=None, sync_only=False, force=False):
             state["pending"] = {"cycle": cycle, "version": version}
             writejson(journal, state)
 
-        result = run(config, on_start=record_start)
+            jobs.record_event("cs", version, "collecting", cycle)
+
+        try:
+            result = run(config, on_start=record_start)
+        except Exception:
+            if state.get("pending"):
+                jobs.record_event("cs", state["pending"]["version"], "collection_failed", cycle)
+            raise
         release = Path(result["release"])
-        merge_release(release)
+        monitored_merge(release, cycle)
         state["imported"] = release.name
         state.pop("pending")
         if cycle:
