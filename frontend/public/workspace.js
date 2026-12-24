@@ -72,7 +72,36 @@ window.createWorkspace = function createWorkspace(ui) {
     running = false,
     paused = false,
     retryAt = 0,
-    storageKey;
+    storageKey,
+    rankingProvider = "usnews_grad";
+  const rankingProviders = () => {
+    if (Array.isArray(catalog.rankingProviders) && catalog.rankingProviders.length) return catalog.rankingProviders;
+    return catalog.items.some(d => d.id === "cs" && d.hasSchoolRank !== false)
+      ? [{ id: "usnews_grad", name: "U.S. News 研究生院排名", shortName: "USN", disciplines: ["cs"], scopeNote: "美国研究生项目同行评议榜" }]
+      : [];
+  };
+  const validRanking = (value) => value === "none" || rankingProviders().some(p => p.id === value);
+  const subjectHasRanking = () => {
+    if (rankingProvider === "none" || subjects().length !== 1) return false;
+    const cur = subject();
+    if (Array.isArray(cur.rankingProviders)) return cur.rankingProviders.includes(rankingProvider);
+    return cur.id === "cs" && cur.hasSchoolRank !== false && rankingProvider === "usnews_grad";
+  };
+  function setRanking(next) {
+    if (!validRanking(next)) return;
+    rankingProvider = next;
+    try {
+      if (storageKey) localStorage.setItem(storageKey + ":ranking", next);
+    } catch {
+      // Ignore restricted storage contexts.
+    }
+    if (form.sort === "rank" && !subjectHasRanking()) {
+      form.sort = "name";
+      form.order = "asc";
+    }
+    if (["directory", "saved"].includes(state.page)) void load();
+    else render();
+  }
   const saved = () => state.page === "saved";
   const subjects = () =>
     catalog.items.filter((item) => !form.discipline.length || form.discipline.includes(item.id));
@@ -172,7 +201,7 @@ window.createWorkspace = function createWorkspace(ui) {
     }
   }
 
-  function identity(start = true) {
+  function identity(start = true, fetchUsage = true) {
     ++epoch;
     if (dialog.open && dialog.querySelector(".folder-form")) dialog.close();
     controller?.abort();
@@ -189,6 +218,20 @@ window.createWorkspace = function createWorkspace(ui) {
     group = "*";
     running = paused = loading = false;
     storageKey = "jiaoliu:v2:" + (state.account.user?.publicId || "visitor");
+    const defaultProvider = rankingProviders().some(p => p.id === "usnews_grad")
+      ? "usnews_grad"
+      : (rankingProviders()[0]?.id || "none");
+    rankingProvider = defaultProvider;
+    try {
+      const savedRanking = localStorage.getItem(storageKey + ":ranking");
+      if (savedRanking && validRanking(savedRanking)) rankingProvider = savedRanking;
+    } catch {
+      // Ignore storage read failures.
+    }
+    if (form.sort === "rank" && !subjectHasRanking()) {
+      form.sort = "name";
+      form.order = "asc";
+    }
     const valid = (id) => typeof id === "string" && /^[a-z0-9_-]{1,96}$/.test(id);
     const upgrade = (id) => (id.includes("__") ? id : "cs__" + id);
     try {
@@ -219,7 +262,7 @@ window.createWorkspace = function createWorkspace(ui) {
     } catch {
       notify("本机收藏不可用，仍可在本页收藏。");
     }
-    void refreshUsage();
+    if (fetchUsage) void refreshUsage();
     if (start && ["directory", "saved"].includes(state.page)) void load();
     else if (start) render();
   }
@@ -237,7 +280,7 @@ window.createWorkspace = function createWorkspace(ui) {
         return;
       }
     }
-    if (state.page === "profile" || !main.contains(document.activeElement)) render();
+    if (state.page !== "feedback" && (state.page === "profile" || !main.contains(document.activeElement))) render();
   }
   function open(page, keepDialog = false) {
     if (dialog.open && !keepDialog) dialog.close();
@@ -459,22 +502,27 @@ window.createWorkspace = function createWorkspace(ui) {
         const period = showPeriod() ? form.period : "all";
         if (!form.ai && !!form.degree !== !!Number(form.year)) throw Error("请同时填写目标学位和入学年。");
         const admission = !form.ai && form.degree ? { degree: form.degree, entryYear: form.year } : {};
-        data = await api.browse({ q, school, ...admission, field: microOnly() ? form.requiredTopics : field, period, sort, order, discipline, page }, signal);
+        const rankingParam = rankingProviders().length && rankingProvider && rankingProvider !== "usnews_grad" ? { ranking: rankingProvider } : {};
+        data = await api.browse({ q, school, ...admission, ...rankingParam, field: microOnly() ? form.requiredTopics : field, period, sort, order, discipline, page }, signal);
       }
       if (signal.aborted) return;
       if (data.releaseId && data.releaseId !== catalog.releaseId) throw Error("数据已更新，请刷新页面。");
       const ranks = new Map();
       for (const row of data.items) {
         row.advisor.id = row.appointmentId;
-        if (!Number.isInteger(row.schoolRank) || row.schoolRank <= 0) continue;
+        if (rankingProvider === "none") continue;
+        const rv = row.rankings?.[rankingProvider];
+        const display = rv?.display || row.schoolRankDisplay || (Number.isInteger(row.schoolRank) && row.schoolRank > 0 ? String(row.schoolRank) : "");
+        if (!display) continue;
         const school = row.schoolKey || row.advisor.school;
         if (!ranks.has(school)) ranks.set(school, new Map());
         const id = row.disciplineId || row.appointmentId.split("__")[0];
-        ranks.get(school).set(shortName(id), row.schoolRank);
+        const label = rv?.subjectLabel || row.schoolRankLabel || shortName(id);
+        ranks.get(school).set(label, display);
       }
       for (const row of data.items) {
-        const values = ranks.get(row.schoolKey || row.advisor.school);
-        row.advisor.schoolRanks = values ? [...values].map(([id, rank]) => id + "#" + rank).join(", ") : "";
+        const values = rankingProvider === "none" ? null : ranks.get(row.schoolKey || row.advisor.school);
+        row.advisor.schoolRanks = values ? [...values].map(([label, rank]) => label + "#" + rank).join(", ") : "";
       }
       result = data;
       for (const item of data.items) names.set(item.advisor.id, item.advisor.name);
@@ -688,26 +736,27 @@ window.createWorkspace = function createWorkspace(ui) {
     return `<div class="v2-row"><div class="v2-meta">${subjectBadge}${meta}${badge}${program}</div>${renderAdvisor({ ...a, math: m, microelectronics: row.microelectronics, multiSource: row.multiSource })}${score}</div>`;
   }
   function html() {
-    const sorts =
-      subjects().length > 1 || subject().hasPublicationActivity === false
-        ? [["name", "姓名"]]
-        : (subject().hasSchoolRank === false || mathOnly()) ? [["name", "姓名"], ["publications", microOnly() ? "已发表论文数" : "收录论文数"]] : [
-            ["rank", "院校排名"],
-            ["name", "姓名"],
-            ["publications", "论文数"],
-            ["citations", "引用量"],
-          ];
+    const sorts = [["name", "姓名"]];
+    if (subjects().length === 1) {
+      if (subjectHasRanking()) sorts.unshift(["rank", "院校排名"]);
+      if (subject().hasPublicationActivity !== false) {
+        sorts.push(["publications", microOnly() ? "已发表论文数" : mathOnly() ? "收录论文数" : "论文数"]);
+      }
+      if (subject().id === "cs" && subject().hasComparableCitations !== false) {
+        sorts.push(["citations", "引用量"]);
+      }
+    }
     const mode = { keywords: "关键词降级 · 免费", structured: "结构化评分 · 免费", semantic: "语义匹配" }[
       result.mode
     ];
     return `<div class="directory-grid"><aside class="filters v2-side">${saved() ? collection() : filters()}</aside>
       <section class="results" aria-label="导师列表" aria-busy="${loading}">
-      <div class="result-head v2-actions"><h2>${saved() ? esc(folderTitle()) + " · " : ""}${result.total} 位导师</h2>
+      <div class="result-head v2-actions"><h2>${saved() ? esc(folderTitle()) + " · " : ""}${loading && !result.items.length ? "正在加载导师数据…" : result.total + " 位导师"}</h2>
         ${!saved() && !result.matchId ? sorts.map(([k, title]) => button("sort", title + (k === form.sort ? (form.order === "asc" ? " ↑" : " ↓") : " ↕"), loading, k)).join("") : ""}
         ${mode ? `<span class="supporting muted">${mode}</span>` : ""}
       </div>
-      <p id="v2-message" role="status">${loading ? "正在读取…" : esc(message)}</p>
-      ${result.items.map(item).join("") || (!loading ? '<p class="empty">暂无符合条件的导师</p>' : "")}
+      <p id="v2-message" role="status">${loading ? (result.items.length ? "正在读取…" : "") : esc(message)}</p>
+      ${result.items.map(item).join("") || (loading ? '<div class="catalog-loader" aria-hidden="true"><i></i><i></i><i></i></div>' : '<p class="empty">暂无符合条件的导师</p>')}
       ${pagination("directory", result.page, result.total, result.pageSize)}
       </section></div>`;
   }
@@ -919,7 +968,10 @@ window.createWorkspace = function createWorkspace(ui) {
       event.returnValue = "";
     }
   });
-  return { identity, open, html, save, queue, refreshUsage, folderCount: () => groups.size, page: async (n) => {
+  return { identity, open, html, save, queue, refreshUsage,
+    rankingOptions: () => ({ current: rankingProvider, providers: rankingProviders() }),
+    setRanking,
+    folderCount: () => groups.size, page: async (n) => {
     if (!saved() && result.mode && !result.matchId) return notify("条件有变，请重新匹配。");
     if (await load(n, result.matchId ? "reorder" : "browse")) window.scrollTo(0, 0);
   } };

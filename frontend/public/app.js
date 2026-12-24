@@ -7,6 +7,7 @@
   let workspace;
   const navigation = [["directory", "导师信息"], ["saved", "我的收藏"]];
   const iconPaths = {
+    edit: '<path d="M14 5l5 5M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15Z"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>',
     folder: '<path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/>',
     tray: '<path d="M3 14 6 5h12l3 9v5H3v-5h5l2 2h4l2-2h5"/>',
@@ -37,7 +38,7 @@
       title: "隐私政策",
       sections: [
         ["账户与用量", "交留使用邮箱、昵称和登录记录管理账户。服务使用 IP 地址或账户标识进行限流和配额统计。账户页显示经过掩码处理的网络地址。"],
-        ["浏览器中的数据", "登录令牌存放在浏览器会话中。收藏与分组按访客或账户保存在当前浏览器，退出后仍会保留。你可以取消收藏、删除分组，或通过浏览器清除本站数据。"],
+        ["浏览器中的数据", "同一浏览器会话中的本站窗口共享登录状态，在任一窗口退出会同步退出其他窗口。收藏与分组按访客或账户保存在当前浏览器，退出后仍会保留。你可以取消收藏、删除分组，或通过浏览器清除本站数据。"],
         ["匹配与起草", "提交匹配时，服务会接收研究方向、项目摘要和偏好。起草时会提交个人经历输入框中的文字。语义检索、推荐理由和部分草稿可能使用外部模型。系统会尝试遮盖邮箱、电话号码等信息，仍请在提交前移除敏感内容。"],
         ["结果保存", "为支持分页和重排，服务端会将匹配候选、评分特征和推荐理由等缓存最多 15 分钟。个人经历和草稿在前端仅保留于当前页面，刷新、退出或切换账户前请复制需要的内容。"],
       ],
@@ -63,7 +64,7 @@
     },
   };
   const isInfoPage = page => Object.hasOwn(infoPages, page);
-  const pageTitles = { ...Object.fromEntries(navigation), profile: "账户信息" };
+  const pageTitles = { ...Object.fromEntries(navigation), profile: "账户信息", feedback: "意见反馈", missing: "404" };
   const footer = document.querySelector(".site-footer") || main.insertAdjacentElement("afterend", document.createElement("footer"));
   footer.className = "site-footer";
   footer.innerHTML = `
@@ -72,7 +73,7 @@
         <a href="${repository}" target="_blank" rel="noopener noreferrer">GitHub</a>
         <span data-icp hidden>ICP备案号待补充</span>
       </div>
-      <nav aria-label="网站信息"><button class="text-button" data-action="feedback">意见反馈</button>${Object.entries(infoPages).map(([key, page]) =>
+      <nav aria-label="网站信息"><a href="#feedback">意见反馈</a>${Object.entries(infoPages).map(([key, page]) =>
         `<a href="#${key}">${page.title}</a>`).join("")}</nav>
     </div>`;
 
@@ -91,45 +92,60 @@
     for (const advisor of items) advisors.set(advisor.id, advisor);
   }
 
+  const loader = '<section class="catalog-loader" role="status"><strong>正在加载导师数据…</strong><i></i><i></i><i></i></section>';
   let loadingCatalog = false;
   async function boot() {
     if (loadingCatalog) return;
     loadingCatalog = true;
     try {
-      main.innerHTML = '<p class="empty">正在读取导师数据…</p>';
+      main.innerHTML = loader;
       const catalog = await api.catalog();
       if (!Array.isArray(catalog?.items) || !catalog.items.length) {
         throw new Error("暂无可用学科，请稍后重试。");
       }
-      if (api.hasToken?.()) await restoreSession();
+      if (getRoute() !== "feedback" && api.hasToken?.() && !state.account.user) await restoreSession();
+      if (getRoute() === "feedback") return;
       workspace = window.createWorkspace({ catalog, state, main, api, render, remember, renderAdvisor, pagination,
         showPanel, dialog, showDialog, icon, draftFor, escapeHTML, option, notify, handleAuthOrQuotaError });
       workspace.identity(false);
       workspace.open(getRoute(), state.account.dialogView === "action");
     } catch (error) {
-      if (isInfoPage(getRoute())) return;
+      if (isInfoPage(getRoute()) || ["feedback", "missing"].includes(getRoute())) return;
       main.innerHTML = `<p class="empty" role="alert">${escapeHTML(error.message)} <button class="text-button" type="button" data-action="retry">重试</button></p>`;
     } finally {
       loadingCatalog = false;
     }
   }
 
+  async function openFeedbackPage() {
+    state.page = "feedback";
+    if (api.hasToken?.() && !state.account.user) {
+      main.innerHTML = '<p class="empty" role="status">正在读取账户…</p>';
+      await restoreSession();
+    }
+    if (!workspace && getRoute() === "feedback") render();
+  }
+
   function navigate(keepDialog = false) {
     const page = getRoute();
+    if (!workspace && dialog.open && !keepDialog && state.account.dialogView !== "action") dialog.close();
     if (workspace) workspace.open(page, keepDialog);
-    else if (isInfoPage(page)) {
+    else if (page === "feedback") void openFeedbackPage();
+    else if (isInfoPage(page) || page === "missing") {
       state.page = page;
       render();
     } else if (!loadingCatalog) void boot();
-    else main.innerHTML = '<p class="empty">正在读取导师数据…</p>';
+    else main.innerHTML = loader;
     window.scrollTo(0, 0);
   }
 
   function getRoute() {
     const value = location.hash.slice(1);
     if (value === "profile" || isInfoPage(value)) return value;
+    if (/^feedback(?:\/[a-z0-9_-]{1,255})?$/i.test(value)) return "feedback";
+    if (["", "match", "rank", "main"].includes(value)) return "directory";
     if (value === "draft") return "saved";
-    return navigation.some(([key]) => key === value) ? value : "directory";
+    return navigation.some(([key]) => key === value) ? value : "missing";
   }
 
   function escapeHTML(value) {
@@ -168,17 +184,26 @@
     renderAccountBar();
     const info = isInfoPage(state.page) ? infoPages[state.page] : null;
     const title = info?.title || pageTitles[state.page];
-    const page = info ? renderInfo(info) : state.page === "profile" ? renderProfile() : workspace.html();
+    const page = info ? renderInfo(info) : state.page === "profile" ? renderProfile() :
+      state.page === "feedback" ? renderFeedback() :
+      state.page === "missing" ? `<section class="missing-page">
+        <strong>404</strong>
+        <h1>找不到这个页面</h1>
+        <p>链接可能已失效，请检查网址或返回导师列表。</p>
+        <a class="primary" href="#directory">返回导师信息</a>
+      </section>` : workspace.html();
     document.title = title + " · 交留";
     for (const link of document.querySelectorAll(".site-footer nav a")) {
       if (link.hash === "#" + state.page) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
+    const intro = state.page === "missing" ? "" : `<header class="page-intro"><h1>${title}</h1></header>`;
     const drawerClass = state.panel?.type === "composer" ? " has-composer" : state.panel ? " has-drawer" : "";
     const scrollTop = main.querySelector?.(".filter-scroll")?.scrollTop || 0;
-    main.innerHTML = `<div class="workspace${drawerClass}"><div class="page"><header class="page-intro"><h1>${title}</h1></header>${page}</div>${state.panel ? renderPanel() : ""}</div>`;
+    main.innerHTML = `<div class="workspace${drawerClass}"><div class="page">${intro}${page}</div>${state.panel ? renderPanel() : ""}</div>`;
     const scroll = main.querySelector?.(".filter-scroll");
     if (scroll) scroll.scrollTop = scrollTop;
+    if (state.page === "feedback" && state.account.user) void loadTickets();
   }
 
   function accountDisplayName(user) {
@@ -212,7 +237,7 @@
   }
 
   function renderProfile() {
-    const { user, quota, pending } = state.account;
+    const { user, quota } = state.account;
     const preview = quota?.preview || !api.login;
     const label = user ? accountDisplayName(user) : preview ? "本地预览" : "访客";
     const date = value => {
@@ -230,15 +255,14 @@
             <div><h2>${escapeHTML(label)}</h2><p class="muted">${user ? escapeHTML(user.email) : preview ? "示例数据 · 模板起草" : "尚未登录"}</p></div>
           </div>
           ${user ? `<dl class="account-meta">
-            ${field("昵称", user.nickname || "未设置")}
-            ${field("邮箱验证", user.emailVerifiedAt ? "已验证" : "未验证")}
-            ${field("校园邮箱认证", user.isEduVerified ? "已认证" : "未认证")}
+            <div><dt>昵称</dt><dd>${escapeHTML(user.nickname || "未设置")}${iconButton("edit-nickname", "edit", "修改昵称")}</dd></div>
+            <div><dt>邮箱验证</dt><dd><span class="email-status">${user.emailVerifiedAt ? "已验证" : "未验证"}</span>${iconButton("edit-email", "edit", "换绑邮箱")}</dd></div>
+            <div class="campus-status"><dt>校园邮箱认证</dt><dd>${user.isEduVerified ? "已认证" : "未认证"}
+              ${user.emailVerifiedAt ? "" : '<button type="button" class="text-button" data-action="verify">发送验证邮件</button>'}</dd></div>
             ${field("注册时间", date(user.createdAt))}
             ${field("最近登录", date(user.lastLoginAt))}
           </dl>
-          ${user.emailVerifiedAt ? "" : '<button class="outline" data-action="verify">发送验证邮件</button>'}
-          <button class="outline" data-action="feedback">意见反馈</button>
-          <button type="button" class="outline" data-action="logout" ${pending ? "disabled" : ""}>退出登录</button>`
+          ${renderRankingSettings(true)}`
           : preview ? '<p class="muted">正式服务支持账号登录和个人配额。</p>'
           : `<p>登录后可使用个人 AI 配额，管理账户收藏。</p>
             <button type="button" class="primary" data-action="open-auth">登录 / 注册</button>`}
@@ -261,8 +285,29 @@
             <span><strong>${workspace.folderCount()}</strong> 个收藏夹</span>
             <span><strong>${[...state.drafts.values()].filter(d => d.version).length}</strong> 封草稿</span></div>
         </section>
+        ${user ? "" : renderRankingSettings()}
       </div>
     </section>`;
+  }
+
+  function renderRankingSettings(signedIn = false) {
+    const info = workspace?.rankingOptions?.();
+    if (!info) return "";
+    const choices = [...info.providers.map(p => [p.id, p.name]), ["none", "不显示排名"]];
+    const active = info.providers.find(p => p.id === info.current);
+    const hint = info.current === "none"
+      ? "导师列表中不显示院校排名，也不展示按院校排名排序。"
+      : (active?.scopeNote || "仅在所选榜单覆盖当前学科时展示排名；未覆盖学科不会静默切换其他榜单。");
+    return `<div class="ranking-setting">
+      <label for="ranking-provider">导师列表展示排名</label>
+      <div class="profile-actions"><span class="select-wrap">
+        <select class="field" id="ranking-provider">
+          ${choices.map(([v, label]) => option(v, label, info.current)).join("")}
+        </select></span>
+        ${signedIn ? `<button type="button" class="outline danger" data-action="logout" ${state.account.pending ? "disabled" : ""}>退出登录</button>` : ""}
+      </div>
+      <p class="muted supporting">${escapeHTML(hint)}</p>
+    </div>`;
   }
 
   function renderQuotaHint() {
@@ -277,17 +322,37 @@
     return `<p class="supporting muted quota-hint">${prefix}<button class="text-button" type="button" data-action="open-auth">登录 / 注册</button>获取个人配额</p>`;
   }
 
+  let sessionGeneration = 0;
   async function restoreSession() {
+    const generation = sessionGeneration;
     try {
       const user = await api.me();
+      if (generation !== sessionGeneration) return;
+      const quota = await api.quota().catch(() => null);
+      if (generation !== sessionGeneration) return;
       state.account.user = user;
-      state.account.quota = await api.quota().catch(() => state.account.quota);
+      state.account.quota = quota;
     } catch {
+      if (generation !== sessionGeneration) return;
       state.account.user = null;
       state.account.quota = null;
-      api.clearToken?.();
     }
   }
+
+  async function syncAccount() {
+    const generation = ++sessionGeneration;
+    state.account.user = state.account.quota = null;
+    state.account.emailDraft = "";
+    state.account.pending = false;
+    if (dialog.open && !dialog.querySelector("[data-mail-link]")) dialog.close();
+    if (workspace) workspace.identity(false, false);
+    if (workspace || state.page === "feedback" || isInfoPage(state.page) || state.page === "missing") render();
+    if (api.hasToken()) await restoreSession();
+    if (generation !== sessionGeneration) return;
+    if (workspace) workspace.identity();
+    else if (state.page === "feedback" || isInfoPage(state.page) || state.page === "missing") render();
+  }
+  api.onSessionChange?.(syncAccount);
 
   function renderAuthDialog() {
     const isRegister = state.account.mode === "register";
@@ -358,13 +423,17 @@
         return "密码已重置，请使用新密码登录。";
       });
     }
+    dialog.querySelector("form")?.setAttribute("data-mail-link", "");
     return true;
   }
 
   const ticketStatus = { open: "待处理", processing: "处理中", waiting: "待用户回复", resolved: "已解决" };
-  async function feedback(appointment = "") {
-    if (!state.account.user) return openAuthDialog();
-    actionForm("意见反馈", `
+  function renderFeedback() {
+    if (!api.submitFeedback) return '<p class="empty">离线演示暂不支持提交反馈。</p>';
+    if (!state.account.user) return '<section class="profile-card"><p>登录后可以提交意见、查看反馈进度。</p><button class="primary" data-action="open-auth">登录 / 注册</button></section>';
+    const appointment = location.hash.split("/")[1] || "";
+    return `<div class="profile-grid"><form id="feedback-form" class="profile-card" data-appointment="${escapeHTML(appointment)}">
+      <h2>提交反馈</h2>
       <label>分类<select class="field" name="category">
         <option value="suggestion">功能建议</option><option value="account">账号问题</option>
         <option value="correction" ${appointment ? "selected" : ""}>导师信息勘误</option><option value="other">其他</option>
@@ -372,25 +441,46 @@
       ${appointment ? `<p>关联任职 · ${escapeHTML(appointment)}</p>` : ""}
       <label>主题<input class="field" name="subject" maxlength="180" required></label>
       <label>内容<textarea class="field" name="body" rows="5" maxlength="4000" required></textarea></label>
-      <section id="tickets"></section>`, "提交反馈", async input => {
-        const result = await api.submitFeedback({ ...input, appointment_id: appointment });
-        return "已收到反馈，工单号 " + result.id;
-      });
-    const history = dialog.querySelector("#tickets");
+      <button class="primary">提交反馈</button><p role="status"></p></form>
+      <section class="profile-card"><h2>我的反馈</h2><div id="tickets">正在读取…</div></section></div>`;
+  }
+
+  async function submitFeedback(form) {
+    const send = form.querySelector("button");
+    if (send.disabled) return;
+    send.disabled = true;
+    const status = form.querySelector("[role=status]");
+    try {
+      const result = await api.submitFeedback({ ...Object.fromEntries(new FormData(form)), appointment_id: form.dataset.appointment });
+      if (!form.isConnected) return;
+      form.reset();
+      status.textContent = "已收到反馈，工单号 " + result.id;
+      void loadTickets();
+    } catch (error) { status.textContent = error.message; }
+    finally { send.disabled = false; }
+  }
+
+  let ticketRequest = 0;
+  async function loadTickets() {
+    const history = main.querySelector("#tickets");
+    if (!history) return;
+    const request = ++ticketRequest;
     try {
       const { items } = await api.feedback();
+      if (request !== ticketRequest) return;
       history.innerHTML = items.map(item => `<p><button type="button" class="text-button" data-action="ticket" data-id="${escapeHTML(item.id)}">${escapeHTML(item.subject)} · ${ticketStatus[item.status]}</button></p>`).join("");
-    } catch { history.textContent = "暂时无法加载历史反馈。"; }
+      if (!items.length) history.textContent = "暂无反馈记录。";
+    } catch { if (request === ticketRequest) history.textContent = "暂时无法加载历史反馈。"; }
   }
 
   async function viewTicket(id) {
-    const current = dialog.querySelector("#tickets");
+    const current = main.querySelector("#tickets");
     try {
       const { items } = await api.feedback(id);
-      if (!current?.isConnected || !dialog.open) return;
+      if (!current?.isConnected) return;
       showDialog("反馈详情", `<h3>${escapeHTML(items[0].subject)} · ${ticketStatus[items[0].status]}</h3>` +
         items.map(m => `<p><b>${m.source === "support" ? "客服" : "我"}</b> · ${escapeHTML(m.created_at)}</p><p class="ticket-body">${escapeHTML(m.body)}</p>`).join("") +
-        '<button class="outline" data-action="feedback">返回反馈</button>');
+        '<button class="outline" data-action="close-dialog">返回反馈</button>');
     } catch (error) { notify(error.message); }
   }
 
@@ -420,6 +510,7 @@
       renderAuthDialog();
       return;
     }
+    const generation = sessionGeneration;
     state.account.pending = true;
     state.account.error = "";
     renderAuthDialog();
@@ -427,14 +518,19 @@
       const result = state.account.mode === "register"
         ? await api.register({ email, password, nickname })
         : await api.login({ email, password });
+      if (generation !== sessionGeneration) return;
       state.account.user = result.user;
       state.account.emailDraft = "";
-      state.account.quota = await api.quota().catch(() => null);
+      const quota = await api.quota().catch(() => null);
+      if (generation !== sessionGeneration) return;
+      state.account.quota = quota;
       state.account.dialogView = "";
       if (typeof dialog.close === "function" && dialog.open) dialog.close();
-      workspace.identity();
+      if (workspace) workspace.identity();
+      else render();
       notify(`已登录账号 ${accountDisplayName(result.user)}。`);
     } catch (error) {
+      if (generation !== sessionGeneration) return;
       state.account.error = error.status === 404
         ? "当前连接的是本地演示服务，暂不支持账号登录。"
         : (error.message || "登录失败，请稍后重试。");
@@ -450,12 +546,14 @@
   async function performLogout() {
     if (state.account.pending) return;
     state.account.pending = true;
+    const generation = sessionGeneration;
     render();
     try {
       await api.logout();
     } catch {
-      api.clearToken?.();
+      // The API client also clears the local session on a network failure.
     } finally {
+      if (generation !== sessionGeneration) return;
       state.account.pending = false;
       state.account.user = null;
       state.account.quota = null;
@@ -645,11 +743,30 @@
         state.account.dialogView = "";
         if (typeof dialog.close === "function") dialog.close();
         break;
-      case "feedback": void feedback(id); break;
+      case "feedback": location.hash = id ? "feedback/" + id : "feedback"; break;
+      case "edit-nickname":
+        actionForm("修改昵称", `<label>昵称<input name="nickname" class="field" autocomplete="nickname" maxlength="64" value="${escapeHTML(state.account.user.nickname)}"></label>`, "保存", async ({nickname}) => {
+          state.account.user = await api.setNickname(nickname.trim());
+          render();
+          return "昵称已更新。";
+        });
+        break;
+      case "edit-email":
+        actionForm("换绑邮箱", `<p>30 天内最多换绑 3 次。换绑后所有设备将退出登录，原邮箱和校园认证失效。请用新邮箱登录并重新验证。</p>
+          <label>新邮箱<input class="field" type="email" name="email" maxlength="128" required></label>
+          <label>当前密码<input class="field" type="password" autocomplete="current-password" name="currentPassword" required></label>`, "确认换绑", async input => {
+          await api.changeEmail(input);
+          api.clearToken();
+          state.account.user = state.account.quota = null;
+          state.account.emailDraft = input.email.trim();
+          workspace.identity();
+          return "换绑成功，请用新邮箱重新登录。";
+        });
+        break;
       case "ticket": void viewTicket(id); break;
       case "verify":
         button.disabled = true;
-        api.resendVerification().then(() => notify("验证邮件已发送。"), error => notify(error.message)).finally(() => { button.disabled = false; });
+        api.resendVerification().then(() => { button.textContent = "验证邮件已发送"; }, error => showDialog("发送失败", `<p>${escapeHTML(error.message)}</p>`)).finally(() => { button.disabled = false; });
         break;
       case "forgot":
         actionForm("找回密码", '<label>注册邮箱<input class="field" name="email" type="email" autocomplete="email" required></label>', "申请重置链接", async ({ email }) => {
@@ -678,9 +795,20 @@
   });
 
   main.addEventListener("submit", event => {
+    if (event.target.id === "feedback-form") {
+      event.preventDefault();
+      return void submitFeedback(event.target);
+    }
     if (event.target.id !== "draft-form") return;
     event.preventDefault();
     void workspace.queue([state.panel.id]);
+  });
+
+  main.addEventListener("change", event => {
+    if (event.target.id === "ranking-provider") {
+      workspace?.setRanking?.(event.target.value);
+      notify(event.target.value === "none" ? "已关闭导师列表排名显示。" : "已更新导师列表排名来源。");
+    }
   });
 
   main.addEventListener("input", event => {
@@ -707,4 +835,5 @@
     main.focus();
   });
   navigate();
+  if ((isInfoPage(state.page) || state.page === "missing") && api.hasToken?.()) void syncAccount();
 })();

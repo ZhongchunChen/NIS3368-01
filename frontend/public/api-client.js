@@ -6,6 +6,9 @@
   const defaultTimeoutMs = 10_000;
   const aiTimeoutMs = 30_000;
 
+  const revisionKey = "jiaoliu-session-revision";
+  let channel, onSessionChange;
+  let revision = "";
   let memoryToken = "";
   let latestQuota = null;
 
@@ -25,10 +28,13 @@
     return "";
   }
 
-  function setToken(token) {
+  function applyToken(token, nextRevision) {
+    revision = nextRevision;
+    latestQuota = null;
     memoryToken = typeof token === "string" ? token.trim() : "";
     try {
       if (typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem(revisionKey, revision);
         if (memoryToken) sessionStorage.setItem(tokenStorageKey, memoryToken);
         else sessionStorage.removeItem(tokenStorageKey);
       }
@@ -37,9 +43,59 @@
     }
   }
 
+  // Only a random revision goes into persistent storage. The bearer token stays
+  // in this window's session and is exchanged only with live same-origin tabs.
+  function currentRevision() {
+    try { return localStorage.getItem(revisionKey) || ""; }
+    catch { return null; }
+  }
+
+  function setToken(token) {
+    const next = globalThis.crypto?.randomUUID?.() || Date.now() + "-" + Math.random();
+    try { localStorage.setItem(revisionKey, next); } catch { /* private browsing */ }
+    applyToken(token, next);
+    channel?.postMessage({ type: "change", token: memoryToken, revision });
+  }
+
   function clearToken() {
-    setToken("");
+    if (readStoredToken()) setToken("");
     latestQuota = null;
+  }
+
+  function syncSession() {
+    const latest = currentRevision();
+    if (latest && latest !== revision && readStoredToken()) {
+      applyToken("", latest);
+      onSessionChange?.();
+    }
+    if (!readStoredToken()) channel?.postMessage({ type: "request" });
+  }
+
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      revision = sessionStorage.getItem(revisionKey) || "";
+      channel = new BroadcastChannel("jiaoliu-auth-v1");
+      channel.onmessage = ({ data }) => {
+        if (data?.type === "request") {
+          const token = readStoredToken();
+          if (token) channel.postMessage({ type: "reply", token, revision });
+          return;
+        }
+        if (!["reply", "change"].includes(data?.type) || typeof data.token !== "string" ||
+            typeof data.revision !== "string") return;
+        const latest = currentRevision();
+        if (latest !== null && data.revision !== latest) return;
+        if (data.type === "reply" && readStoredToken()) return;
+        if (data.token === readStoredToken() && data.revision === revision) return;
+        applyToken(data.token, data.revision);
+        onSessionChange?.();
+      };
+      syncSession();
+      window.addEventListener("storage", event => {
+        if (event.key === revisionKey && event.newValue !== revision) syncSession();
+      });
+      window.addEventListener("pageshow", event => { if (event.persisted) syncSession(); });
+    } catch { /* Session storage or channels may be disabled by the browser. */ }
   }
 
   function captureQuotaHeaders(response) {
@@ -70,6 +126,7 @@
     }
     const url = `${v2 ? "/api/v2" : base}${route}${query.size ? "?" + query.toString() : ""}`;
     const headers = { Accept: "application/json" };
+    const startedAt = revision;
     const token = auth ? readStoredToken() : "";
     if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -87,10 +144,14 @@
     }
     try {
       const response = await fetch(url, options);
-      captureQuotaHeaders(response);
       const payload = await response.json();
+      if ((auth || route === "/auth/login" || route === "/auth/register") && startedAt !== revision) throw new Error("账户已切换，请重试。");
+      captureQuotaHeaders(response);
       if (!response.ok) {
-        if (response.status === 401 && token) clearToken();
+        if (response.status === 401 && token) {
+          clearToken();
+          onSessionChange?.();
+        }
         const err = new Error(payload.error?.message || "服务暂时不可用。");
         err.status = response.status;
         err.retryAfter = Number(response.headers?.get?.("Retry-After")) || 0;
@@ -109,7 +170,7 @@
   }
 
   window.jiaoliuApi = Object.freeze({
-    catalog: () => request("/disciplines", { v2: true }),
+    catalog: () => request("/disciplines", { v2: true, auth: false }),
     usage: () => request("/usage", { v2: true }),
     browse: (params, signal) => request("/advisors", { params, signal, v2: true }),
     personalize: (body, signal) => request("/matches", { body, signal, v2: true, requestKey: globalThis.crypto?.randomUUID?.(), timeoutMs: 35000 }),
@@ -129,13 +190,16 @@
       return data;
     },
     logout: async () => {
+      const token = readStoredToken();
       try {
-        if (readStoredToken()) await request("/auth/logout", { method: "POST" });
+        if (token) await request("/auth/logout", { method: "POST" });
       } finally {
-        clearToken();
+        if (token === readStoredToken()) clearToken();
       }
     },
     verifyEmail: token => request("/auth/email-verification/confirm", { body: { token }, auth: false }),
+    changeEmail: body => request("/users/me/email", { body }),
+    setNickname: nickname => request("/users/me/nickname", { body: { nickname } }),
     resendVerification: () => request("/users/me/email-verification", { body: {} }),
     requestReset: email => request("/auth/password-reset/request", { body: { email }, auth: false }),
     resetPassword: (token, newPassword) => request("/auth/password-reset/confirm", { body: { token, newPassword }, auth: false }),
@@ -148,6 +212,7 @@
       return data;
     },
     hasToken: () => Boolean(readStoredToken()),
+    onSessionChange: listener => { onSessionChange = listener; },
     clearToken,
     lastQuota: () => latestQuota
   });

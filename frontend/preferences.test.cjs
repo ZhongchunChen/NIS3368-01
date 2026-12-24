@@ -561,3 +561,136 @@ test("导师长列表保留侧栏位置，按学科限制筛选项，院校排�
     await browser.close();
   }
 });
+
+test("小屏账户编辑、反馈页和未知地址", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  try {
+    const page = await browser.newPage({viewport: {width: 360, height: 780}});
+    page.setDefaultTimeout(4500);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await page.addInitScript(() => sessionStorage.setItem("jiaoliu-access-token", "test"));
+    const user = { publicId:"a", nickname:"甲", email:"test@example.org" };
+    const tickets = [];
+    await page.route("**/*", route => {
+      const request = route.request(), path = new URL(request.url()).pathname;
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+        return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
+      const ok = data => route.fulfill({json:{data}});
+      if (path === "/api/v2/disciplines") return ok({items:[{id:"cs", name:"CS", schools:{}, fields:[], common:[], presets:{balanced:[55,15,10,10,10]}}]});
+      if (path.endsWith("/me")) return ok(user);
+      if (path.endsWith("/nickname")) return ok(Object.assign(user,request.postDataJSON()));
+      if (path.endsWith("/feedback")) {
+        if (request.method() === "GET") return ok({items:tickets});
+        tickets.push({...request.postDataJSON(),id:"123",status:"open"});
+        return ok({id:"123"});
+      }
+      return ok({limit:3,remaining:3});
+    });
+    await page.goto("https://app.test/#feedback");
+    await page.waitForSelector("#feedback-form");
+    await page.click('a[href="#profile"]');
+    await page.click('[aria-label="修改昵称"]');
+    await page.fill('[name="nickname"]',"乙");
+    await page.click("dialog .primary");
+    await page.waitForSelector("dialog :text('昵称已更新。')");
+    await page.click('[data-action="close-dialog"]');
+    assert.equal(await page.textContent(".profile-person h2"),"乙");
+    assert.equal(await page.locator('.profile-person [data-action="feedback"]').count(),0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),360);
+    await page.click('[data-action="verify"]');
+    await page.waitForSelector('text=验证邮件已发送');
+    await page.click('a[href="#feedback"]');
+    await page.fill('#feedback-form [name=subject]',"标题");
+    await page.fill('#feedback-form [name=body]',"反馈内容");
+    await page.click('#feedback-form .primary');
+    await page.waitForSelector('#tickets button');
+    assert.equal(tickets[0].subject,"标题");
+    await page.click('a[href="#profile"]');
+    await page.click('[aria-label="换绑邮箱"]');
+    await page.fill('dialog [name=email]',"new@example.org");
+    await page.fill('dialog [name=currentPassword]',"password");
+    await page.click('dialog .primary');
+    await page.waitForSelector("dialog :text('换绑成功')");
+    assert.equal(await page.evaluate(() => window.jiaoliuApi.hasToken()),false);
+    await page.evaluate(() => location.hash="missing-route");
+    await page.waitForSelector(".missing-page");
+    assert.deepEqual(errors,[]);
+  } finally { await browser.close(); }
+});
+
+test("同源窗口共享会话，旧请求不能清除新登录，排名和退出按钮齐平", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  try {
+    const context = await browser.newContext();
+    context.setDefaultTimeout(5000);
+    const errors = [];
+    context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
+    const user = { publicId: "alice", nickname: "小林", email: "lin@example.org" };
+    let sequence = 0;
+    let delayed;
+    const previous = new Promise(resolve => { delayed = resolve; });
+    await context.route("**/*", route => {
+      const req = route.request(), path = new URL(req.url()).pathname;
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+        return route.fulfill({path: join(__dirname, "public", path === "/" ? "index.html" : path)});
+      const ok = data => route.fulfill({json: {data}});
+      if (path.endsWith("/disciplines")) return ok({items: [{id:"cs", name:"计算机科学", fields:[], schools:{}, presets:{balanced:[55,15,10,10,10]}}]});
+      if (path.endsWith("/login")) return ok({accessToken:"access-" + ++sequence, user});
+      if (path.endsWith("/logout")) return ok({loggedOut:true});
+      if (path.endsWith("/feedback")) { delayed(route); return; }
+      if (path.endsWith("/me")) {
+        if (req.headers().authorization !== "Bearer access-" + sequence)
+          return route.fulfill({status:401,json:{error:{message:"invalid"}}});
+        return ok(user);
+      }
+      if (path.endsWith("/advisors")) return ok({items:[], total:0, page:1, pageSize:30});
+      return ok({limit:3,remaining:2});
+    });
+    const open = async () => {
+      const page = await context.newPage();
+      await page.goto("https://app.test/#profile");
+      return page;
+    };
+    const first = await open(), second = await open();
+    const login = async page => {
+      await page.click('[data-action="open-auth"]');
+      await page.fill("#auth-email", user.email);
+      await page.fill("#auth-password", "Password123!");
+      await page.check("#auth-consent");
+      await page.click("#auth-form .primary");
+    };
+    const signedIn = page => page.locator(".profile-person h2", {hasText:user.nickname}).waitFor();
+    const signedOut = page => page.getByText("尚未登录").waitFor();
+    await signedOut(second);
+    await login(first);
+    await signedIn(second);
+    const third = await open();
+    await signedIn(third);
+    for (const width of [320, 768, 1366]) {
+      await third.setViewportSize({width, height: 800});
+      const selector = await third.locator("#ranking-provider").boundingBox();
+      const logout = await third.locator('[data-action="logout"]').boundingBox();
+      assert.equal(selector.y, logout.y);
+      assert.equal(selector.height, logout.height);
+      assert.ok(selector.x + selector.width <= logout.x && logout.x + logout.width <= width);
+    }
+    assert.equal(await third.evaluate(() => JSON.stringify(localStorage).includes("access-1")), false);
+    await first.evaluate(() => { window.late = window.jiaoliuApi.feedback().catch(() => null); });
+    const oldRequest = await previous;
+    await second.click('[data-action="logout"]');
+    await Promise.all([first,second,third].map(signedOut));
+    await login(third);
+    await signedIn(first);
+    await oldRequest.fulfill({status:401,json:{error:{message:"expired"}}});
+    await first.evaluate(() => window.late);
+    assert.equal(await first.evaluate(() => sessionStorage.getItem("jiaoliu-access-token")), "access-2");
+    await second.reload();
+    await signedIn(second);
+    await first.evaluate(() => { location.hash = "unknown"; });
+    await first.getByRole("heading", {name:"找不到这个页面"}).waitFor();
+    await first.getByRole("link", {name:"返回导师信息"}).click();
+    await first.getByRole("heading", {name:"导师信息"}).waitFor();
+    assert.deepEqual(errors,[]);
+  } finally { await browser.close(); }
+});

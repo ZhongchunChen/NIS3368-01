@@ -334,3 +334,127 @@ test("I04 账号弹窗支持登录、配额展示、HTML 转义与登出", async
   await flush();
   assert.match(account.innerHTML, /登录 \/ 注册/);
 });
+
+test("I05 用户设置可切换多榜单排名来源或关闭排名显示", async () => {
+  const elements = new Map();
+  const storage = new Map();
+  const calls = [];
+  const element = () => ({
+    innerHTML: "", textContent: "", value: "", open: false,
+    events: new Map(),
+    addEventListener(name, fn) {
+      if (!this.events.has(name)) this.events.set(name, []);
+      this.events.get(name).push(fn);
+    },
+    emit(name, event) {
+      for (const fn of this.events.get(name) || []) fn(event);
+    },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    contains() { return false; }, focus() {},
+    querySelectorAll() { return []; },
+    querySelector(sel) { return elements.get(sel) || null; }
+  });
+  const querySelector = selector => {
+    if (!elements.has(selector)) elements.set(selector, element());
+    return elements.get(selector);
+  };
+  const document = Object.assign(element(), { querySelector, documentElement: { dataset: { apiBase: core } } });
+  const window = Object.assign(element(), { scrollTo() {} });
+  const location = { hash: "" };
+  const context = {
+    document, window, location, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
+    localStorage: {
+      getItem: k => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: k => storage.delete(k)
+    },
+    fetch: async (url) => {
+      calls.push(url);
+      if (url.endsWith("/disciplines")) {
+        return {
+          ok: true, status: 200, headers: { get: () => null },
+          json: async () => ({
+            data: {
+              releaseId: "rel-rank-1",
+              rankingProviders: [
+                { id: "usnews_grad", name: "U.S. News 研究生院排名", shortName: "USN", disciplines: ["cs"], scopeNote: "USN" },
+                { id: "gras", name: "软科 GRAS", shortName: "GRAS", disciplines: ["cs", "microelectronics"], scopeNote: "GRAS EE" }
+              ],
+              items: [{
+                id: "microelectronics", name: "微电子", hasSchoolRank: true, rankingProviders: ["gras"],
+                hasComparableCitations: false, hasPublicationActivity: true,
+                schools: { yale: "Yale University" }, fields: ["eda"],
+                metrics: ["semantic", "topic", "activity", "admission", "school"],
+                common: ["semantic", "school"], presets: { balanced: [40, 25, 15, 10, 10] },
+                snapshotDate: "2026-12-24", firstYear: 2022, lastYear: 2026
+              }]
+            }
+          })
+        };
+      }
+      if (url.endsWith("/usage")) {
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ data: { limit: 3, remaining: 3, quotaScope: "ip" } }) };
+      }
+      const isNone = url.includes("ranking=none");
+      return {
+        ok: true, status: 200, headers: { get: () => null },
+        json: async () => ({
+          data: {
+            releaseId: "rel-rank-1", total: 1, page: 1, pageSize: 30,
+            items: [{
+              appointmentId: "microelectronics__m1", disciplineId: "microelectronics", schoolKey: "yale",
+              ...(isNone ? {} : {
+                schoolRank: 51, schoolRankDisplay: "51-75", schoolRankLabel: "EE",
+                rankings: { gras: { provider: "gras", editionYear: 2026, rankMin: 51, rankMax: 75, display: "51-75", subjectLabel: "EE" } }
+              }),
+              advisor: { id: "m1", name: "Mei Lin", initials: "ML", school: "Yale University", directions: "EDA", publications: 5 }
+            }]
+          }
+        })
+      };
+    }
+  };
+  for (const name of ["api-client.js", "workspace.js", "app.js"]) {
+    vm.runInNewContext(fs.readFileSync(__dirname + "/public/" + name, "utf8"), context);
+  }
+  const flush = async () => {
+    for (let step = 0; step < 5; step += 1) await new Promise(resolve => setImmediate(resolve));
+  };
+  await flush();
+  const main = querySelector("#main");
+  // Navigate to profile to switch to GRAS.
+  location.hash = "#profile";
+  window.emit("hashchange");
+  await flush();
+  assert.match(main.innerHTML, /id="ranking-provider"/);
+  assert.match(main.innerHTML, /不显示排名/);
+  main.emit("change", { target: { id: "ranking-provider", value: "gras", hasAttribute: () => false, dataset: {} } });
+  await flush();
+  location.hash = "#directory";
+  window.emit("hashchange");
+  await flush();
+  assert.match(main.innerHTML, /Yale University \(EE#51-75\)/);
+  assert.match(main.innerHTML, /院校排名/);
+
+  // Switch to none -> hides both rank suffix and rank sort button.
+  location.hash = "#profile";
+  window.emit("hashchange");
+  await flush();
+  main.emit("change", { target: { id: "ranking-provider", value: "none", hasAttribute: () => false, dataset: {} } });
+  await flush();
+  location.hash = "#directory";
+  window.emit("hashchange");
+  await flush();
+  assert.doesNotMatch(main.innerHTML, /EE#51-75/);
+  assert.doesNotMatch(main.innerHTML, /院校排名/);
+  assert.ok(calls.some(u => u.includes("ranking=none")));
+});
+
+test("浏览器未知路径显示 404 页面，API 保留 JSON", async () => {
+  const headers = {accept:"text/html"};
+  const page = await request("/missing", {headers});
+  assert.equal(page.status, 404);
+  assert.match(String(page.body), /返回导师信息/);
+  assert.equal((await request("/api/v1/missing",{headers})).json.error.code,"not_found");
+});

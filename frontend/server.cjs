@@ -319,6 +319,10 @@ function createHandler({ port = 4173, generationLimit = 25, now = Date.now, snap
       if (asset || advisorId || getRoutes.has(url.pathname)) {
         throw new RequestError(405, "method_not_allowed", "此接口要求 GET。");
       }
+      if (req.method === "GET" && !url.pathname.startsWith("/api/") && req.headers.accept?.includes("text/html")) {
+        const page = await fs.readFile(path.join(__dirname, "public", "404.html"));
+        return respond(res, 404, page, "text/html; charset=utf-8", headers);
+      }
       throw new RequestError(404, "not_found", "找不到对应资源。");
     } catch (error) {
       if (res.headersSent || res.destroyed) return;

@@ -271,7 +271,7 @@ dialog ul { padding-left: 23px; }
   width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
   transform: translateY(-70%) rotate(45deg);
 }
-.v2-stack .select-wrap select { appearance: none; padding-right: 32px; text-overflow: ellipsis; }
+.v2-stack .select-wrap select, .ranking-setting .select-wrap select { appearance: none; padding-right: 32px; text-overflow: ellipsis; }
 .period-control p { margin-top: 6px; }
 .v2-stack input { accent-color: var(--blue); }
 .v2-stack label:has(output) { grid-template-columns: 1fr auto; }
@@ -458,3 +458,45 @@ button.danger { color: #a23225; }
   .row-actions .icon-button { width: 42px; height: 42px; }
 }
 .ticket-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.catalog-loader {
+  max-width: 720px; margin: 10vh auto; padding: 0 var(--gutter);
+  display: grid; gap: 18px; color: var(--muted);
+}
+.catalog-loader i {
+  display: block; height: 74px; border-radius: 8px;
+  background: linear-gradient(100deg, var(--selected) 25%, var(--input) 50%, var(--selected) 75%);
+  background-size: 220% 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .catalog-loader i { animation: catalog-load 1.7s ease-in-out infinite; }
+}
+@keyframes catalog-load { from { background-position: 110% 0; } to { background-position: -110% 0; } }
+.missing-page {
+  display: grid; justify-items: center; align-content: center; gap: 16px;
+  min-height: 62vh; padding: 32px var(--gutter); text-align: center;
+}
+.missing-page strong { color: var(--blue-dark); font-size: clamp(4rem, 11vw, 7rem); line-height: 1; letter-spacing: .04em; }
+.missing-page h1 { font-size: clamp(1.35rem, 3vw, 1.8rem); }
+.missing-page p { color: var(--muted); }
+.missing-page a { margin-top: 8px; text-decoration: none; }
+.profile-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; margin: 5px 0; }
+.ranking-setting { min-width: 0; }
+.profile-actions .select-wrap { display: flex; }
+.profile-actions .danger { align-self: stretch; border-color: currentColor; white-space: nowrap; }
+.profile-actions .danger:hover { background: #fdecec; color: #8c1d18; }
+.account-meta dd { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
+.account-meta .icon-button { width: 30px; height: 30px; color: var(--link); }
+.campus-status { grid-column: 1 / -1; }
+.email-status { border-radius: 4px; padding: 2px 6px; background: var(--selected); color: var(--blue-dark); }
+.campus-status .text-button { text-decoration: underline; text-underline-offset: 3px; }
+#feedback-form .field { display: block; width: 100%; margin-top: 5px; }
+#feedback-form textarea { resize: vertical; min-height: 9rem; }
+#tickets button { text-align: left; overflow-wrap: anywhere; max-width: 100%; }
+#tickets p + p { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+@media (max-width: 480px) {
+  .account-meta { grid-template-columns: minmax(0, 1fr); }
+  .profile-actions { gap: 8px; }
+  .profile-actions .danger { padding-inline: 8px; }
+}
+.results .catalog-loader { margin: 0; max-width: none; padding: 0; }
