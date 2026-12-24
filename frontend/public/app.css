@@ -84,6 +84,7 @@ h3 { font-size: 1.16rem; }
 .auth-form { display: grid; gap: 14px; margin-top: 14px; }
 .auth-consent { display: flex; align-items: flex-start; gap: 8px; font-size: .92rem; cursor: pointer; }
 .auth-consent input { margin: .2em 0 0; accent-color: var(--blue); flex: none; }
+.auth-error:empty { display: none; }
 .auth-error {
   padding: 8px 11px; border-radius: 5px;
   background: #fdecec; color: #8c1d18; font-size: .92rem;
@@ -208,7 +209,13 @@ dialog ul { padding-left: 23px; }
   .header nav { flex-shrink: 0; }
   .header .nav-link { padding-inline: 5px; }
   .header .account-chip .icon { flex: none; }
-  .header .quota-badge { display: none; }
+  .header .account-chip[data-signed-in="false"] .quota-badge { display: none; }
+  .header .account-chip[data-signed-in="true"] {
+    flex-direction: column; align-items: center; gap: 1px; line-height: 1.2; padding-block: 3px;
+  }
+  .header .account-chip[data-signed-in="true"] .icon { display: none; }
+  .header .account-name { max-width: 100%; }
+  .header .quota-badge { font-size: .75rem; padding: 1px 4px; }
   :root { --gutter: 14px; }
   .page-intro { padding: 22px 0; }
   .directory-grid, .has-drawer .directory-grid, .has-composer .directory-grid { grid-template-columns: 1fr; min-height: 0; }
@@ -479,8 +486,9 @@ button.danger { color: #a23225; }
 .missing-page strong { color: var(--blue-dark); font-size: clamp(4rem, 11vw, 7rem); line-height: 1; letter-spacing: .04em; }
 .missing-page h1 { font-size: clamp(1.35rem, 3vw, 1.8rem); }
 .missing-page p { color: var(--muted); }
-.missing-page a { margin-top: 8px; text-decoration: none; }
-.profile-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; margin: 5px 0; }
+.missing-page strong .icon { width: .9em; height: .9em; stroke-width: 1.25; }
+.missing-page .primary { min-width: 7em; margin-top: 8px; text-decoration: none; }
+.profile-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; margin: 5px 0; }
 .ranking-setting { min-width: 0; }
 .profile-actions .select-wrap { display: flex; }
 .profile-actions .danger { align-self: stretch; border-color: currentColor; white-space: nowrap; }
@@ -500,3 +508,17 @@ button.danger { color: #a23225; }
   .profile-actions .danger { padding-inline: 8px; }
 }
 .results .catalog-loader { margin: 0; max-width: none; padding: 0; }
+
+dialog[open]:not(:modal) { position: fixed; inset: 0; margin: auto; z-index: 1000; max-height: 92dvh; overflow: auto; box-shadow: 0 0 0 100vmax #13243355; }
+dialog[open]:not(:modal)::before { content: ""; position: fixed; inset: 0; z-index: -1; }
+
+.profile-actions .outline { align-self: stretch; white-space: nowrap; padding-inline: 10px; }
+.profile-actions .select-wrap:only-child { grid-column: 1 / -1; }
+#mail-page { max-width: 32rem; margin: clamp(24px, 8vh, 90px) auto; }
+#mail-page h1 { font-size: 1.6rem; }
+#mail-page .field { display: block; width: 100%; margin-top: 6px; }
+#mail-page .auth-form { margin: 0; }
+@media (max-width: 560px) {
+  .profile-actions { grid-template-columns: 1fr 1fr; }
+  .profile-actions .select-wrap { grid-column: 1 / -1; }
+}

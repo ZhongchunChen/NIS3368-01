@@ -76,6 +76,10 @@
       revision = sessionStorage.getItem(revisionKey) || "";
       channel = new BroadcastChannel("jiaoliu-auth-v1");
       channel.onmessage = ({ data }) => {
+        if (data?.type === "verified") {
+          if (readStoredToken()) onSessionChange?.();
+          return;
+        }
         if (data?.type === "request") {
           const token = readStoredToken();
           if (token) channel.postMessage({ type: "reply", token, revision });
@@ -177,15 +181,13 @@
     reorder: (body, signal) => request("/matches/reorder", { body, signal, v2: true }),
     releaseDraft: ({ appointmentId, releaseId, experience, variant }) => request("/drafts", { v2: true, body: { appointmentId, releaseId, experience, variant } }),
     draft: ({ advisorId, experience, variant, releaseId }) => request("/drafts", { releaseId, body: { advisorId, experience, variant }, timeoutMs: aiTimeoutMs }),
-    register: async ({ email, password, nickname }) => {
-      const payload = { email, password };
-      if (nickname) payload.nickname = nickname;
-      const data = await request("/auth/register", { method: "POST", body: payload, auth: false });
-      if (data.accessToken) setToken(data.accessToken);
-      return data;
-    },
-    login: async ({ email, password }) => {
-      const data = await request("/auth/login", { method: "POST", body: { email, password }, auth: false });
+    captchaConfig: () => request("/auth/recaptcha", { auth:false }),
+    register: ({email,password,nickname,captcha}) => request("/auth/register", {
+      body: {email,password,nickname: nickname || undefined,captcha}, auth:false
+    }),
+    confirmRegistration: token => request("/auth/register/confirm", {body:{token},auth:false}),
+    login: async ({ email, password, captcha }) => {
+      const data = await request("/auth/login", { method: "POST", body: { email, password, captcha }, auth: false });
       if (data.accessToken) setToken(data.accessToken);
       return data;
     },
@@ -197,12 +199,19 @@
         if (token === readStoredToken()) clearToken();
       }
     },
-    verifyEmail: token => request("/auth/email-verification/confirm", { body: { token }, auth: false }),
+    verifyEmail: async (token, changing = false) => {
+      const path = changing ? "/auth/email-change/confirm" : "/auth/email-verification/confirm";
+      const result = await request(path, { body: { token }, auth: changing });
+      channel?.postMessage({ type: "verified" });
+      return result;
+    },
     changeEmail: body => request("/users/me/email", { body }),
     setNickname: nickname => request("/users/me/nickname", { body: { nickname } }),
-    resendVerification: () => request("/users/me/email-verification", { body: {} }),
-    requestReset: email => request("/auth/password-reset/request", { body: { email }, auth: false }),
-    resetPassword: (token, newPassword) => request("/auth/password-reset/confirm", { body: { token, newPassword }, auth: false }),
+    requestReset: (email, captcha) => request("/auth/password-reset/request", { body: { email, captcha }, auth: false }),
+    requestSessionReset: () => request("/auth/session-reset/request", {body:{}}),
+    resetPassword: (token, newPassword, bound = false) => request(
+      bound ? "/auth/session-reset/confirm" : "/auth/password-reset/confirm",
+      {body:{token,newPassword}, auth:bound}),
     submitFeedback: body => request("/feedback", { body }),
     feedback: id => request(id ? "/feedback/" + encodeURIComponent(id) : "/feedback"),
     me: () => request("/users/me"),

@@ -135,7 +135,7 @@ test("I01 前端通过学科目录读取任职并使用 CS 草稿接口", async 
   assert.match(draft.body, /I study A < B\./);
 });
 
-test("I02 学科目录失败时转义错误，重试成功后只显示双导航", async () => {
+test("I02 学科目录失败时隐藏原始报错，重试成功后只显示双导航", async () => {
   const handler = createHandler();
   const elements = new Map();
   const element = () => ({
@@ -172,7 +172,9 @@ test("I02 学科目录失败时转义错误，重试成功后只显示双导航"
   await flush();
   const main = querySelector("#main");
   assert.deepEqual(requests, ["/api/v2/disciplines"]);
-  assert.match(main.innerHTML, /&lt;无法读取&gt; &amp; 失败/);
+  assert.doesNotMatch(main.innerHTML, /无法读取/);
+  assert.match(main.innerHTML, /导师数据加载失败/);
+  assert.match(main.innerHTML, /<strong>503<\/strong>/);
   assert.match(main.innerHTML, /data-action="retry"/);
   location.hash = "#rank";
   window.events.get("hashchange")();
@@ -209,7 +211,8 @@ test("I03 适配器支持注册、登录、携带 Bearer 令牌、配额头与�
     fetch: async (url, options) => {
       seenAuth.push({ url, auth: options.headers?.Authorization || "" });
       const makeHeaders = map => ({ get: name => map[name] ?? null });
-      if (url.endsWith("/auth/register")) {
+      if (url.endsWith("/auth/register")) return {ok:true,status:200,headers:makeHeaders({}),json:async()=>({data:{pending:true}})};
+      if (url.endsWith("/auth/login")) {
         return {
           ok: true, status: 201, headers: makeHeaders({}),
           json: async () => ({
@@ -245,6 +248,8 @@ test("I03 适配器支持注册、登录、携带 Bearer 令牌、配额头与�
   const adapter = context.window.jiaoliuApi;
   assert.equal(adapter.hasToken(), false);
   await adapter.register({ email: "alice@example.edu", password: "Password123!", nickname: "Alice" });
+  assert.equal(adapter.hasToken(), false);
+  await adapter.login({email:"alice@example.edu",password:"Password123!",captcha:"test"});
   assert.equal(adapter.hasToken(), true);
   assert.equal(storage.get("jiaoliu-access-token"), "jwt-demo-token");
   const quota = await adapter.quota();
@@ -325,6 +330,7 @@ test("I04 账号弹窗支持登录、配额展示、HTML 转义与登出", async
   querySelector("#auth-email").value = "user@example.edu";
   querySelector("#auth-password").value = "Password123!";
   querySelector("#auth-consent").checked = true;
+  querySelector("#captcha").dataset={token:"test"};
   dialog.events.get("submit")({ target: { id: "auth-form" }, preventDefault() {} });
   await flush();
   assert.equal(dialog.open, false);

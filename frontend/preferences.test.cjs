@@ -204,7 +204,7 @@ test("离线演示与本地联调共用双导航，套磁信只能从收藏起�
 test("空目录可重试，重试后按旧链接打开收藏且不请求旧页面接口", async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ viewport: { width: 375, height: 740 } });
     page.setDefaultTimeout(4000);
     const paths = [];
     let attempts = 0;
@@ -213,17 +213,28 @@ test("空目录可重试，重试后按旧链接打开收藏且不请求旧页�
       if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
       paths.push(path);
-      if (path === "/api/v2/disciplines") return route.fulfill({ json: { data: {
-        items: ++attempts === 1 ? [] : [{ id: "cs", schools: {}, fields: [], presets: { balanced: [55,15,10,10,10] } }]
-      } } });
+      if (path === "/api/v2/disciplines") {
+        attempts++;
+        if (attempts < 3) return route.fulfill({ status: 503, json: { error: attempts === 1
+          ? { code: "service_unavailable", message: "no available snapshot" }
+          : { code: "no_snapshot", message: "empty" } } });
+        return route.fulfill({ json: { data: {
+          items: attempts === 3 ? [] : [{ id: "cs", schools: {}, fields: [], presets: { balanced: [55,15,10,10,10] } }]
+        } } });
+      }
       if (path === "/api/v2/usage") return route.fulfill({ json: { data: { remaining: 3, limit: 3 } } });
       return route.abort();
     });
     await page.goto("http://127.0.0.1/#draft");
-    await page.getByRole("alert").waitFor();
-    await page.getByRole("button", { name: "重试" }).click();
+    for (let i = 0; i < 3; i++) {
+      await page.getByRole("alert").waitFor();
+      assert.equal(await page.locator(".missing-page h1").textContent(), "暂无导师数据");
+      assert.equal(await page.title(), "暂无导师数据 · 交留");
+      assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
+      await page.getByRole("button", { name: "重试" }).click();
+    }
     await page.locator('a[href="#saved"][aria-current="page"]').waitFor();
-    assert.equal(attempts, 2);
+    assert.equal(attempts, 4);
     assert.ok(!paths.some(path => path.startsWith("/api/v1/")));
   } finally {
     await browser.close();
@@ -318,7 +329,7 @@ test("账户信息页显示登录资料、用量与本机统计，退出后不�
       ] });
       if (path === "/api/v2/advisors") return ok({items: [], total: 0, page: 1, pageSize: 30});
       if (path === "/api/v1/users/me") return ok({publicId:"u1", nickname:"小林 <L>", email:"lin@example.edu",
-        isEduVerified:true, createdAt:"2026-11-01T08:00:00+08:00", lastLoginAt:"2026-12-21T09:00:00+08:00"});
+        emailVerifiedAt:"2026-12-01", isEduVerified:true, createdAt:"2026-11-01T08:00:00+08:00", lastLoginAt:"2026-12-21T09:00:00+08:00"});
       if (path === "/api/v2/usage" || path.endsWith("/quota"))
         return ok({remaining, limit: 5, quotaScope: req.headers().authorization ? "account" : "ip", ipMasked: "127.0.0.0/24"});
       if (path.endsWith("/logout")) return ok({loggedOut:true});
@@ -407,12 +418,17 @@ test("登录与注册须主动同意两份协议，阅读协议保留表单，�
     const page = await context.newPage();
     const periods = [];
     let registrations = 0;
+    const nginx = require("node:fs").readFileSync(join(__dirname, "../nginx/nginx.conf"), "utf8");
+    const csp = nginx.match(/add_header Content-Security-Policy "([^"]+)"/)[1];
     await context.route("**/*", route => {
       const url = new URL(route.request().url());
       const path = url.pathname;
       const ok = data => route.fulfill({ json: { data } });
-      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
-        return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
+      if (path === "/") return route.fulfill({
+        path: join(__dirname, "public/index.html"), headers: {"Content-Security-Policy": csp}
+      });
+      if (["/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+        return route.fulfill({ path: join(__dirname, "public", path) });
       if (path === "/api/v2/disciplines") return ok({ items: [
         { id: "math", name: "数学", schools: {}, fields: [], firstYear: 2019, lastYear: 2025,
           snapshotDate: "2026-12-24", presets: { balanced: [55, 20, 15, 10] } }
@@ -421,9 +437,20 @@ test("登录与注册须主动同意两份协议，阅读协议保留表单，�
         periods.push(url.searchParams.get("period"));
         return ok({ items: [], total: 0, page: 1, pageSize: 30 });
       }
+      if (path.endsWith("/auth/recaptcha")) return ok({siteKey:"public"});
+      if (path === "/recaptcha/api.js") return route.fulfill({contentType:"application/javascript",
+        body:'const bundle=document.createElement("script");bundle.src="https://www.gstatic.cn/recaptcha/releases/test/recaptcha__zh_cn.js";document.head.append(bundle)'});
+      if (path.endsWith("/recaptcha__zh_cn.js")) return route.fulfill({contentType:"application/javascript",
+        body:'window.grecaptcha={render:(box,opts)=>opts.callback("test-response")};window.jiaoliuCaptchaReady()'});
+      if (path.endsWith("/password-reset/request")) {
+        assert.equal(route.request().postDataJSON().captcha,"test-response");
+        return ok({accepted:true});
+      }
+      if (path.endsWith("/register/confirm")) return ok({ok:true});
       if (path === "/api/v1/auth/register") {
         registrations++;
-        return ok({ user: { publicId: "u1", nickname: "测试用户" }, accessToken: "example" });
+        assert.equal(route.request().postDataJSON().captcha,"test-response");
+        return ok({pending:true});
       }
       if (path === "/api/v2/usage" || path.endsWith("/quota")) return ok({ remaining: 3, limit: 3 });
       return route.abort();
@@ -475,8 +502,24 @@ test("登录与注册须主动同意两份协议，阅读协议保留表单，�
     }
     await consent.check();
     await submit.click();
-    await page.getByText("测试用户", { exact: true }).waitFor();
+    await page.getByText("请查收注册邮件").waitFor();
+    assert.equal(await page.evaluate(()=>window.jiaoliuApi.hasToken()),false);
+    await page.evaluate(()=>location.hash="register-email/"+"c".repeat(64));
+    await page.locator("#mail-page button").waitFor();
+    assert.equal(await page.locator("dialog[open]").count(),0);
+    assert.equal(await page.locator("#mail-page .auth-error").isVisible(),false);
+    await page.getByText("确认创建账户").click();
+    await page.getByText("注册成功，请使用邮箱和密码登录。").waitFor();
+    assert.equal(await page.evaluate(()=>window.jiaoliuApi.hasToken()),false);
     assert.equal(registrations, 1);
+    await page.click("#mail-page a");
+    await page.locator('main [data-action="open-auth"]').click();
+    await page.click('[data-action="forgot"]');
+    await page.fill('#mail-page input[name="email"]',"a@example.org");
+    await page.waitForSelector('#mail-page [data-token]', {state:'attached'});
+    await page.click("#mail-page .primary");
+    await page.getByText("若账户可用，请查收密码重置邮件。").waitFor();
+    assert.equal(await page.locator("dialog[open]").count(),0);
   } finally {
     await browser.close();
   }
@@ -570,7 +613,7 @@ test("小屏账户编辑、反馈页和未知地址", async () => {
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     await page.addInitScript(() => sessionStorage.setItem("jiaoliu-access-token", "test"));
-    const user = { publicId:"a", nickname:"甲", email:"test@example.org" };
+    const user = { publicId:"a", nickname:"", email:"test@example.org" };
     const tickets = [];
     await page.route("**/*", route => {
       const request = route.request(), path = new URL(request.url()).pathname;
@@ -579,6 +622,19 @@ test("小屏账户编辑、反馈页和未知地址", async () => {
       const ok = data => route.fulfill({json:{data}});
       if (path === "/api/v2/disciplines") return ok({items:[{id:"cs", name:"CS", schools:{}, fields:[], common:[], presets:{balanced:[55,15,10,10,10]}}]});
       if (path.endsWith("/me")) return ok(user);
+      if (path.includes("/session-reset/")) {
+        assert.equal(request.headers().authorization,"Bearer test");
+        return ok({ok:true});
+      }
+      if (path.endsWith("/email-verification/confirm")) {
+        user.emailVerifiedAt = "2026-12-01";
+        return ok({ok:true});
+      }
+      if (path.endsWith("/email-change/confirm")) {
+        assert.equal(request.headers().authorization, "Bearer test");
+        Object.assign(user,{ email:"new@sjtu.edu.cn", isEduVerified:true, campusSchool:"上海交通大学" });
+        return ok({ok:true});
+      }
       if (path.endsWith("/nickname")) return ok(Object.assign(user,request.postDataJSON()));
       if (path.endsWith("/feedback")) {
         if (request.method() === "GET") return ok({items:tickets});
@@ -588,9 +644,28 @@ test("小屏账户编辑、反馈页和未知地址", async () => {
       return ok({limit:3,remaining:3});
     });
     await page.goto("https://app.test/#feedback");
-    await page.waitForSelector("#feedback-form");
-    await page.click('a[href="#profile"]');
+    await page.getByText("去验证邮箱").click();
+    assert.equal(await page.locator('[aria-label="修改昵称"]').count(),0);
+    assert.equal(await page.locator('[data-action="verify"]').count(),0);
+    await page.evaluate(() => location.hash="verify-email/"+"a".repeat(64));
+    await page.getByText("确认验证",{exact:true}).click();
+    await page.getByText("邮箱已验证。").waitFor();
+    await page.click('#mail-page a');
+    const setName = page.getByRole("button", {name:"设置昵称"});
+    await setName.click();
+    assert.equal(await page.inputValue('dialog [name="nickname"]'), "");
+    await page.fill('dialog [name="nickname"]', "甲");
+    await page.click("dialog .primary");
+    await page.getByText("昵称已更新。").waitFor();
+    await page.reload();
+    await page.locator(".profile-person h2", {hasText:"甲"}).waitFor();
     await page.click('[aria-label="修改昵称"]');
+    assert.equal(await page.inputValue('dialog [name="nickname"]'), "甲");
+    await page.fill('dialog [name="nickname"]', "");
+    await page.click("dialog .primary");
+    await page.getByText("昵称已更新。").waitFor();
+    await page.click('[data-action="close-dialog"]');
+    await setName.click();
     await page.fill('[name="nickname"]',"乙");
     await page.click("dialog .primary");
     await page.waitForSelector("dialog :text('昵称已更新。')");
@@ -598,8 +673,6 @@ test("小屏账户编辑、反馈页和未知地址", async () => {
     assert.equal(await page.textContent(".profile-person h2"),"乙");
     assert.equal(await page.locator('.profile-person [data-action="feedback"]').count(),0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),360);
-    await page.click('[data-action="verify"]');
-    await page.waitForSelector('text=验证邮件已发送');
     await page.click('a[href="#feedback"]');
     await page.fill('#feedback-form [name=subject]',"标题");
     await page.fill('#feedback-form [name=body]',"反馈内容");
@@ -608,11 +681,28 @@ test("小屏账户编辑、反馈页和未知地址", async () => {
     assert.equal(tickets[0].subject,"标题");
     await page.click('a[href="#profile"]');
     await page.click('[aria-label="换绑邮箱"]');
-    await page.fill('dialog [name=email]',"new@example.org");
+    await page.fill('dialog [name=email]',"new@sjtu.edu.cn");
     await page.fill('dialog [name=currentPassword]',"password");
     await page.click('dialog .primary');
-    await page.waitForSelector("dialog :text('换绑成功')");
-    assert.equal(await page.evaluate(() => window.jiaoliuApi.hasToken()),false);
+    await page.getByText("确认邮件已发送",{exact:true}).waitFor();
+    assert.equal(user.email,"test@example.org");
+    await page.evaluate(() => location.hash="change-email/"+"b".repeat(64));
+    await page.getByText("确认换绑",{exact:true}).click();
+    await page.getByText("邮箱已换绑，校园认证已更新。").waitFor();
+    assert.equal(await page.locator("dialog[open]").count(),0);
+    await page.click("#mail-page a");
+    await page.getByText("上海交通大学").waitFor();
+    assert.equal(await page.evaluate(() => window.jiaoliuApi.hasToken()),true);
+    await page.click('[data-action="account-reset"]');
+    await page.getByText("重置邮件已发送").waitFor();
+    await page.evaluate(()=>location.hash="account-reset/"+"c".repeat(64));
+    await page.fill('[name="newPassword"]',"password");
+    await page.getByText("确认重置").click();
+    await page.locator("#mail-page [role=alert]", {hasText:"至少包含两类"}).waitFor();
+    await page.fill('[name="newPassword"]',"ValidPass9");
+    await page.getByText("确认重置").click();
+    await page.getByText("密码已重置，请使用新密码登录。").waitFor();
+    assert.equal(await page.evaluate(()=>window.jiaoliuApi.hasToken()),false);
     await page.evaluate(() => location.hash="missing-route");
     await page.waitForSelector(".missing-page");
     assert.deepEqual(errors,[]);
@@ -626,7 +716,7 @@ test("同源窗口共享会话，旧请求不能清除新登录，排名和退�
     context.setDefaultTimeout(5000);
     const errors = [];
     context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
-    const user = { publicId: "alice", nickname: "小林", email: "lin@example.org" };
+    const user = { publicId: "alice", emailVerifiedAt:"2026-12-01", nickname: "小林", email: "lin@example.org" };
     let sequence = 0;
     let delayed;
     const previous = new Promise(resolve => { delayed = resolve; });
@@ -636,6 +726,9 @@ test("同源窗口共享会话，旧请求不能清除新登录，排名和退�
         return route.fulfill({path: join(__dirname, "public", path === "/" ? "index.html" : path)});
       const ok = data => route.fulfill({json: {data}});
       if (path.endsWith("/disciplines")) return ok({items: [{id:"cs", name:"计算机科学", fields:[], schools:{}, presets:{balanced:[55,15,10,10,10]}}]});
+      if (path.endsWith("/auth/recaptcha")) return ok({siteKey:"public"});
+      if (path === "/recaptcha/api.js") return route.fulfill({contentType:"application/javascript",
+        body:'window.grecaptcha={render:(box,opts)=>opts.callback("test-response")};window.jiaoliuCaptchaReady()'});
       if (path.endsWith("/login")) return ok({accessToken:"access-" + ++sequence, user});
       if (path.endsWith("/logout")) return ok({loggedOut:true});
       if (path.endsWith("/feedback")) { delayed(route); return; }
@@ -667,13 +760,18 @@ test("同源窗口共享会话，旧请求不能清除新登录，排名和退�
     await signedIn(second);
     const third = await open();
     await signedIn(third);
+    await third.locator(".quota-badge",{hasText:"2/3"}).waitFor();
     for (const width of [320, 768, 1366]) {
       await third.setViewportSize({width, height: 800});
+      assert.equal(await third.locator(".quota-badge").isVisible(),true);
+      assert.equal(await third.locator(".account-name").isVisible(),true);
+      assert.equal(await third.evaluate(() => document.documentElement.scrollWidth),width);
       const selector = await third.locator("#ranking-provider").boundingBox();
       const logout = await third.locator('[data-action="logout"]').boundingBox();
-      assert.equal(selector.y, logout.y);
-      assert.equal(selector.height, logout.height);
-      assert.ok(selector.x + selector.width <= logout.x && logout.x + logout.width <= width);
+      const reset = await third.locator('[data-action="account-reset"]').boundingBox();
+      assert.equal(reset.y, logout.y);
+      assert.ok(reset.x + reset.width <= logout.x && logout.x + logout.width <= width);
+      assert.ok(selector.y + selector.height <= reset.y || selector.x + selector.width <= reset.x);
     }
     assert.equal(await third.evaluate(() => JSON.stringify(localStorage).includes("access-1")), false);
     await first.evaluate(() => { window.late = window.jiaoliuApi.feedback().catch(() => null); });
@@ -692,5 +790,58 @@ test("同源窗口共享会话，旧请求不能清除新登录，排名和退�
     await first.getByRole("link", {name:"返回导师信息"}).click();
     await first.getByRole("heading", {name:"导师信息"}).waitFor();
     assert.deepEqual(errors,[]);
+  } finally { await browser.close(); }
+});
+
+test("账户独立于导师目录，迟到的 503 不覆盖资料或阻止退出", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const user = { publicId: "account-only", emailVerifiedAt:"2026-12-01", nickname: "小明", email: "test@example.org" };
+    await page.addInitScript(() => {
+      sessionStorage.setItem("jiaoliu-access-token", "test");
+      localStorage.setItem("jiaoliu:v2:account-only", JSON.stringify({
+        ids: ["cs__abc"], groups: [["研究", ["cs__abc"]]]
+      }));
+    });
+    let catalogs = 0, pending, remaining = 3;
+    await page.route("**/*", route => {
+      const path = new URL(route.request().url()).pathname;
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+        return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
+      const ok = data => route.fulfill({json:{data}});
+      if (path === "/api/v2/disciplines") {
+        catalogs++;
+        if (catalogs === 2) { pending = route; return; }
+        return route.fulfill({status:503, json:{error:{code:"no_snapshot"}}});
+      }
+      if (path.endsWith("/me")) return ok(user);
+      if (path.endsWith("/usage")) return ok({limit:5, remaining});
+      if (path.endsWith("/logout")) return ok({});
+      return route.abort();
+    });
+    await page.goto("https://app.test/#profile");
+    await page.locator(".profile-person h2", {hasText:"小明"}).waitFor();
+    assert.equal(catalogs, 0);
+    assert.match(await page.innerText(".profile-stats"), /1 位收藏导师\s*1 个收藏夹/);
+    await page.selectOption("#ranking-provider", "none");
+    await page.click('a.nav-link[href="#directory"]');
+    await page.getByRole("heading", {name:"暂无导师数据"}).waitFor();
+    await page.click('[data-action=retry]');
+    await page.click('a[href="#profile"]');
+    await page.waitForSelector(".profile-person");
+    await pending.fulfill({status:503, json:{error:{code:"no_snapshot"}}});
+    remaining = 2;
+    await page.click('[data-action=refresh-quota]');
+    await page.locator(".quota-number strong", {hasText:"2"}).waitFor();
+    assert.equal(await page.inputValue("#ranking-provider"), "none");
+    await page.click('[data-action=logout]');
+    await page.getByText("尚未登录").waitFor();
+    assert.match(await page.innerText(".profile-stats"), /0 位收藏导师/);
+    assert.equal(catalogs, 2);
+    assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

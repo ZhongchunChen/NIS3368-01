@@ -16,7 +16,7 @@ window.createWorkspace = function createWorkspace(ui) {
     escapeHTML: esc,
     option,
     notify,
-    handleAuthOrQuotaError,
+    handleAuthOrQuotaError, readLibrary, libraryKey, refreshUsage,
   } = ui;
   const metrics = {
     semantic: "研究契合",
@@ -210,14 +210,12 @@ window.createWorkspace = function createWorkspace(ui) {
     message = "";
     state.panel = null;
     state.drafts.clear();
-    state.favorites = new Set();
-    groups.clear();
     selected.clear();
     names.clear();
     experience = "";
     group = "*";
     running = paused = loading = false;
-    storageKey = "jiaoliu:v2:" + (state.account.user?.publicId || "visitor");
+    storageKey = libraryKey();
     const defaultProvider = rankingProviders().some(p => p.id === "usnews_grad")
       ? "usnews_grad"
       : (rankingProviders()[0]?.id || "none");
@@ -232,29 +230,10 @@ window.createWorkspace = function createWorkspace(ui) {
       form.sort = "name";
       form.order = "asc";
     }
-    const valid = (id) => typeof id === "string" && /^[a-z0-9_-]{1,96}$/.test(id);
-    const upgrade = (id) => (id.includes("__") ? id : "cs__" + id);
+    ({ favorites: state.favorites, groups } = readLibrary());
     try {
-      const data = JSON.parse(localStorage.getItem(storageKey) || "{}");
-      state.favorites = new Set((data.ids || []).filter(valid).map(upgrade));
-      for (const [key, ids] of data.groups || []) {
-        if (typeof key === "string" && key.length <= 32) {
-          // Earlier versions allowed custom folders named 全部 or 未分组.
-          let name = key;
-          for (let i = 1; ["全部", "未分组"].includes(name) || groups.has(name); i++)
-            name = key.slice(0, 24) + " (" + i + ")";
-          groups.set(
-            name,
-            new Set(
-              ids
-                .filter(valid)
-                .map(upgrade)
-                .filter((id) => state.favorites.has(id)),
-            ),
-          );
-        }
-      }
       const legacy = JSON.parse(localStorage.getItem("jiaoliu-favorites") || "[]");
+      const valid = (id) => typeof id === "string" && /^[a-z0-9_-]{1,96}$/.test(id);
       if (Array.isArray(legacy) && legacy.length && confirm("将浏览器中的旧收藏归入当前身份的未分组收藏？")) {
         legacy.filter(valid).forEach((id) => state.favorites.add("cs__" + id));
         if (persist()) localStorage.removeItem("jiaoliu-favorites");
@@ -265,22 +244,6 @@ window.createWorkspace = function createWorkspace(ui) {
     if (fetchUsage) void refreshUsage();
     if (start && ["directory", "saved"].includes(state.page)) void load();
     else if (start) render();
-  }
-  async function refreshUsage() {
-    const generation = epoch;
-    try {
-      const value = await api.usage();
-      if (generation !== epoch) return;
-      state.account.quota = value;
-    } catch (error) {
-      if (generation !== epoch) return;
-      state.account.quota = null;
-      if (error.status === 401 && state.account.user) {
-        handleAuthOrQuotaError(error);
-        return;
-      }
-    }
-    if (state.page !== "feedback" && (state.page === "profile" || !main.contains(document.activeElement))) render();
   }
   function open(page, keepDialog = false) {
     if (dialog.open && !keepDialog) dialog.close();
@@ -968,7 +931,7 @@ window.createWorkspace = function createWorkspace(ui) {
       event.returnValue = "";
     }
   });
-  return { identity, open, html, save, queue, refreshUsage,
+  return { identity, open, html, save, queue,
     rankingOptions: () => ({ current: rankingProvider, providers: rankingProviders() }),
     setRanking,
     folderCount: () => groups.size, page: async (n) => {
