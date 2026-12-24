@@ -48,6 +48,25 @@ func provider() mailer.MailProvider {
 	return mailer.SMTP{Addr: private.Required("SMTP_ADDR"), Username: private.Required("SMTP_USER"), Password: private.Required("SMTP_PASSWORD")}
 }
 func main() {
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "test-send" {
+			log.Fatal("usage: mail-worker [test-send]")
+		}
+		// A one-off delivery must never claim pending application mail.
+		from := address("MAIL_NOTIFY")
+		msg := mailer.Message{
+			ID:   "<" + mailer.Random(16) + from[strings.LastIndexByte(from, '@'):] + ">",
+			From: from, ReplyTo: address("MAIL_SUPPORT"), To: address("MAIL_TEST_TO"),
+			Subject: "交留 · 邮件投递测试",
+			Body:    "这是一封测试邮件，无需操作。",
+		}
+		if status := provider().Send(context.Background(), msg); status != "sent" {
+			log.Fatalf("test delivery: %s", status)
+		}
+		log.Print("test message accepted by mail provider")
+		return
+	}
+
 	q, err := mailer.Load()
 	if err != nil {
 		log.Fatal(err)
