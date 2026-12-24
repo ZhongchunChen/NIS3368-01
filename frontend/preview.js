@@ -41,7 +41,8 @@ if (typeof module !== "undefined") {
     catalog: async () => preview.catalog,
     usage: async () => preview.usage,
     browse: async params => preview.browse(params),
-    draft: async ({ advisorId, experience }) => {
+    releaseDraft: async ({ appointmentId, experience }) => {
+      const advisorId = appointmentId.slice(4);
       const person = catalog.find(a => a.id === advisorId);
       return { subject: "Research enquiry — " + person.outreach,
         body: `Dear Professor ${person.name.split(" ").at(-1)},\n\nI am interested in your work on ${person.outreach}. ${experience}\n\nAre you accepting PhD students?\n\nBest regards,\n[Your name]` };

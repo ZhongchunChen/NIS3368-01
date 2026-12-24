@@ -184,26 +184,32 @@ func (h *GenerationHandler) CreateDraft(c *gin.Context) {
 			response.Conflict(c, "release changed")
 			return
 		}
-		date, title, published = cat.Date, e.Title, &e.Advisor
+		date, title, published = cat.WindowFor("cs").Date, e.Title, &e.Advisor
 	}
+	h.generateDraft(c, service.DraftInput{
+		AdvisorID: advisorID, SnapshotDate: date, Published: published, OfficialTitle: title, Release: release,
+		Experience: experience, Variant: variant,
+	}, "")
+}
+
+// Legacy CS requests and versioned appointments use a single charge/refund path.
+func (h *GenerationHandler) generateDraft(c *gin.Context, input service.DraftInput, appointment string) {
 	consumed, hasConsumed, skipAI, aborted := h.acquireAIQuota(c, h.drafts.HasAI())
 	if aborted {
 		return
 	}
-
-	res, err := h.drafts.CreateDraft(c.Request.Context(), service.DraftInput{
-		AdvisorID: advisorID, SnapshotDate: date, Published: published, OfficialTitle: title, Release: release,
-		Experience: experience,
-		Variant:    variant,
-		RequestID:  response.RequestID(c),
-		SkipAI:     skipAI,
-	})
+	input.RequestID = response.RequestID(c)
+	input.SkipAI = skipAI
+	res, err := h.drafts.CreateDraft(c.Request.Context(), input)
 	if err != nil {
 		h.finishAIQuota(c, consumed, hasConsumed, false)
 		handleAdvisorError(c, err)
 		return
 	}
 	h.finishAIQuota(c, consumed, hasConsumed, res.Mode == service.DraftModeAITemplate)
+	if appointment != "" {
+		res.AdvisorID = appointment
+	}
 	response.OK(c, res)
 }
 

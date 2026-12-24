@@ -280,6 +280,7 @@ function createHandler({ port = 4173, generationLimit = 25, now = Date.now, snap
       }
       const advisorId = /^\/api\/v1\/advisors\/([a-z0-9_-]{1,64})$/.exec(url.pathname)?.[1];
       const getRoutes = new Map([
+        ["/api/v2/health", () => ({status:"ok"})],
         ["/api/v2/disciplines", () => preview.catalog],
         ["/api/v2/usage", () => preview.usage],
         ["/api/v2/advisors", () => {
@@ -299,7 +300,8 @@ function createHandler({ port = 4173, generationLimit = 25, now = Date.now, snap
         return;
       }
       const isMatch = url.pathname === `${api}/matches`;
-      const isDraft = url.pathname === `${api}/drafts`;
+      const versionedDraft = url.pathname === "/api/v2/drafts";
+      const isDraft = versionedDraft || url.pathname === `${api}/drafts`;
       if (isMatch || isDraft) {
         if (req.method !== "POST") throw new RequestError(405, "method_not_allowed", "此接口要求 POST。");
         if (req.headers.origin !== `http://${host}` || req.headers["sec-fetch-site"] === "cross-site") {
@@ -313,6 +315,13 @@ function createHandler({ port = 4173, generationLimit = 25, now = Date.now, snap
         if (budget.count >= generationLimit) throw new RequestError(429, "rate_limited", "请求过于频繁，请稍后再试。");
         budget.count += 1;
         budgets.set(client, budget);
+        if (versionedDraft) {
+          const { appointmentId, releaseId, experience, variant } = await readRecord(req, ["appointmentId","releaseId","experience","variant","useAI"]);
+          if (releaseId !== preview.catalog.releaseId) throw new RequestError(409, "stale", "资料已更新");
+          if (typeof appointmentId !== "string" || !appointmentId.startsWith("cs__")) throw new RequestError(404, "not_found", "未知任职");
+          const draft = createDraft(catalog, {advisorId:appointmentId.slice(4),experience,variant});
+          return respond(res, 200, {data:{...draft,advisorId:appointmentId}});
+        }
         const record = await readRecord(req, isMatch ? ["direction", "summary"] : ["advisorId", "experience", "variant"]);
         respond(res, 200, { data: isMatch ? matchProfile(catalog, schema, record) : createDraft(catalog, record) });
         return;

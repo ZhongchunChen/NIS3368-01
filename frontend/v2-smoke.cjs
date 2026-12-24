@@ -55,7 +55,7 @@ async function run() {
     await el("#v2-experience").fill("Synthetic research");
     await el('[data-do="generate"]').click();
     await el('[data-do="edit"]').nth(2).waitFor();
-    assert.equal(calls.filter((x) => x === "/api/v1/drafts").length, 3);
+    assert.equal(calls.filter((x) => x === "/api/v2/drafts").length, 3);
     await el('[data-do="edit"]').first().click();
     assert.match(await el("#draft-body").inputValue(), /Synthetic research/);
     if (localAI) {

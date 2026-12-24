@@ -69,6 +69,7 @@ services:
       TZ: Asia/Shanghai
       LOG_LEVEL: ${LOG_LEVEL:-info}
       V2_DISCIPLINES: ${V2_DISCIPLINES:-cs,math,microelectronics,bio}
+      LEGACY_API_ENABLED: ${LEGACY_API_ENABLED:-true}
       V2_MATCHING_ENABLED: ${V2_MATCHING_ENABLED:-true}
       APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:-}
       RECAPTCHA_SITE_KEY: ${RECAPTCHA_SITE_KEY:-}

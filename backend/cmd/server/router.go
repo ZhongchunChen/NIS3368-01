@@ -76,33 +76,13 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 	r.GET("/healthz", healthHandler.Healthz)
 	r.GET("/readyz", healthHandler.Readyz)
 
-	apiV1 := r.Group("/api/v1")
-	apiV1.GET("/health", healthHandler.APIHealth)
-
-	if deps.FilterHandler != nil {
-		apiV1.GET("/filters", deps.FilterHandler.GetFilters)
-	}
-	if deps.SchoolHandler != nil {
-		apiV1.GET("/snapshots", deps.SchoolHandler.ListSnapshots)
-		apiV1.GET("/schools", deps.SchoolHandler.ListSchools)
-		apiV1.GET("/schools/:school_key", deps.SchoolHandler.GetSchool)
-	}
-	if deps.AdvisorHandler != nil {
-		apiV1.GET("/advisors", successor("/api/v2/advisors"), deps.AdvisorHandler.ListAdvisors)
-		apiV1.GET("/advisors/:id", deps.AdvisorHandler.GetAdvisor)
-	}
-	if deps.RankingHandler != nil {
-		apiV1.GET("/rankings", successor("/api/v2/advisors"), deps.RankingHandler.GetRankings)
-	}
-	if deps.PublicationHandler != nil {
-		apiV1.GET("/publications", deps.PublicationHandler.ListPublications)
-		apiV1.GET("/stats/venues", deps.PublicationHandler.GetVenueStats)
-	}
 	sameOrigin := middleware.SameOrigin(cfg.Security.AllowedOrigins)
 
+	v2 := r.Group("/api/v2")
+	v2.GET("/health", healthHandler.Healthz)
+	registerAccounts(v2, cfg, deps, sameOrigin)
 	if h := deps.V2; h != nil {
 		h.DisableMatching = cfg.DisableMatching
-		v2 := r.Group("/api/v2")
 		v2.GET("/disciplines", h.Disciplines)
 		v2.GET("/advisors", h.Advisors)
 		v2.GET("/advisors/:appointmentId", h.Advisors)
@@ -114,15 +94,56 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 			v2.POST("/matches/reorder", sameOrigin, auth, middleware.RateLimit(deps.RateLimiter, "reorder", 60, time.Minute), h.Reorder)
 		}
 	}
-	if deps.GenerationHandler != nil {
-		genRateLimit := middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute)
-		optionalAuth := middleware.OptionalAuthenticate(deps.Authenticator)
-		apiV1.POST("/matches", successor("/api/v2/matches"), sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.Match)
-		apiV1.POST("/drafts", successor("/api/v2/drafts"), sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.CreateDraft)
+	if !cfg.DisableLegacyAPI {
+		apiV1 := r.Group("/api/v1")
+		apiV1.GET("/health", healthHandler.APIHealth)
+
+		if deps.FilterHandler != nil {
+			apiV1.GET("/filters", deps.FilterHandler.GetFilters)
+		}
+		if deps.SchoolHandler != nil {
+			apiV1.GET("/snapshots", deps.SchoolHandler.ListSnapshots)
+			apiV1.GET("/schools", deps.SchoolHandler.ListSchools)
+			apiV1.GET("/schools/:school_key", deps.SchoolHandler.GetSchool)
+		}
+		if deps.AdvisorHandler != nil {
+			apiV1.GET("/advisors", successor("/api/v2/advisors"), deps.AdvisorHandler.ListAdvisors)
+			apiV1.GET("/advisors/:id", deps.AdvisorHandler.GetAdvisor)
+		}
+		if deps.RankingHandler != nil {
+			apiV1.GET("/rankings", successor("/api/v2/advisors"), deps.RankingHandler.GetRankings)
+		}
+		if deps.PublicationHandler != nil {
+			apiV1.GET("/publications", deps.PublicationHandler.ListPublications)
+			apiV1.GET("/stats/venues", deps.PublicationHandler.GetVenueStats)
+		}
+		if deps.GenerationHandler != nil {
+			genRateLimit := middleware.RateLimit(deps.RateLimiter, "generation", cfg.RateLimit.GenerationPerMin, time.Minute)
+			optionalAuth := middleware.OptionalAuthenticate(deps.Authenticator)
+			if !cfg.DisableMatching {
+				apiV1.POST("/matches", successor("/api/v2/matches"), sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.Match)
+			}
+			apiV1.POST("/drafts", successor("/api/v2/drafts"), sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.CreateDraft)
+		}
+		registerAccounts(apiV1, cfg, deps, sameOrigin)
 	}
+
+	r.NoMethod(func(c *gin.Context) {
+		response.MethodNotAllowed(c, "method not allowed")
+	})
+	r.NoRoute(func(c *gin.Context) {
+		response.NotFound(c, response.CodeNotFound, "route not found")
+	})
+
+	return r
+}
+
+// Both versions share the exact authentication, CSRF and rate-limit chain.
+// These handlers must stay independent of faculty snapshot availability.
+func registerAccounts(api *gin.RouterGroup, cfg config.Config, deps RouterDeps, sameOrigin gin.HandlerFunc) {
 	if deps.AuthHandler != nil {
 		authRateLimit := middleware.RateLimit(deps.RateLimiter, "auth", cfg.RateLimit.AuthPerMin, time.Minute)
-		authGroup := apiV1.Group("/auth")
+		authGroup := api.Group("/auth")
 		authGroup.GET("/recaptcha", deps.AuthHandler.CaptchaConfig)
 		authGroup.POST("/register/confirm", sameOrigin, authRateLimit, deps.AuthHandler.ConfirmRegistration)
 		authGroup.POST("/register", sameOrigin, authRateLimit, deps.AuthHandler.Register)
@@ -140,11 +161,11 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 			authGroup.POST("/logout", sameOrigin, requireAuth, deps.AuthHandler.Logout)
 			authGroup.POST("/change-password", sameOrigin, requireAuth, deps.AuthHandler.ChangePassword)
 
-			usersGroup := apiV1.Group("/users", requireAuth)
+			usersGroup := api.Group("/users", requireAuth)
 			usersGroup.POST("/me/email", sameOrigin, authRateLimit, deps.AuthHandler.ChangeEmail)
 			usersGroup.POST("/me/nickname", middleware.RequireVerifiedEmail, sameOrigin, authRateLimit, deps.AuthHandler.Nickname)
 			if f := deps.Feedback; f != nil {
-				feedback := apiV1.Group("/feedback", requireAuth, middleware.RequireVerifiedEmail)
+				feedback := api.Group("/feedback", requireAuth, middleware.RequireVerifiedEmail)
 				feedback.POST("", sameOrigin, middleware.RateLimit(deps.RateLimiter, "feedback", 5, time.Hour), f.Create)
 				feedback.GET("", f.Read)
 				feedback.GET("/:id", f.Read)
@@ -155,12 +176,4 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 		}
 	}
 
-	r.NoMethod(func(c *gin.Context) {
-		response.MethodNotAllowed(c, "method not allowed")
-	})
-	r.NoRoute(func(c *gin.Context) {
-		response.NotFound(c, response.CodeNotFound, "route not found")
-	})
-
-	return r
 }

@@ -116,7 +116,7 @@ test("I01 前端通过学科目录读取任职并使用 CS 草稿接口", async 
   const handler = createHandler();
   let sentBody;
   const context = {
-    document: { documentElement: { dataset: { apiBase: core } } }, window: {}, URLSearchParams,
+    document: { documentElement: { dataset: { apiBase: "/api/v2" } } }, window: {}, URLSearchParams,
     AbortController, setTimeout, clearTimeout,
     fetch: async (url, options) => {
       sentBody = options.body ? JSON.parse(options.body) : null;
@@ -130,8 +130,8 @@ test("I01 前端通过学科目录读取任职并使用 CS 草稿接口", async 
   const rows = await adapter.browse({discipline: ["cs"], q: "量化"});
   assert.equal(rows.items[0].appointmentId, "cs__evelyn");
   assert.ok(!Object.hasOwn(rows.items[0].advisor, "searchEvidence"));
-  const draft = await adapter.draft({ advisorId: "evelyn", variant: 1, experience: "I study A < B.", resume: "synthetic.pdf" });
-  assert.deepEqual(Object.keys(sentBody), ["advisorId", "experience", "variant"]);
+  const draft = await adapter.releaseDraft({ appointmentId: "cs__evelyn", releaseId:(await adapter.catalog()).releaseId, variant: 1, experience: "I study A < B.", resume: "synthetic.pdf" });
+  assert.deepEqual(Object.keys(sentBody), ["appointmentId","releaseId","experience","variant","useAI"]);
   assert.match(draft.body, /I study A < B\./);
 });
 
@@ -550,4 +550,23 @@ test("浏览器未知路径显示 404 页面，API 保留 JSON", async () => {
   assert.equal(page.status, 404);
   assert.match(String(page.body), /返回导师信息/);
   assert.equal((await request("/api/v1/missing",{headers})).json.error.code,"not_found");
+});
+
+test("API rollout probes once and never replays a failed write", async () => {
+  for(const probe of [200,404,503]){
+    const calls=[];
+    const context={document:{documentElement:{dataset:{apiBase:"/api/v2"}}},window:{},URLSearchParams,AbortController,setTimeout,clearTimeout,
+      fetch:async(url,options)=>{
+        calls.push({url,method:options.method});
+        if(url==="/api/v2/health")return {status:probe};
+        return {ok:false,status:404,json:async()=>({error:{code:"missing"}})};
+      }};
+    vm.runInNewContext(fs.readFileSync(__dirname+"/public/api-client.js","utf8"),context);
+    const api=context.window.jiaoliuApi;
+    await assert.rejects(api.register({email:"x@example.test",password:"unknown1"}));
+    await assert.rejects(api.releaseDraft({appointmentId:"cs__a",releaseId:"test",experience:"test",variant:1}));
+    const prefix=probe===404?"/api/v1":"/api/v2";
+    assert.deepEqual(calls,[{url:"/api/v2/health",method:"GET"},
+      {url:prefix+"/auth/register",method:"POST"},{url:prefix+"/drafts",method:"POST"}]);
+  }
 });

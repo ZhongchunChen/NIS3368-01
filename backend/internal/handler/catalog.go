@@ -564,6 +564,7 @@ func (h *V2) Template(c *gin.Context) {
 		Release    string `json:"releaseId"`
 		Experience string `json:"experience"`
 		Variant    int    `json:"variant"`
+		UseAI      bool   `json:"useAI"`
 	}
 	if !ValidateAllowedParams(c) || !middleware.DecodeStrictJSON(c, 16384, &req) {
 		return
@@ -587,6 +588,21 @@ func (h *V2) Template(c *gin.Context) {
 	e := dir.ByID[req.ID]
 	if e == nil {
 		response.NotFound(c, response.CodeNotFound, "unknown appointment")
+		return
+	}
+	// Existing v2 template callers continue to get a local, free draft unless
+	// they explicitly request generation for a supported discipline.
+	if req.UseAI {
+		if e.Discipline != "cs" {
+			bad(c)
+			return
+		}
+		if h.Generation == nil || h.Generation.drafts == nil {
+			response.ServiceUnavailable(c, "draft service unavailable")
+			return
+		}
+		h.Generation.generateDraft(c, service.DraftInput{AdvisorID: e.Advisor.ID, SnapshotDate: dir.WindowFor(e.Discipline).Date,
+			Published: &e.Advisor, OfficialTitle: e.Title, Release: dir.ID, Experience: text, Variant: req.Variant}, e.ID)
 		return
 	}
 	dto := e.Advisor

@@ -23,22 +23,23 @@ const (
 
 // Config holds all runtime configuration for the backend service.
 type Config struct {
-	ResultRedis     RedisConfig
-	AppEnv          string
-	DisableMatching bool
-	V2Disciplines   []string
-	Timezone        string
-	Location        *time.Location
-	Server          ServerConfig
-	Security        SecurityConfig
-	RateLimit       RateLimitConfig
-	Quota           QuotaConfig
-	Cache           CacheConfig
-	Log             LogConfig
-	MySQL           MySQLConfig
-	Redis           RedisConfig
-	JWT             JWTConfig
-	AI              AIConfig
+	ResultRedis      RedisConfig
+	AppEnv           string
+	DisableLegacyAPI bool
+	DisableMatching  bool
+	V2Disciplines    []string
+	Timezone         string
+	Location         *time.Location
+	Server           ServerConfig
+	Security         SecurityConfig
+	RateLimit        RateLimitConfig
+	Quota            QuotaConfig
+	Cache            CacheConfig
+	Log              LogConfig
+	MySQL            MySQLConfig
+	Redis            RedisConfig
+	JWT              JWTConfig
+	AI               AIConfig
 }
 
 type RateLimitConfig struct {
@@ -137,6 +138,10 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return n, nil
 	}
 
+	legacy, err := strconv.ParseBool(getStr("LEGACY_API_ENABLED", "true"))
+	if err != nil {
+		return Config{}, errors.New("invalid LEGACY_API_ENABLED")
+	}
 	matching, err := strconv.ParseBool(getStr("V2_MATCHING_ENABLED", "true"))
 	if err != nil {
 		return Config{}, errors.New("invalid V2_MATCHING_ENABLED")
@@ -320,12 +325,13 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.New("RESULT_REDIS_PASSWORD requires RESULT_REDIS_ADDR")
 	}
 	cfg := Config{
-		ResultRedis:     RedisConfig{TLS: getStr("REDIS_TLS", "") == "true", Addr: resultAddr, Password: resultPassword},
-		AppEnv:          appEnv,
-		DisableMatching: !matching,
-		V2Disciplines:   disciplines,
-		Timezone:        tz,
-		Location:        loc,
+		ResultRedis:      RedisConfig{TLS: getStr("REDIS_TLS", "") == "true", Addr: resultAddr, Password: resultPassword},
+		AppEnv:           appEnv,
+		DisableLegacyAPI: !legacy,
+		DisableMatching:  !matching,
+		V2Disciplines:    disciplines,
+		Timezone:         tz,
+		Location:         loc,
 		Server: ServerConfig{
 			Host:              host,
 			Port:              port,

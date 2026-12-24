@@ -750,9 +750,7 @@ window.createWorkspace = function createWorkspace(ui) {
         render();
         try {
           const args = { releaseId: catalog.releaseId, experience: text, variant: (draft.version % 2) + 1 };
-          const data = id.startsWith("cs__")
-            ? await api.draft({ ...args, advisorId: id.slice(4) })
-            : await api.releaseDraft({ ...args, appointmentId: id });
+          const data = await api.releaseDraft({ ...args, appointmentId: id });
           if (generation !== epoch) return;
           Object.assign(draft, {
             subject: data.subject,

@@ -186,3 +186,50 @@ func TestRouter_SpoofedXForwardedForCannotBypassRateLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountCompatibilitySharesLimitsAndDoesNotNeedSnapshots(t *testing.T) {
+	t.Setenv("RECAPTCHA_SITE_KEY", "site")
+	t.Setenv("RECAPTCHA_SECRET_KEY", "secret")
+	for _, legacy := range []bool{true, false} {
+		cfg, err := config.LoadFromEnv(func(k string) (string, bool) {
+			switch k {
+			case "APP_ENV":
+				return "test", true
+			case "LEGACY_API_ENABLED":
+				if legacy {
+					return "true", true
+				}
+				return "false", true
+			case "RATE_LIMIT_AUTH_PER_MIN":
+				return "1", true
+			}
+			return "", false
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		router := newRouter(cfg, zap.NewNop(), RouterDeps{AuthHandler: handler.NewAuthHandler(nil, 16384), RateLimiter: &countingRateLimitStore{counts: map[string]int{}}})
+		call := func(method, path string, want int) {
+			t.Helper()
+			req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+			req.Host = "127.0.0.1:8080"
+			req.Header.Set("Origin", "http://127.0.0.1:8080")
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != want || strings.Contains(w.Body.String(), "secret") {
+				t.Fatal(path, w.Code, w.Body.String())
+			}
+		}
+		call("GET", "/api/v2/health", 200)
+		call("GET", "/api/v2/auth/recaptcha", 200)
+		call("POST", "/api/v2/auth/login", 400)
+		if legacy {
+			call("GET", "/api/v1/auth/recaptcha", 200)
+			call("POST", "/api/v1/auth/login", 429)
+		} else {
+			call("GET", "/api/v1/auth/recaptcha", 404)
+			call("POST", "/api/v1/auth/login", 404)
+		}
+	}
+}

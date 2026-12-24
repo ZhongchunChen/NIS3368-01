@@ -1,7 +1,25 @@
 (() => {
   "use strict";
 
-  const base = (document.documentElement.dataset.apiBase || "/api/v1").replace(/\/$/, "");
+  const base = "/api/v2";
+  const legacy = "/api/v1";
+  let detectedBase;
+
+  // Static files may roll out before the API. Probe once using a safe read,
+  // never replay a write against a second API version.
+  function compatibleBase() {
+    if (document.documentElement.dataset.apiBase === legacy) return legacy;
+    if (!detectedBase) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      detectedBase = fetch(base + "/health", {
+        method: "GET", credentials: "same-origin", redirect: "error", cache: "no-store", signal: controller.signal
+      }).then(response => response.status === 404 ? legacy : base)
+        .catch(() => { detectedBase = null; return base; })
+        .finally(() => clearTimeout(timer));
+    }
+    return detectedBase;
+  }
   const tokenStorageKey = "jiaoliu-access-token";
   const defaultTimeoutMs = 10_000;
   const aiTimeoutMs = 30_000;
@@ -120,7 +138,7 @@
     };
   }
 
-  async function request(route, { method, params, body, auth = true, v2 = false, requestKey, releaseId, signal, timeoutMs = defaultTimeoutMs } = {}) {
+  async function request(route, { method, params, body, auth = true, requestKey, signal, timeoutMs = defaultTimeoutMs } = {}) {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params || {})) {
       const values = Array.isArray(value) ? value : [value];
@@ -128,9 +146,17 @@
         if (item !== "" && item != null) query.append(key, item);
       }
     }
-    const url = `${v2 ? "/api/v2" : base}${route}${query.size ? "?" + query.toString() : ""}`;
-    const headers = { Accept: "application/json" };
     const startedAt = revision;
+    const needsProbe = /^\/(?:auth|users|feedback)(?:\/|$)/.test(route) || (route === "/drafts" && body?.useAI);
+    const prefix = needsProbe ? await compatibleBase() : base;
+    let releaseId;
+    if (startedAt !== revision) throw new Error("账户已切换，请重试。");
+    if (prefix === legacy && route === "/drafts") {
+      releaseId = body.releaseId;
+      body = { advisorId: body.appointmentId.slice(4), experience: body.experience, variant: body.variant };
+    }
+    const url = `${prefix}${route}${query.size ? "?" + query.toString() : ""}`;
+    const headers = { Accept: "application/json" };
     const token = auth ? readStoredToken() : "";
     if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -174,13 +200,18 @@
   }
 
   window.jiaoliuApi = Object.freeze({
-    catalog: () => request("/disciplines", { v2: true, auth: false }),
-    usage: () => request("/usage", { v2: true }),
-    browse: (params, signal) => request("/advisors", { params, signal, v2: true }),
-    personalize: (body, signal) => request("/matches", { body, signal, v2: true, requestKey: globalThis.crypto?.randomUUID?.(), timeoutMs: 35000 }),
-    reorder: (body, signal) => request("/matches/reorder", { body, signal, v2: true }),
-    releaseDraft: ({ appointmentId, releaseId, experience, variant }) => request("/drafts", { v2: true, body: { appointmentId, releaseId, experience, variant } }),
-    draft: ({ advisorId, experience, variant, releaseId }) => request("/drafts", { releaseId, body: { advisorId, experience, variant }, timeoutMs: aiTimeoutMs }),
+    catalog: () => request("/disciplines", { auth: false }),
+    usage: () => request("/usage"),
+    browse: (params, signal) => request("/advisors", { params, signal }),
+    personalize: (body, signal) => request("/matches", { body, signal, requestKey: globalThis.crypto?.randomUUID?.(), timeoutMs: 35000 }),
+    reorder: (body, signal) => request("/matches/reorder", { body, signal }),
+    releaseDraft: ({ appointmentId, releaseId, experience, variant }) => {
+      const useAI = appointmentId.startsWith("cs__");
+      return request("/drafts", {
+        timeoutMs: aiTimeoutMs,
+        body: { appointmentId, releaseId, experience, variant, ...(useAI ? { useAI } : {}) }
+      });
+    },
     captchaConfig: () => request("/auth/recaptcha", { auth:false }),
     register: ({email,password,nickname,captcha}) => request("/auth/register", {
       body: {email,password,nickname: nickname || undefined,captcha}, auth:false

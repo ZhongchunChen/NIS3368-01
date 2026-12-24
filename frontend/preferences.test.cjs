@@ -209,6 +209,7 @@ test("空目录可重试，重试后按旧链接打开收藏且不请求旧页�
     const paths = [];
     let attempts = 0;
     await page.route("**/*", route => {
+      if(new URL(route.request().url()).pathname==="/api/v2/health") return route.fulfill({json:{data:{status:"ok"}}});
       const path = new URL(route.request().url()).pathname;
       if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
@@ -320,6 +321,7 @@ test("账户信息页显示登录资料、用量与本机统计，退出后不�
       localStorage.setItem("jiaoliu:v2:u1", JSON.stringify({ ids: ["cs__a"], groups: [["目标", ["cs__a"]]] }));
     });
     await page.route("**/*", route => {
+      if(new URL(route.request().url()).pathname==="/api/v2/health") return route.fulfill({json:{data:{status:"ok"}}});
       const req = route.request(), path = new URL(req.url()).pathname;
       const ok = data => route.fulfill({ json: { data } });
       if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
@@ -328,7 +330,7 @@ test("账户信息页显示登录资料、用量与本机统计，退出后不�
         { id: "cs", fields: [], schools: {}, presets: { balanced: [55, 15, 10, 10, 10] } }
       ] });
       if (path === "/api/v2/advisors") return ok({items: [], total: 0, page: 1, pageSize: 30});
-      if (path === "/api/v1/users/me") return ok({publicId:"u1", nickname:"小林 <L>", email:"lin@example.edu",
+      if (path === "/api/v2/users/me") return ok({publicId:"u1", nickname:"小林 <L>", email:"lin@example.edu",
         emailVerifiedAt:"2026-12-01", isEduVerified:true, createdAt:"2026-11-01T08:00:00+08:00", lastLoginAt:"2026-12-21T09:00:00+08:00"});
       if (path === "/api/v2/usage" || path.endsWith("/quota"))
         return ok({remaining, limit: 5, quotaScope: req.headers().authorization ? "account" : "ip", ipMasked: "127.0.0.0/24"});
@@ -421,6 +423,7 @@ test("登录与注册须主动同意两份协议，阅读协议保留表单，�
     const nginx = require("node:fs").readFileSync(join(__dirname, "../nginx/nginx.conf"), "utf8");
     const csp = nginx.match(/add_header Content-Security-Policy "([^"]+)"/)[1];
     await context.route("**/*", route => {
+      if(new URL(route.request().url()).pathname==="/api/v2/health") return route.fulfill({json:{data:{status:"ok"}}});
       const url = new URL(route.request().url());
       const path = url.pathname;
       const ok = data => route.fulfill({ json: { data } });
@@ -447,7 +450,7 @@ test("登录与注册须主动同意两份协议，阅读协议保留表单，�
         return ok({accepted:true});
       }
       if (path.endsWith("/register/confirm")) return ok({ok:true});
-      if (path === "/api/v1/auth/register") {
+      if (path === "/api/v2/auth/register") {
         registrations++;
         assert.equal(route.request().postDataJSON().captcha,"test-response");
         return ok({pending:true});
@@ -535,6 +538,7 @@ test("导师长列表保留侧栏位置，按学科限制筛选项，院校排�
     const subject = { fields: ["系统"], schools: { yale: "Yale University" },
       common: ["semantic", "school"], presets: { balanced: [55,15,10,10,10] } };
     await page.route("**/*", route => {
+      if(new URL(route.request().url()).pathname==="/api/v2/health") return route.fulfill({json:{data:{status:"ok"}}});
       const path = new URL(route.request().url()).pathname;
       const ok = data => route.fulfill({ json: {data} });
       if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
@@ -616,6 +620,7 @@ test("小屏账户编辑、反馈页和未知地址", async () => {
     const user = { publicId:"a", nickname:"", email:"test@example.org" };
     const tickets = [];
     await page.route("**/*", route => {
+      if(new URL(route.request().url()).pathname==="/api/v2/health") return route.fulfill({json:{data:{status:"ok"}}});
       const request = route.request(), path = new URL(request.url()).pathname;
       if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
@@ -724,6 +729,7 @@ test("同源窗口共享会话，旧请求不能清除新登录，排名和退�
     let delayed;
     const previous = new Promise(resolve => { delayed = resolve; });
     await context.route("**/*", route => {
+      if(new URL(route.request().url()).pathname==="/api/v2/health") return route.fulfill({json:{data:{status:"ok"}}});
       const req = route.request(), path = new URL(req.url()).pathname;
       if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({path: join(__dirname, "public", path === "/" ? "index.html" : path)});
@@ -812,6 +818,7 @@ test("账户独立于导师目录，迟到的 503 不覆盖资料或阻止退出
     });
     let catalogs = 0, pending, remaining = 3;
     await page.route("**/*", route => {
+      if(new URL(route.request().url()).pathname==="/api/v2/health") return route.fulfill({json:{data:{status:"ok"}}});
       const path = new URL(route.request().url()).pathname;
       if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
