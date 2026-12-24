@@ -2,12 +2,15 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
@@ -31,7 +34,7 @@ func main() {
 		}
 		seed, codes, err := s.Provision(os.Args[2], os.Args[3], input.Text(), os.Args[4], os.Args[1] == "recover")
 		if err != nil {
-			log.Fatal("provisioning failed")
+			log.Fatal("provisioning failed: ", provisionFailure(err))
 		}
 		fmt.Printf("TOTP secret: %s\nOne-time recovery codes:\n%s\n", seed, strings.Join(codes, "\n"))
 		return
@@ -50,4 +53,26 @@ func main() {
 	}
 	srv := http.Server{Addr: addr, Handler: &s, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	log.Fatal(srv.ListenAndServe())
+}
+
+// Never log raw database errors, which can include submitted values.
+func provisionFailure(err error) string {
+	var validation ops.ProvisionError
+	var dbErr *mysql.MySQLError
+	switch {
+	case errors.As(err, &validation):
+		return validation.Error()
+	case errors.As(err, &dbErr):
+		switch dbErr.Number {
+		case 1062:
+			return "MySQL 1062 duplicate entry: check whether the administrator already exists"
+		case 1142, 1143:
+			return fmt.Sprintf("MySQL %d: check jl_admin grants on jl_management", dbErr.Number)
+		case 1146:
+			return "MySQL 1146: missing table, check database/mail_admin.sql"
+		}
+		return fmt.Sprintf("MySQL error %d", dbErr.Number)
+	default:
+		return "internal error"
+	}
 }

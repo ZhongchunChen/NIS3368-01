@@ -66,10 +66,24 @@ func audit(tx *gorm.DB, actor, target, action, reason, id, result, before, after
  VALUES(?,?,?,?,?,?,?,?)`, actor, target, action, reason, id, result, before, after).Error
 }
 
+// ProvisionError contains only fixed messages safe to show on the CLI.
+type ProvisionError string
+
+func (e ProvisionError) Error() string { return string(e) }
+
 // Provision is CLI-only. Recovery invalidates sessions, old factors and codes.
 func (s *Server) Provision(name, role, password, reason string, recovering bool) (string, []string, error) {
-	if !nameOK.MatchString(name) || permissions[role] == "" || len(password) < 12 || len(password) > 72 || strings.TrimSpace(reason) == "" {
-		return "", nil, denied
+	switch {
+	case !nameOK.MatchString(name):
+		return "", nil, ProvisionError("invalid administrator name")
+	case permissions[role] == "":
+		return "", nil, ProvisionError("unknown administrator role")
+	case password == "":
+		return "", nil, ProvisionError("empty password on stdin")
+	case len(password) < 12 || len(password) > 72:
+		return "", nil, ProvisionError("password must be 12-72 bytes")
+	case strings.TrimSpace(reason) == "":
+		return "", nil, ProvisionError("reason required")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
 	if err != nil {
@@ -87,7 +101,7 @@ func (s *Server) Provision(name, role, password, reason string, recovering bool)
 				return res.Error
 			}
 			if res.RowsAffected != 1 {
-				return denied
+				return ProvisionError("no enabled administrator matches this name and role")
 			}
 			if err := tx.Exec("DELETE FROM jl_management.recovery_codes WHERE name=?", name).Error; err != nil {
 				return err
