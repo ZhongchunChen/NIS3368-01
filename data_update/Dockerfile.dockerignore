@@ -11,3 +11,4 @@ data_update/基线/
 
 !database/import_micro.py
 !database/import_bio.py
+!database/import_rankings.py

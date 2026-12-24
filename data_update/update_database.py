@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from database.init_mysql import load_snapshot
 
-from . import jobs
+from . import jobs, rankings
 from .cs30.engine import CODE, TITLE
 from .cs30.net import writejson
 from .cs30.runner import locked, run, settings
@@ -140,11 +140,41 @@ def schedule(config, subjects=("cs",)):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=CODE / "settings.json")
-    parser.add_argument("command", choices=("schedule", "run", "collect", "verify", "sync", "status"))
+    parser.add_argument(
+        "command",
+        choices=("schedule", "run", "collect", "verify", "sync", "status",
+                 "rankings-run", "rankings-poll", "rankings-publish"),
+    )
     parser.add_argument("subject", nargs="?", choices=jobs.SUBJECTS)
     parser.add_argument("--all", action="store_true", help="Process all four subjects sequentially")
+    parser.add_argument("--provider", help="Ranking provider for rankings-run")
+    parser.add_argument("--discipline", choices=jobs.SUBJECTS, help="Discipline for rankings-run")
+    parser.add_argument("--year", type=int, help="Edition year for rankings-run")
+    parser.add_argument("--csv", type=Path, help="Optional CSV file for rankings-run (required for usnews_grad/qs_subject)")
+    parser.add_argument("--publish", action="store_true", help="Immediately publish after staging in rankings-run")
+    parser.add_argument("--release", help="Staged release_id for rankings-publish")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.command == "rankings-poll":
+        result = rankings.poll_once()
+        print(json.dumps(result or {"status": "idle"}, ensure_ascii=False))
+        return
+    if args.command == "rankings-publish":
+        if not args.release:
+            parser.error("rankings-publish requires --release")
+        rankings.publish_release(args.release)
+        return
+    if args.command == "rankings-run":
+        if not args.provider or not args.discipline or not args.year:
+            parser.error("rankings-run requires --provider, --discipline, and --year")
+        csv_text = args.csv.read_text(encoding="utf-8") if args.csv else None
+        mode = "csv_import" if csv_text is not None else "collect"
+        result = rankings.run_manual(
+            args.provider, args.discipline, args.year,
+            mode=mode, csv_text=csv_text, publish=args.publish,
+        )
+        print(json.dumps(result, ensure_ascii=False))
+        return
     config = settings(args.config.resolve())
     if args.all and args.subject:
         parser.error("Choose one subject or --all")
