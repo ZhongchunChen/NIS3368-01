@@ -30,7 +30,9 @@ func NewUserRepository(db *gorm.DB) *UserRepository {
 
 const userWithSchool = `users.*, (SELECT school FROM campus_domains
  WHERE users.email_verified_at IS NOT NULL AND users.is_edu_verified=1
- AND BINARY domain=LOWER(SUBSTRING_INDEX(users.email,'@',-1))) AS campus_school`
+ AND BINARY domain=LOWER(SUBSTRING_INDEX(users.email,'@',-1))) AS campus_school,
+ (SELECT DATE_ADD(MAX(changed_at), INTERVAL 30 DAY) FROM email_changes
+  WHERE email_changes.user_id=users.id AND email_changes.changed_at>NOW()-INTERVAL 30 DAY) AS email_change_available_at`
 
 func (r *UserRepository) GetActiveUserByEmail(ctx context.Context, email string) (*model.User, error) {
 	var user model.User

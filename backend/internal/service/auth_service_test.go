@@ -384,3 +384,18 @@ func registerAndLogin(s *AuthService, ctx context.Context, in RegisterInput) (Au
 	}
 	return s.Login(ctx, LoginInput{Email: in.Email, Password: in.Password, ClientIP: in.ClientIP})
 }
+
+func TestToUserProfileDTOEmailChangeCooldown(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	future := time.Now().Add(10 * 24 * time.Hour)
+	past := time.Now().Add(-time.Hour)
+
+	dtoFuture := toUserProfileDTO(&model.User{PublicID: "u1", Email: "a@example.test", EmailChangeAvailableAt: &future}, loc)
+	if dtoFuture.EmailChangeAvailableAt == "" {
+		t.Fatal("expected future emailChangeAvailableAt to be populated")
+	}
+	dtoPast := toUserProfileDTO(&model.User{PublicID: "u1", Email: "a@example.test", EmailChangeAvailableAt: &past}, loc)
+	if dtoPast.EmailChangeAvailableAt != "" {
+		t.Fatalf("expected past emailChangeAvailableAt to be omitted, got %q", dtoPast.EmailChangeAvailableAt)
+	}
+}

@@ -27,9 +27,10 @@ type User struct {
 	PasswordHash    string         `gorm:"column:password_hash;type:varchar(255);not null" json:"-"`
 	Nickname        string         `gorm:"column:nickname;type:varchar(64);not null;default:''" json:"nickname"`
 	AvatarURL       string         `gorm:"column:avatar_url;type:varchar(512);not null;default:''" json:"avatar_url"`
-	EmailVerifiedAt *time.Time     `json:"email_verified_at"`
-	CampusSchool    string         `gorm:"->;-:migration" json:"-"`
-	IsEduVerified   bool           `gorm:"column:is_edu_verified;not null;default:0" json:"is_edu_verified"`
+	EmailVerifiedAt        *time.Time     `json:"email_verified_at"`
+	CampusSchool           string         `gorm:"->;-:migration" json:"-"`
+	EmailChangeAvailableAt *time.Time     `gorm:"->;-:migration" json:"-"`
+	IsEduVerified          bool           `gorm:"column:is_edu_verified;not null;default:0" json:"is_edu_verified"`
 	Role            uint8          `gorm:"column:role;not null;default:1" json:"role"`
 	Status          uint8          `gorm:"column:status;not null;default:1;index:idx_status" json:"status"`
 	AIQuotaTier     uint8          `gorm:"column:ai_quota_tier;not null;default:1" json:"ai_quota_tier"`

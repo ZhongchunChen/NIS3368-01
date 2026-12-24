@@ -90,9 +90,10 @@ type UserProfileDTO struct {
 	Email           string     `json:"email"`
 	Nickname        string     `json:"nickname"`
 	AvatarURL       string     `json:"avatarUrl"`
-	EmailVerifiedAt *time.Time `json:"emailVerifiedAt"`
-	CampusSchool    string     `json:"campusSchool,omitempty"`
-	IsEduVerified   bool       `json:"isEduVerified"`
+	EmailVerifiedAt        *time.Time `json:"emailVerifiedAt"`
+	CampusSchool           string     `json:"campusSchool,omitempty"`
+	EmailChangeAvailableAt string     `json:"emailChangeAvailableAt,omitempty"`
+	IsEduVerified          bool       `json:"isEduVerified"`
 	Role            uint8      `json:"role"`
 	Status          uint8      `json:"status"`
 	AIQuotaTier     uint8      `json:"aiQuotaTier"`
@@ -463,19 +464,24 @@ func toUserProfileDTO(u *model.User, loc *time.Location) UserProfileDTO {
 	if !u.CreatedAt.IsZero() {
 		created = u.CreatedAt.In(loc).Format(time.RFC3339)
 	}
+	var emailChangeAvailable string
+	if u.EmailChangeAvailableAt != nil && !u.EmailChangeAvailableAt.IsZero() && u.EmailChangeAvailableAt.After(time.Now()) {
+		emailChangeAvailable = u.EmailChangeAvailableAt.In(loc).Format(time.RFC3339)
+	}
 	return UserProfileDTO{
-		PublicID:        u.PublicID,
-		Email:           u.Email,
-		Nickname:        u.Nickname,
-		AvatarURL:       u.AvatarURL,
-		EmailVerifiedAt: u.EmailVerifiedAt,
-		CampusSchool:    u.CampusSchool,
-		IsEduVerified:   u.EmailVerifiedAt != nil && u.IsEduVerified,
-		Role:            u.Role,
-		Status:          u.Status,
-		AIQuotaTier:     u.AIQuotaTier,
-		LastLoginAt:     lastLogin,
-		CreatedAt:       created,
+		PublicID:               u.PublicID,
+		Email:                  u.Email,
+		Nickname:               u.Nickname,
+		AvatarURL:              u.AvatarURL,
+		EmailVerifiedAt:        u.EmailVerifiedAt,
+		CampusSchool:           u.CampusSchool,
+		EmailChangeAvailableAt: emailChangeAvailable,
+		IsEduVerified:          u.EmailVerifiedAt != nil && u.IsEduVerified,
+		Role:                   u.Role,
+		Status:                 u.Status,
+		AIQuotaTier:            u.AIQuotaTier,
+		LastLoginAt:            lastLogin,
+		CreatedAt:              created,
 	}
 }
 

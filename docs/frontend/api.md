@@ -10,7 +10,7 @@
 
 忘记密码通过 `#forgot-password` 申请，邮件链接为 `#reset-password/<token>`。账户页主动重置的邮件链接为 `#account-reset/<token>`。该流程与换绑都要求确认请求携带原会话的 Bearer 令牌。
 
-换绑链接 `#change-email/<token>` 调用 `POST /api/v1/auth/email-change/confirm`。确认前原邮箱及校园认证保持有效，成功后同步更新学校、额度等级和账户资料，保留现有会话。成功换绑间隔至少 30 天。
+换绑链接 `#change-email/<token>` 调用 `POST /api/v1/auth/email-change/confirm`。确认前原邮箱及校园认证保持有效，成功后同步更新学校、额度等级和账户资料，保留现有会话。成功换绑间隔至少 30 天；处于冷却期时，`GET /api/v1/users/me` 返回 `emailChangeAvailableAt`（RFC3339），前端据此禁用换绑入口。
 
 ## v1 联调服务兼容接口
 

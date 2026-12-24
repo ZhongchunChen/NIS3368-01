@@ -136,6 +136,9 @@ func TestProfileChanges(t *testing.T) {
 		t.Fatal(a, b)
 	}
 	assertProfile(next, "")
+	if me, err := svc.GetProfile(ctx, u.PublicID); err != nil || me.EmailChangeAvailableAt == "" {
+		t.Fatalf("expected emailChangeAvailableAt during 30-day cooldown, got %q (%v)", me.EmailChangeAvailableAt, err)
+	}
 	if _, _, err = repo.Confirm(ctx, reset, mailer.Reset, "hash"); !errors.Is(err, mailer.ErrInvalid) {
 		t.Fatal("old password reset still valid")
 	}
