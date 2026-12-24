@@ -28,12 +28,14 @@ python -m data_update.math_pilot sync --database jiaoliu --user root --password 
 
 `database/math_schema.sql` 为已初始化的 `jiaoliu` 库新增 `math_*` 表。每轮导入按完整快照的 SHA-256 识别内容，写表和推进 `math_current_snapshot` 在同一个事务内完成。失败后读请求继续访问当前已发布快照。
 
-Compose 服务按七天间隔运行，保存上次成功时间和待入库快照。数据库暂时不可用时重试待入库版本。
+数学使用[四学科统一调度器](../README.md)，默认每七天运行一次。全新本地数据库自动建立数学表。已有库先按统一更新说明补表。以下命令从仓库根目录执行。
 
 ```sh
-docker compose -f compose.yaml -f compose.math.yaml --profile math run --rm math-data-update init-schema
-docker compose -f compose.yaml -f compose.math.yaml --profile math run --rm math-data-update run --output /workspace/faculty_data
-docker compose -f compose.yaml -f compose.math.yaml --profile math up -d math-data-update
+# 仅执行一次数学采集、验证和入库
+docker compose run --rm data-update run math
+
+# 启用四学科定时任务
+docker compose up -d --build data-update
 ```
 
 ## 后端查询入口

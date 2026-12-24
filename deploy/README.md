@@ -11,11 +11,11 @@
 | 邮件 Worker | 从 MySQL 发件箱取任务，连接供应商。默认无入站端口 |
 | data-update | 访问外部数据源，校验后写入四科快照 |
 
-**不要直接执行裸 `docker compose up`。** 基础配置会启动开发数据库，默认 Redis 没有 TLS，生产 Go 进程会拒绝连接。下文显式指定文件，也会跳过本机可能存在的代理覆盖配置。生产覆盖文件禁用内置数据库服务，固定主站网关地址，供后端识别可信代理。
+**不要直接执行裸 `docker compose up`。** 基础配置会启动开发数据库，默认 Redis 没有 TLS，生产 Go 进程会拒绝连接。下文显式指定文件，也会跳过本机可能存在的代理覆盖配置。生产主站从 `compose.app.yaml` 加载公共服务，不加载本地 `compose.yaml` 或内置数据库，固定主站网关地址，供后端识别可信代理。
 
 ## 1. 准备主机
 
-使用 Bash、Python 3、OpenSSL、MySQL 8.4 客户端、Docker Engine 和支持 `!override` 的 Compose 插件（本次用 2.40.3 检查）。以下命令在仓库根目录、具备 Docker 及配置目录权限的运维终端执行。设置系统时间同步，确保容器能解析私网域名。采集容器默认内存上限 4 GiB，给 AI、系统和构建留额外空间。监控磁盘用量，首次全量采集宜在持久终端内运行。
+使用 Bash、Python 3、OpenSSL、MySQL 8.4 客户端、Docker Engine 和 Compose v2 插件（本次用 2.40.3 检查）。以下命令在仓库根目录、具备 Docker 及配置目录权限的运维终端执行。设置系统时间同步，确保容器能解析私网域名。采集容器默认内存上限 4 GiB，给 AI、系统和构建留额外空间。监控磁盘用量，首次全量采集宜在持久终端内运行。
 
 ```bash
 git rev-parse HEAD
@@ -63,7 +63,7 @@ jlmysql -e "SELECT @@hostname,@@server_uuid,VERSION(); SHOW DATABASES;"
               math_roles micro_roles bio_roles math_admin micro_admin bio_admin; do
     jlmysql jiaoliu < "database/$name.sql"
   done
-  if grep -q rankings_schema.sql compose.yaml || test -f database/rankings_schema.sql; then
+  if test -f database/rankings_schema.sql; then
     jlmysql jiaoliu < database/rankings_schema.sql
     jlmysql jiaoliu < database/rankings_roles.sql
   fi
@@ -105,7 +105,7 @@ SET DEFAULT ROLE ALL TO 'app_svc'@'10.0.0.10','ai_svc'@'10.0.0.10',
 | JWT_SECRET、INTERNAL_API_TOKEN | 各自独立生成一次 32 字节随机值并用十六进制表示。内部令牌由 Compose 分给 Go 与 AI |
 | MAIL_KEYS、ADMIN_KEY | 分别运行一次 `openssl rand -base64 32`。两个文件的 MAIL_KEYS 填相同的 `v1:生成值`，ADMIN_KEY 单独填第二个值，无前缀。密钥离线备份 |
 | APP_REDIS_ADDR、REDIS_PASSWORD | 应用 Redis 的 TLS 地址及默认用户密码，DB 0，配置持久化和 noeviction。独立于管理会话实例 |
-| ADMIN_REDIS_URL、SESSION_PASSWORD | 独立会话 Redis 的 rediss 地址和密码，两个位置填相同密码。建议用十六进制避免 URL 转义 |
+| ADMIN_REDIS_URL | 独立会话 Redis 的 rediss 地址，包含访问密码。建议用十六进制避免 URL 转义 |
 | REVOCATION_REDIS_URL | 指向应用 Redis 的 DB 0。账号是下面的 jl_revoke，只把该账号的密码交给管理站 |
 
 在应用 Redis 的受控管理终端执行下列 ACL 命令，将占位符整体替换为独立随机密码，保留首字符 `>`。通过实例的 ACL 文件或托管平台持久化并核对重启后仍有效。
@@ -121,12 +121,14 @@ ACL GETUSER jl_revoke
 
 ## 4. 构建和首次采集
 
+升级已有部署时也要更新脚本中的主站入口，旧的 `-f compose.yaml` 会带入本地数据库和端口映射。
+
 在同一 Bash 会话定义两个函数。新开终端时重新定义。不要在共享日志中打印完整 `config`，其中包含展开的凭据。
 
 ```bash
 jlapp() {
   docker compose -p jl-prod --env-file /etc/jiaoliu/app.env \
-    -f compose.yaml -f compose.mail.yaml -f deploy/app.yaml "$@"
+    -f compose.app.yaml -f compose.mail.yaml -f deploy/app.yaml "$@"
 }
 jlops() {
   docker compose -p jl-ops --env-file /etc/jiaoliu/admin.env \
@@ -192,9 +194,12 @@ jlops exec -T gateway nginx -t
 首次开通 owner，使用 12 至 72 字节的独立密码。将输出的 TOTP 种子录入认证器，八枚恢复码离线保存。该命令仅在受控终端执行一次。
 
 ```bash
-read -rs -p 'Admin password: ' admin_pass
-printf '%s\n' "$admin_pass" | jlops exec -T admin /usr/local/bin/jiaoliu-backend create operator owner initial-setup
-unset admin_pass
+(
+  printf 'Admin password (12-72 bytes): ' >&2
+  IFS= read -rs admin_pass || exit 1
+  printf '\n' >&2
+  printf '%s\n' "$admin_pass" | jlops exec -T admin /usr/local/bin/jiaoliu-backend create operator owner initial-setup
+)
 ```
 
 确认发信配置完成后再运行以下命令。Worker 启动就会处理待发任务。

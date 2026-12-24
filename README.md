@@ -36,7 +36,7 @@
 | `nginx/` | Nginx 同源网关配置（`S11` 安全响应头、`S12` 静态资源白名单、防伪造 `X-Forwarded-For`） | [nginx/nginx.conf](nginx/nginx.conf) |
 | `data_update/` | 四学科统一采集、校验、入库与调度 | [采集与定时更新](data_update/README.md) |
 | `data_update/math_pilot/` | 五校数学项目、导师名录和分研究方向的论文统计，含质检与 MySQL 定时入库 | [数学数据试点](data_update/math_pilot/README.md) |
-| `compose.yaml` | 生产/集成全栈 Docker Compose 编排（Nginx + Go + AI + MySQL + Redis） | [backend/docs/verification.md](backend/docs/verification.md) |
+| `compose.yaml` | 本地全栈入口，复用 `compose.app.yaml` 的主站服务 | [backend/docs/verification.md](backend/docs/verification.md) |
 | `.env.example` | 环境变量配置模板（包含 Chat 与 Embedding 解耦配置及生产密钥校验说明） | [.env.example](.env.example) |
 
 ---
@@ -63,6 +63,8 @@ cp .env.example .env
 
 ### 2. 启动全栈服务
 
+以下命令运行本地全栈，默认加载可选的私有 `compose.override.yaml`。用 `docker compose -f compose.yaml` 可跳过该覆盖。宿主机直启后端只需[开发依赖](backend/README.md#本地开发与测试)。邮件与管理站见[本地联调](backend/docs/mail-admin.md)，生产环境使用[独立部署配置](deploy/README.md)。
+
 ```bash
 sudo docker compose config -q
 sudo docker compose up -d --build
@@ -71,15 +73,7 @@ sudo docker compose ps
 
 ### 3. 导入导师数据并触发向量索引
 
-- **方式 A：仅在隔离测试库导入 Mock 数据，禁止用于实际运行的数据库**
-
-```bash
-sudo docker compose exec -T mysql \
-  sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' \
-  < database/mock/seed.sql
-```
-
-- **方式 B：采集真实院校资料，校验并合并到 MySQL**
+新库只初始化表结构。使用统一采集脚本生成、校验并导入导师数据。
 
 ```bash
 sudo docker compose run --rm data-update run --all

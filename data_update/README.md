@@ -70,7 +70,7 @@ docker compose run --rm --no-deps data-update status
 docker compose stop data-update
 ```
 
-启动后默认在北京时间 23:59 调度。新安装从下一个时间点开始，已有调度记录时补跑最近到期的任务。CS 每日一次，其他学科默认每 7 天一次。在 .env 修改 `FACULTY_SCHEDULE_TIME` 和 `FACULTY_INTERVAL_DAYS` 后重新执行 up，设为 1 可每日更新四科。不要同时启用旧的 compose.math.yaml 数学调度器。
+启动后默认在北京时间 23:59 调度。新安装从下一个时间点开始，已有调度记录时补跑最近到期的任务。CS 每日一次，其他学科默认每 7 天一次。在 .env 修改 `FACULTY_SCHEDULE_TIME` 和 `FACULTY_INTERVAL_DAYS` 后重新执行 up，设为 1 可每日更新四科。数学任务已合并到 data-update。升级时先停用旧的 math-data-update 容器，避免重复调度。
 
 通过校验的定时批次遇到 MySQL 故障后保留在磁盘，调度器在本轮结束后等待五分钟再尝试入库。CS 沿用原来的五分钟失败重试。其他学科的采集或校验失败保留现场，下一个每日时间点再采集。遇到来源限流时应按来源要求暂停。手动批次与定时批次分开，手动 collect 不会被定时任务自动发布。
 

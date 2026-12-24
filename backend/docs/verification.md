@@ -13,11 +13,7 @@ go build ./...
 ```
 
 ### Go Backend (Live MySQL + Redis Integration)
-Requires the mock MySQL container (`127.0.0.1:3307`, `database/mock/compose.yaml`) and dev Redis (`127.0.0.1:6379`, `compose.dev.yaml`):
-```bash
-cd backend
-go test -tags=integration -race -v ./cmd/server -run TestHTTPIntegration_SnapshotsFiltersAndSchools
-```
+Use the [isolated fixture instructions](../../database/mock/README.md) for the fixed snapshot assertions. The normal development database starts empty and uses the crawler.
 
 ### Python AI Microservice
 ```bash
@@ -62,7 +58,10 @@ sudo docker compose up -d --build
 sudo docker compose ps
 ```
 
-### Load Mock Seed Data (for Smoke Testing)
+### Load fixed samples only in a fresh, disposable smoke-test stack
+
+The requests below assume the fixture advisor IDs. For a regular development stack use `docker compose run --rm data-update run cs` and substitute the collected IDs. Never load these fixtures into an existing application database.
+
 ```bash
 sudo docker compose exec -T mysql \
   sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' \

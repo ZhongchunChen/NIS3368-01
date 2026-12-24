@@ -18,6 +18,8 @@ __pycache__/
 .env.mail
 certs/
 compose.override.yaml
+compose.admin.override.yaml
+compose.proxy.local.py
 
 # Faculty crawler runtime
 faculty_data/

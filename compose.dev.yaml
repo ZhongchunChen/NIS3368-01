@@ -1,31 +1,28 @@
+# Host-run development. Start stores only, then run data-update on demand.
+name: jiaoliu-dev
 services:
+  mysql:
+    extends: {file: compose.yaml, service: mysql}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3307}:3306"
+
   redis:
-    image: redis:7-alpine
-    container_name: jiaoliu-dev-redis
-    environment:
-      TZ: Asia/Shanghai
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-dev-redis-password}
-    command:
-      - sh
-      - -c
-      - exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction --requirepass "$${REDIS_PASSWORD}"
+    extends: {file: compose.yaml, service: redis}
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - dev_redis_data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 5s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_dev
 
-volumes:
-  dev_redis_data:
+  data-update:
+    extends: {file: compose.yaml, service: data-update}
+    profiles: [collect]
+    command: [status]
+    restart: "no"
 
 networks:
-  jiaoliu_dev:
-    name: jiaoliu-dev
+  jiaoliu_net:
+
+volumes:
+  mysql_data:
+  dev_redis_data:
+  faculty_data:

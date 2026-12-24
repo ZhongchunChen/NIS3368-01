@@ -1,0 +1,171 @@
+# Shared application services. Local entry point: compose.yaml. Production: deploy/README.md.
+x-runtime: &runtime
+  restart: unless-stopped
+  networks: [jiaoliu_net]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-application: &application
+  <<: *runtime
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-database: &database
+  MYSQL_HOST: mysql
+  MYSQL_PORT: 3306
+  MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
+
+services:
+  ai:
+    <<: *application
+    build:
+      context: ./ai
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      TZ: Asia/Shanghai
+      AI_SERVICE_HOST: 0.0.0.0
+      ANONYMIZED_TELEMETRY: "FALSE"
+      AI_SERVICE_PORT: 8000
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-insecure-internal-token-change-me}
+      AI_MAX_UPLOAD_MB: ${AI_MAX_UPLOAD_MB:-10}
+      LLM_API_BASE_URL: ${LLM_API_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-deepseek-chat}
+      EMBEDDING_API_BASE_URL: ${EMBEDDING_API_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-${LLM_EMBEDDING_MODEL:-text-embedding-3-small}}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-7}
+      CHROMA_PERSIST_DIR: /data/chroma
+      V2_EMBED_DAILY_DOCUMENTS: ${V2_EMBED_DAILY_DOCUMENTS:-0}
+      V2_DISCIPLINES: ${V2_DISCIPLINES:-cs,math,microelectronics,bio}
+      CS_VECTOR_SYNC_ENABLED: ${CS_VECTOR_SYNC_ENABLED:-true}
+      MATH_VECTOR_SYNC_ENABLED: ${MATH_VECTOR_SYNC_ENABLED:-false}
+      MICRO_VECTOR_SYNC_ENABLED: ${MICRO_VECTOR_SYNC_ENABLED:-false}
+      BIO_VECTOR_SYNC_ENABLED: ${BIO_VECTOR_SYNC_ENABLED:-false}
+      VECTOR_SYNC_ENABLED: ${VECTOR_SYNC_ENABLED:-true}
+      VECTOR_SYNC_INTERVAL_SECONDS: ${VECTOR_SYNC_INTERVAL_SECONDS:-300}
+      VECTOR_SYNC_BATCH_SIZE: ${VECTOR_SYNC_BATCH_SIZE:-64}
+      <<: *database
+      MYSQL_USER: ${AI_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
+      MYSQL_PASSWORD: ${AI_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
+    volumes:
+      - chroma_data:/data/chroma
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  backend:
+    <<: *application
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      TZ: Asia/Shanghai
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      V2_DISCIPLINES: ${V2_DISCIPLINES:-cs,math,microelectronics,bio}
+      V2_MATCHING_ENABLED: ${V2_MATCHING_ENABLED:-true}
+      APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:-}
+      MAIL_KEYS: ${MAIL_KEYS:-}
+      MAIL_DAILY_LIMIT: ${MAIL_DAILY_LIMIT:-500}
+      MYSQL_DSN: ${APP_MYSQL_DSN:-}
+      REDIS_TLS: ${REDIS_TLS:-false}
+      BACKEND_HOST: 0.0.0.0
+      BACKEND_PORT: 8080
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost:8080,127.0.0.1:8080,localhost,127.0.0.1}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost,http://127.0.0.1}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
+      <<: *database
+      MYSQL_USER: ${APP_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
+      MYSQL_PASSWORD: ${APP_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
+      REDIS_ADDR: ${APP_REDIS_ADDR:-}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis-password}
+      REDIS_DB: ${REDIS_DB:-0}
+      RESULT_REDIS_ADDR: ${RESULT_REDIS_ADDR:-}
+      RESULT_REDIS_PASSWORD: ${RESULT_REDIS_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET:-dev-insecure-jwt-secret-change-me}
+      JWT_ISSUER: ${JWT_ISSUER:-jiaoliu-backend}
+      JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-120}
+      RATE_LIMIT_GENERATION_PER_MIN: ${RATE_LIMIT_GENERATION_PER_MIN:-25}
+      RATE_LIMIT_AUTH_PER_MIN: ${RATE_LIMIT_AUTH_PER_MIN:-30}
+      AI_QUOTA_TIER1_DAILY: ${AI_QUOTA_TIER1_DAILY:-3}
+      AI_QUOTA_TIER2_DAILY: ${AI_QUOTA_TIER2_DAILY:-10}
+      QUERY_CACHE_TTL_SECONDS: ${QUERY_CACHE_TTL_SECONDS:-60}
+      AI_SERVICE_URL: http://ai:8000
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-insecure-internal-token-change-me}
+      AI_MAX_IN_FLIGHT: ${AI_MAX_IN_FLIGHT:-8}
+      AI_SERVICE_TIMEOUT_SECONDS: ${AI_SERVICE_TIMEOUT_SECONDS:-20}
+      AI_MAX_UPLOAD_MB: ${AI_MAX_UPLOAD_MB:-10}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --header='Host: ${APP_HEALTH_HOST:-127.0.0.1:8080}' http://127.0.0.1:8080/healthz >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  data-update:
+    <<: *application
+    build:
+      context: .
+      dockerfile: data_update/Dockerfile
+    init: true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    pids_limit: 512
+    mem_limit: ${FACULTY_MEMORY_LIMIT:-4g}
+    environment:
+      TZ: Asia/Shanghai
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      S2_API_KEY: ${S2_API_KEY:-}
+      HTTP_PROXY: ${FACULTY_PROXY:-}
+      HTTPS_PROXY: ${FACULTY_PROXY:-}
+      NO_PROXY: localhost,127.0.0.1,mysql
+      FACULTY_SCHEDULE_TIME: ${FACULTY_SCHEDULE_TIME:-23:59}
+      FACULTY_INTERVAL_DAYS: ${FACULTY_INTERVAL_DAYS:-7}
+      MATH_MYSQL_USER: ${MATH_MYSQL_USER:-}
+      MATH_MYSQL_PASSWORD: ${MATH_MYSQL_PASSWORD:-}
+      MICRO_MYSQL_USER: ${MICRO_MYSQL_USER:-}
+      MICRO_MYSQL_PASSWORD: ${MICRO_MYSQL_PASSWORD:-}
+      BIO_MYSQL_USER: ${BIO_MYSQL_USER:-}
+      BIO_MYSQL_PASSWORD: ${BIO_MYSQL_PASSWORD:-}
+      <<: *database
+      MYSQL_USER: ${IMPORT_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
+      MYSQL_PASSWORD: ${IMPORT_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
+    volumes:
+      - ${FACULTY_DATA_DIR:-faculty_data}:/workspace/faculty_data
+    user: "${FACULTY_DATA_UID:-10001}:${FACULTY_DATA_GID:-10001}"
+
+  nginx:
+    <<: *runtime
+    image: nginx:alpine
+    environment:
+      APP_EDGE_HOSTS: ${APP_EDGE_HOSTS:-localhost 127.0.0.1}
+      NGINX_ENVSUBST_FILTER: ^APP_EDGE_HOSTS$
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/templates/nginx.conf.template:ro
+      - ./frontend/public:/usr/share/nginx/html:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --header='Host: ${APP_HEALTH_HOST:-127.0.0.1:8080}' http://127.0.0.1/healthz >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  chroma_data:
+  faculty_data:
+
+networks:
+  jiaoliu_net:
+    driver: bridge

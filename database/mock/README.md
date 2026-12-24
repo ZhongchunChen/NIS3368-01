@@ -1,48 +1,23 @@
-# Local MySQL fixtures for backend development
+# 离线集成测试样本
 
-This setup runs MySQL 8.4 with the database team's unchanged [schema](../schema.sql)
-and a small, fictional [seed](seed.sql). It uses the same tables, keys, foreign
-keys, and nullability as the real database.
+`seed.sql` 提供固定的账号、导师、日期和排名，供 Go、数学快照和 CI 断言使用。`v2_fixture.py` 生成离线向量测试输入。开发库默认不加载样本。日常开发使用[采集脚本](../../backend/README.md#本地开发与测试)。
 
-## Start
+从仓库根目录执行以下命令。使用全新的测试项目和独立端口，避免向已有开发库导入样本。
 
-From the repository root:
-
-```sh
-docker compose -f database/mock/compose.yaml up -d
-docker compose -f database/mock/compose.yaml ps
+```bash
+fixture_project="jl-fixture-$(date +%s)-$$"
+fixture_compose() {
+  MYSQL_PORT=13307 REDIS_PORT=16379 docker compose -p "$fixture_project" \
+    --env-file .env.example -f compose.dev.yaml "$@"
+}
+fixture_compose up -d --wait
+fixture_compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' < database/mock/seed.sql
+(
+  cd backend
+  export TEST_MYSQL_DSN='jiaoliu:mock-password@tcp(127.0.0.1:13307)/jiaoliu'
+  export TEST_REDIS_ADDR=127.0.0.1:16379 TEST_REDIS_PASSWORD=dev-redis-password
+  go test -tags=integration -race ./internal/repository ./cmd/server -run 'MySQLIntegration|TestHTTPIntegration_SnapshotsFiltersAndSchools'
+)
 ```
 
-The mock database is open at `127.0.0.1:3307`, database `jiaoliu`, user `jiaoliu`,
-password `mock-password`.
-
-## Inspect
-
-```sh
-docker compose -f database/mock/compose.yaml exec mysql \
-  mysql -u jiaoliu -pmock-password jiaoliu \
-  -e 'SHOW TABLES; SELECT snapshot_date, COUNT(*) FROM faculty GROUP BY snapshot_date;'
-```
-
-From the host, the installed MySQL client can connect with:
-
-```sh
-mysql -h 127.0.0.1 -P 3307 -u jiaoliu -p jiaoliu
-```
-
-## Stop or reset
-
-```sh
-docker compose -f database/mock/compose.yaml down
-```
-
-Data persists in the Compose volume. To discard only this mock database and
-recreate it from the schema and seed:
-
-```sh
-docker compose -f database/mock/compose.yaml down -v
-docker compose -f database/mock/compose.yaml up -d
-```
-
-Docker initialization scripts run only when the volume is empty. Run the reset
-commands after changing `schema.sql` or `seed.sql`.
+确认测试结束后，在同一终端执行 `fixture_compose down -v` 清理本次测试项目和测试卷。

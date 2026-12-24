@@ -1,7 +1,5 @@
 # Overlay for compose.admin.yaml, independent of the public application network.
 services:
-  sessions:
-    profiles: [unused]
   admin:
     environment:
       APP_ENV: production
@@ -10,5 +8,5 @@ services:
     volumes:
       - /etc/jiaoliu/ca.pem:/etc/ssl/certs/jl.pem:ro
   gateway:
-    ports: !override
+    ports:
       - "${VPN_IP:?set VPN_IP}:443:443"

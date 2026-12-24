@@ -87,15 +87,16 @@
 
 ## 本地开发与测试
 
-### 1. 启动本地依赖（Mock MySQL + Dev Redis）
+### 1. 启动本地依赖并采集数据
+
+在仓库根目录配置 `.env` 后执行。独立的 `jiaoliu-dev` 项目复用全栈的 MySQL 建表脚本，默认只启动 MySQL 和 Redis，分别绑定本机 3307 和 6379。新库不导入样本数据。旧版 mock 卷保留，不会自动挂载。
 
 ```bash
-# Mock MySQL (127.0.0.1:3307，自动建表并导入 database/mock/seed.sql)
-sudo docker compose -f database/mock/compose.yaml up -d
-
-# Dev Redis (127.0.0.1:6379，noeviction 策略防止吊销键被驱逐)
-sudo docker compose -f compose.dev.yaml up -d
+docker compose -f compose.dev.yaml up -d --wait
+docker compose -f compose.dev.yaml run --rm --build data-update run cs
 ```
+
+单科可替换为 `math`、`microelectronics` 或 `bio`，全部学科用 `run --all`。采集需要联网，已有快照可用 `sync cs` 重试入库。详见[统一采集说明](../data_update/README.md)。固定数据的集成测试使用[独立测试项目](../database/mock/README.md)。
 
 ### 2. 运行 Go 后端测试与服务
 
@@ -104,9 +105,6 @@ cd backend
 go vet ./...
 go test -race -v ./...
 go build ./...
-
-# 连接本机 MySQL (3307) + Redis (6379) 的实时集成测试：
-go test -tags=integration -race -v ./cmd/server -run TestHTTPIntegration_SnapshotsFiltersAndSchools
 
 # 本地直接启动（读取 .env）：
 go run ./cmd/server

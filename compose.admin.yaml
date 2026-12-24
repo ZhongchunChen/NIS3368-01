@@ -2,18 +2,11 @@ name: jiaoliu-admin
 services:
   gateway:
     build: {context: ., dockerfile: admin/Dockerfile}
-    ports: ["127.0.0.1:8081:443"]
     environment:
       ADMIN_HOST: ${ADMIN_HOST:-ops.localhost}
       NGINX_ENVSUBST_FILTER: ^ADMIN_HOST$
     volumes:
       - ${ADMIN_CERT_DIR:-./certs/admin}:/certs:ro
-    restart: unless-stopped
-  sessions:
-    image: redis:7-alpine
-    environment:
-      SESSION_PASSWORD: ${SESSION_PASSWORD:?set admin Redis password}
-    command: ["sh","-ec","exec redis-server --save '' --appendonly no --requirepass \"$${SESSION_PASSWORD}\""]
     restart: unless-stopped
   admin:
     build:
@@ -28,7 +21,6 @@ services:
       LOCAL_ONLY: ${LOCAL_ONLY:-false}
       ADMIN_DSN: ${ADMIN_DSN:?set admin MySQL DSN}
       ADMIN_KEY: ${ADMIN_KEY:?set independent TOTP key}
-      ADMIN_REDIS_URL: ${ADMIN_REDIS_URL:-redis://:${SESSION_PASSWORD}@sessions:6379}
       REVOCATION_REDIS_URL: ${REVOCATION_REDIS_URL:?set restricted Redis URL}
       MAIL_KEYS: ${MAIL_KEYS:?set outbox encryption key}
       MAIL_DAILY_LIMIT: ${MAIL_DAILY_LIMIT:-500}

@@ -1,11 +1,6 @@
-# Overlay for compose.yaml + compose.mail.yaml. Use external TLS stores.
+# Production overlay for compose.app.yaml + compose.mail.yaml.
 services:
-  mysql:
-    profiles: [unused]
-  redis:
-    profiles: [unused]
   backend:
-    depends_on: !reset {}
     environment:
       APP_ENV: production
       MYSQL_DSN: ${APP_MYSQL_DSN:?set APP_MYSQL_DSN}
@@ -24,7 +19,6 @@ services:
     volumes:
       - /etc/jiaoliu/ca.pem:/etc/ssl/certs/jl.pem:ro
   ai:
-    depends_on: !reset {}
     environment:
       APP_ENV: production
       MYSQL_HOST: ${DB_HOST:?set DB_HOST}
@@ -33,7 +27,6 @@ services:
     volumes:
       - /etc/jiaoliu/ca.pem:/etc/jiaoliu/ca.pem:ro
   data-update:
-    depends_on: !reset {}
     environment:
       MYSQL_HOST: ${DB_HOST:?set DB_HOST}
       MYSQL_SSL_CA: /etc/jiaoliu/ca.pem
@@ -41,7 +34,7 @@ services:
     volumes:
       - /etc/jiaoliu/ca.pem:/etc/jiaoliu/ca.pem:ro
   nginx:
-    ports: !override
+    ports:
       - "${WEB_IP:?set WEB_IP}:443:443"
     networks:
       jiaoliu_net:
