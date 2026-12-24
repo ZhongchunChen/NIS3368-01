@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 .venv/
 .ruff_cache/
+.pytest_cache/
 基线/
 导师更新记录/
 美国CS研究生Top30/
@@ -16,6 +17,7 @@ __pycache__/
 .env
 .env.admin
 .env.mail
+deploy/*.env
 certs/
 compose.override.yaml
 compose.admin.override.yaml
