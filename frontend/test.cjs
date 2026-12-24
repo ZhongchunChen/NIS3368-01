@@ -457,6 +457,93 @@ test("I05 用户设置可切换多榜单排名来源或关闭排名显示", asyn
   assert.ok(calls.some(u => u.includes("ranking=none")));
 });
 
+test("I06 品牌 SVG Logo、页脚 GitHub 图标、换绑冷却禁用态与 mail-action 返回按钮", async () => {
+  const logoRes = await request("/assets/logo.svg");
+  assert.equal(logoRes.status, 200);
+  assert.equal(logoRes.headers["Content-Type"], "image/svg+xml");
+  assert.match(logoRes.body.toString(), /<svg[\s\S]*viewBox="0 0 32 32"/);
+
+  const elements = new Map();
+  const storage = new Map([["jiaoliu-access-token", "tok-cool"]]);
+  let profile = {
+    publicId: "u-cool", email: "user@sjtu.edu.cn", nickname: "测试",
+    emailVerifiedAt: "2026-12-01T00:00:00Z", isEduVerified: true, campusSchool: "上海交通大学",
+    emailChangeAvailableAt: new Date(Date.now() + 15 * 86400_000).toISOString(),
+    createdAt: "2026-11-01T00:00:00Z"
+  };
+  const element = () => ({
+    innerHTML: "", textContent: "", value: "", open: false, checked: false,
+    className: "", dataset: {}, events: new Map(),
+    addEventListener(name, fn) {
+      if (!this.events.has(name)) this.events.set(name, []);
+      this.events.get(name).push(fn);
+    },
+    emit(name, event) { for (const fn of this.events.get(name) || []) fn(event); },
+    showModal() { this.open = true; }, close() { this.open = false; },
+    contains() { return false; }, focus() {},
+    querySelectorAll() { return []; },
+    querySelector(sel) {
+      if (sel === "#mail-page" && !this.innerHTML.includes('id="mail-page"')) return null;
+      if (!elements.has(sel)) elements.set(sel, element());
+      return elements.get(sel);
+    }
+  });
+  const querySelector = selector => {
+    if (!elements.has(selector)) elements.set(selector, element());
+    return elements.get(selector);
+  };
+  const document = Object.assign(element(), { querySelector, documentElement: { dataset: { apiBase: core } } });
+  const window = Object.assign(element(), { scrollTo() {} });
+  const location = { hash: "#profile", pathname: "/", search: "" };
+  const history = { replaceState(_s, _t, url) { location.hash = String(url).slice(String(url).indexOf("#")); } };
+  const context = {
+    document, window, location, history, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
+    sessionStorage: {
+      getItem: k => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: k => storage.delete(k)
+    },
+    localStorage: {
+      getItem: () => null, setItem() {}, removeItem() {}
+    },
+    fetch: async (url) => {
+      if (url.endsWith("/users/me")) {
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ data: profile }) };
+      }
+      if (url.endsWith("/auth/recaptcha")) {
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ data: { siteKey: "test-key" } }) };
+      }
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ data: { limit: 5, remaining: 5, quotaScope: "account" } }) };
+    }
+  };
+  for (const name of ["api-client.js", "workspace.js", "app.js"]) {
+    vm.runInNewContext(fs.readFileSync(__dirname + "/public/" + name, "utf8"), context);
+  }
+  const flush = async () => {
+    for (let step = 0; step < 6; step += 1) await new Promise(resolve => setImmediate(resolve));
+  };
+  await flush();
+
+  const footer = querySelector(".site-footer");
+  assert.match(footer.innerHTML, /class="brand-mark" src="\/assets\/logo\.svg"/);
+  assert.match(footer.innerHTML, /class="footer-github"[\s\S]*<svg[\s\S]*<span>GitHub<\/span>/);
+
+  const main = querySelector("#main");
+  assert.match(main.innerHTML, /data-action="edit-email"[^>]*30 天内已换绑[^>]*disabled>/);
+
+  // Forgot-password renders secondary outline back button alongside form submit.
+  location.hash = "#forgot-password";
+  window.emit("hashchange");
+  await flush();
+  assert.match(main.innerHTML, /class="outline mail-back" href="#profile">返回账户信息<\/a>/);
+
+  // Invalid mail link renders primary back button.
+  location.hash = "#verify-email/invalid";
+  window.emit("hashchange");
+  await flush();
+  assert.match(main.innerHTML, /class="primary mail-back" href="#profile">返回账户信息<\/a>/);
+});
+
 test("浏览器未知路径显示 404 页面，API 保留 JSON", async () => {
   const headers = {accept:"text/html"};
   const page = await request("/missing", {headers});

@@ -51,9 +51,12 @@ h3 { font-size: 1.16rem; }
   min-height: var(--nav-height); padding: 0 clamp(20px, 2.7vw, 42px); border-bottom: 1px solid var(--line);
 }
 .wordmark {
+  display: inline-flex; align-items: center; gap: 9px;
   color: var(--ink); text-decoration: none; font-size: 2rem; font-weight: 750;
   letter-spacing: .025em; white-space: nowrap;
 }
+.brand-mark { display: block; flex: none; border-radius: 6px; }
+.wordmark .brand-mark { width: 30px; height: 30px; }
 .header nav { display: flex; align-self: stretch; gap: clamp(4px, 1.6vw, 24px); overflow-x: auto; }
 .account-bar {
   margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none;
@@ -201,7 +204,8 @@ dialog ul { padding-left: 23px; }
 @media (max-width: 650px) {
   :root { font-size: 15px; }
   .header { gap: 8px; padding-inline: var(--gutter); }
-  .wordmark { font-size: 1.45rem; }
+  .wordmark { font-size: 1.45rem; gap: 6px; }
+  .wordmark .brand-mark { width: 24px; height: 24px; }
   .nav-link { min-height: 53px; font-size: 1rem; padding-inline: .5em; }
   .account-bar { min-width: 0; flex-shrink: 1; gap: 4px; }
   .account-chip { padding: 5px 7px; gap: 4px; }
@@ -234,6 +238,7 @@ dialog ul { padding-left: 23px; }
     padding-inline: max(18px, calc((100% - var(--content-width)) / 2 + var(--gutter)));
   }
   .wordmark { font-size: 1.8rem; }
+  .wordmark .brand-mark { width: 28px; height: 28px; }
   .header nav { gap: clamp(3px, 1vw, 15px); }
   .nav-link { font-size: 1.08rem; border-bottom-width: 3px; padding-top: 3px; }
 
@@ -390,6 +395,10 @@ button.danger { color: #a23225; }
   justify-content: space-between;
 }
 .footer-brand strong { font-size: 1.18rem; color: var(--ink); }
+.footer-logo { display: inline-flex; align-items: center; gap: 7px; }
+.footer-logo .brand-mark { width: 20px; height: 20px; border-radius: 5px; }
+.footer-github { display: inline-flex; align-items: center; gap: 5px; }
+.footer-github .icon { width: 17px; height: 17px; }
 .site-footer a { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
 .site-footer a:hover, .site-footer [aria-current] { color: var(--link); text-decoration: underline; }
 @media (max-width: 650px) {
@@ -437,7 +446,8 @@ button.danger { color: #a23225; }
   .header .account-chip:has(+ .account-action) { gap: 0; }
   .header { gap: 4px; padding-inline: 8px; }
   .header .nav-link { font-size: .93rem; padding-inline: 3px; }
-  .header .wordmark { font-size: 1.25rem; }
+  .header .wordmark { font-size: 1.25rem; gap: 4px; }
+  .header .wordmark .brand-mark { width: 21px; height: 21px; }
   .header .account-action { padding-inline: 4px; }
   .field, .v2-stack .field { font-size: 16px; }
   .editor-actions { gap: 6px; }
@@ -495,6 +505,8 @@ button.danger { color: #a23225; }
 .profile-actions .danger:hover { background: #fdecec; color: #8c1d18; }
 .account-meta dd { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
 .account-meta .icon-button { width: 30px; height: 30px; color: var(--link); }
+.account-meta .icon-button:disabled { color: var(--line-dark); opacity: .7; cursor: not-allowed; }
+.account-meta .icon-button:disabled:hover, .account-meta .icon-button:disabled:focus-visible { background: transparent; }
 .campus-status { grid-column: 1 / -1; }
 .email-status { border-radius: 4px; padding: 2px 6px; background: var(--selected); color: var(--blue-dark); }
 .campus-status .text-button { text-decoration: underline; text-underline-offset: 3px; }
@@ -518,6 +530,7 @@ dialog[open]:not(:modal)::before { content: ""; position: fixed; inset: 0; z-ind
 #mail-page h1 { font-size: 1.6rem; }
 #mail-page .field { display: block; width: 100%; margin-top: 6px; }
 #mail-page .auth-form { margin: 0; }
+#mail-page .mail-back { align-self: flex-start; text-decoration: none; }
 @media (max-width: 560px) {
   .profile-actions { grid-template-columns: 1fr 1fr; }
   .profile-actions .select-wrap { grid-column: 1 / -1; }

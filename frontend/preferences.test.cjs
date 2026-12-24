@@ -17,7 +17,7 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     let fail = true;
     await page.route("**/*", async (route) => {
       const request = route.request(), path = new URL(request.url()).pathname;
-      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
       const ok = (data) => route.fulfill({ json: { data } });
       if (path === "/api/v2/disciplines") return ok({ releaseId: "r1", snapshotDate: "2026-12-07",
@@ -210,7 +210,7 @@ test("空目录可重试，重试后按旧链接打开收藏且不请求旧页�
     let attempts = 0;
     await page.route("**/*", route => {
       const path = new URL(route.request().url()).pathname;
-      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
       paths.push(path);
       if (path === "/api/v2/disciplines") {
@@ -322,7 +322,7 @@ test("账户信息页显示登录资料、用量与本机统计，退出后不�
     await page.route("**/*", route => {
       const req = route.request(), path = new URL(req.url()).pathname;
       const ok = data => route.fulfill({ json: { data } });
-      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
       if (path === "/api/v2/disciplines") return ok({ items: [
         { id: "cs", fields: [], schools: {}, presets: { balanced: [55, 15, 10, 10, 10] } }
@@ -427,7 +427,7 @@ test("登录与注册须主动同意两份协议，阅读协议保留表单，�
       if (path === "/") return route.fulfill({
         path: join(__dirname, "public/index.html"), headers: {"Content-Security-Policy": csp}
       });
-      if (["/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+      if (["/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path) });
       if (path === "/api/v2/disciplines") return ok({ items: [
         { id: "math", name: "数学", schools: {}, fields: [], firstYear: 2019, lastYear: 2025,
@@ -537,7 +537,7 @@ test("导师长列表保留侧栏位置，按学科限制筛选项，院校排�
     await page.route("**/*", route => {
       const path = new URL(route.request().url()).pathname;
       const ok = data => route.fulfill({ json: {data} });
-      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
       if (path === "/api/v2/disciplines") return ok({ items: [
         { ...subject, id: "cs", name: "计算机科学", fields: ["系统", "图形学"] },
@@ -617,7 +617,7 @@ test("小屏账户编辑、反馈页和未知地址", async () => {
     const tickets = [];
     await page.route("**/*", route => {
       const request = route.request(), path = new URL(request.url()).pathname;
-      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
       const ok = data => route.fulfill({json:{data}});
       if (path === "/api/v2/disciplines") return ok({items:[{id:"cs", name:"CS", schools:{}, fields:[], common:[], presets:{balanced:[55,15,10,10,10]}}]});
@@ -632,7 +632,8 @@ test("小屏账户编辑、反馈页和未知地址", async () => {
       }
       if (path.endsWith("/email-change/confirm")) {
         assert.equal(request.headers().authorization, "Bearer test");
-        Object.assign(user,{ email:"new@sjtu.edu.cn", isEduVerified:true, campusSchool:"上海交通大学" });
+        Object.assign(user,{ email:"new@sjtu.edu.cn", isEduVerified:true, campusSchool:"上海交通大学",
+          emailChangeAvailableAt: new Date(Date.now() + 30 * 86400_000).toISOString() });
         return ok({ok:true});
       }
       if (path.endsWith("/nickname")) return ok(Object.assign(user,request.postDataJSON()));
@@ -690,8 +691,10 @@ test("小屏账户编辑、反馈页和未知地址", async () => {
     await page.getByText("确认换绑",{exact:true}).click();
     await page.getByText("邮箱已换绑，校园认证已更新。").waitFor();
     assert.equal(await page.locator("dialog[open]").count(),0);
+    assert.match(await page.locator("#mail-page a").getAttribute("class"), /primary.*mail-back/);
     await page.click("#mail-page a");
     await page.getByText("上海交通大学").waitFor();
+    assert.equal(await page.locator('[data-action="edit-email"]').isDisabled(), true);
     assert.equal(await page.evaluate(() => window.jiaoliuApi.hasToken()),true);
     await page.click('[data-action="account-reset"]');
     await page.getByText("重置邮件已发送").waitFor();
@@ -722,7 +725,7 @@ test("同源窗口共享会话，旧请求不能清除新登录，排名和退�
     const previous = new Promise(resolve => { delayed = resolve; });
     await context.route("**/*", route => {
       const req = route.request(), path = new URL(req.url()).pathname;
-      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({path: join(__dirname, "public", path === "/" ? "index.html" : path)});
       const ok = data => route.fulfill({json: {data}});
       if (path.endsWith("/disciplines")) return ok({items: [{id:"cs", name:"计算机科学", fields:[], schools:{}, presets:{balanced:[55,15,10,10,10]}}]});
@@ -810,7 +813,7 @@ test("账户独立于导师目录，迟到的 503 不覆盖资料或阻止退出
     let catalogs = 0, pending, remaining = 3;
     await page.route("**/*", route => {
       const path = new URL(route.request().url()).pathname;
-      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js", "/assets/logo.svg"].includes(path))
         return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
       const ok = data => route.fulfill({json:{data}});
       if (path === "/api/v2/disciplines") {

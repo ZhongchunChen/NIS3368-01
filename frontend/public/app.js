@@ -16,6 +16,7 @@
     external: '<path d="M13 4h7v7m-1-6-8 8M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/>',
     bookmark: '<path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4.5L5 20V5a1 1 0 0 1 1-1Z"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
+    github: '<path fill="currentColor" stroke="none" d="M12 .5C5.37.5 0 5.87 0 12.5c0 5.3 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58v-2.04c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.49 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.82 1.1.82 2.22v3.29c0 .32.22.7.83.58A12.01 12.01 0 0 0 24 12.5C24 5.87 18.63.5 12 .5Z"/>',
   };
   const main = document.querySelector("#main");
   const nav = document.querySelector("#navigation");
@@ -66,11 +67,12 @@
   const isInfoPage = page => Object.hasOwn(infoPages, page);
   const pageTitles = { ...Object.fromEntries(navigation), profile: "账户信息", feedback: "意见反馈", missing: "404" };
   const footer = document.querySelector(".site-footer") || main.insertAdjacentElement("afterend", document.createElement("footer"));
+  const logoSrc = document.querySelector?.('link[rel="icon"]')?.getAttribute?.("href") || "/assets/logo.svg";
   footer.className = "site-footer";
   footer.innerHTML = `
     <div class="footer-inner">
-      <div class="footer-brand"><strong>交留</strong>
-        <a href="${repository}" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <div class="footer-brand"><span class="footer-logo"><img class="brand-mark" src="${escapeHTML(logoSrc)}" alt="" width="20" height="20"><strong>交留</strong></span>
+        <a class="footer-github" href="${repository}" target="_blank" rel="noopener noreferrer">${icon("github")}<span>GitHub</span></a>
         <span data-icp hidden>ICP备案号待补充</span>
       </div>
       <nav aria-label="网站信息"><a href="#feedback">意见反馈</a>${Object.entries(infoPages).map(([key, page]) =>
@@ -311,6 +313,10 @@
       if (!value || !Number.isFinite(Date.parse(value))) return "—";
       return new Date(value).toLocaleString("zh-CN", {dateStyle:"medium", timeStyle:"short"});
     };
+    const emailCooldownAt = user?.emailChangeAvailableAt ? Date.parse(user.emailChangeAvailableAt) : NaN;
+    const emailCooling = Number.isFinite(emailCooldownAt) && emailCooldownAt > Date.now();
+    const emailChangeLabel = emailCooling ? `30 天内已换绑，${date(user.emailChangeAvailableAt)} 后可换绑` : "换绑邮箱";
+    const editEmailButton = `<button class="icon-button edit-email" type="button" data-action="edit-email" aria-label="${escapeHTML(emailChangeLabel)}" title="${escapeHTML(emailChangeLabel)}"${emailCooling ? " disabled" : ""}>${icon("edit")}</button>`;
     const field = (name, value) => `<div><dt>${name}</dt><dd>${escapeHTML(value || "—")}</dd></div>`;
     const known = Number.isFinite(quota?.limit) && Number.isFinite(quota?.remaining);
     const used = known ? Math.max(0, quota.limit - quota.remaining) : 0;
@@ -324,7 +330,7 @@
           ${user ? `<dl class="account-meta">
             <div><dt>昵称</dt><dd>${nicknameField}</dd></div>
             <div><dt>邮箱验证</dt><dd><span class="email-status">${user.emailVerifiedAt ? "已验证" : "未验证"}</span>
-              ${iconButton("edit-email", "edit", "换绑邮箱")}</dd></div>
+              ${editEmailButton}</dd></div>
             ${field("校园邮箱认证", !user.emailVerifiedAt ? "待验证邮箱" : user.isEduVerified ? (user.campusSchool || "已认证") : "未匹配学校")}
             ${field("注册时间", date(user.createdAt))}
             ${field("最近登录", date(user.lastLoginAt))}
@@ -571,7 +577,7 @@
     if (existing && existing.actionState === action && !action?.message) return;
     if (action?.message) {
       document.title = action.title + " · 交留";
-      main.innerHTML = `<section id="mail-page" class="profile-card"><h1>${escapeHTML(action.title)}</h1><p>${escapeHTML(action.message)}</p><a href="#profile">返回账户信息</a></section>`;
+      main.innerHTML = `<section id="mail-page" class="profile-card"><h1>${escapeHTML(action.title)}</h1><p>${escapeHTML(action.message)}</p><a class="primary mail-back" href="#profile">返回账户信息</a></section>`;
       return;
     }
     const {kind, token} = action || {};
@@ -591,7 +597,7 @@
       ${forgot ? '<label>注册邮箱<input class="field" type="email" name="email" autocomplete="email" required></label><div id="captcha" role="status">正在加载人机验证…</div>' : ""}
       ${reset ? `<label>新密码<input class="field" name="newPassword" type="password" autocomplete="new-password" required></label><small class="muted">${passwordRule}</small>` : ""}
       <p role="alert" class="auth-error"></p><button class="primary">${button}</button></form>`}
-      <a href="#profile">返回账户信息</a></section>`;
+      <a class="${invalid ? "primary" : "outline"} mail-back" href="#profile">返回账户信息</a></section>`;
     const page = main.querySelector("#mail-page");
     page.actionState = action;
     if (invalid) return;
@@ -629,6 +635,7 @@
         if (mailAction === action && action) action.token = "";
         page.querySelector("p").textContent = message;
         form.remove();
+        page.querySelector(".mail-back")?.classList?.replace("outline", "primary");
       } catch (err) {
         error.textContent = err.message;
         send.disabled = false;
@@ -968,7 +975,7 @@
 
   document.addEventListener("click", event => {
     const button = event.target.closest("[data-action]");
-    if (!button) return;
+    if (!button || button.disabled) return;
     const { action, id, value } = button.dataset;
     switch (action) {
       case "detail": void showPanel("detail", id, button); break;

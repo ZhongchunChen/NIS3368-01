@@ -47,6 +47,7 @@ const assets = new Map([
   ["/workspace.js", ["workspace.js", "text/javascript; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/api-client.js", ["api-client.js", "text/javascript; charset=utf-8"]],
+  ["/assets/logo.svg", ["assets/logo.svg", "image/svg+xml"]],
   ["/assets/evelyn.png", ["assets/evelyn.png", "image/png"]],
   ["/assets/maya.png", ["assets/maya.png", "image/png"]]
 ]);
