@@ -143,9 +143,15 @@ func (h *V2) Disciplines(c *gin.Context) {
 				slices.Sort(bioFacets[kind])
 			}
 		}
-		items = append(items, gin.H{"topicNames": labels, "bioFacets": bioFacets, "hasSchoolRank": id == "cs", "hasComparableCitations": id == "cs", "hasPublicationActivity": id != d.Bio, "id": id, "name": def.Name, "schools": schools, "fields": fields, "metrics": def.Policy.Metrics(), "common": def.Comparable, "presets": def.Policy.Presets(), "snapshotDate": window.Date, "firstYear": window.First, "lastYear": window.Last})
+		discProviders := []string{}
+		for _, p := range dir.AvailableRankingProviders() {
+			if slices.Contains(p.Disciplines, id) {
+				discProviders = append(discProviders, p.ID)
+			}
+		}
+		items = append(items, gin.H{"topicNames": labels, "bioFacets": bioFacets, "hasSchoolRank": len(discProviders) > 0, "rankingProviders": discProviders, "hasComparableCitations": id == "cs", "hasPublicationActivity": id != d.Bio, "id": id, "name": def.Name, "schools": schools, "fields": fields, "metrics": def.Policy.Metrics(), "common": def.Comparable, "presets": def.Policy.Presets(), "snapshotDate": window.Date, "firstYear": window.First, "lastYear": window.Last})
 	}
-	response.OK(c, gin.H{"matchingEnabled": !h.DisableMatching, "releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "items": items})
+	response.OK(c, gin.H{"matchingEnabled": !h.DisableMatching, "releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "rankingProviders": dir.AvailableRankingProviders(), "items": items})
 }
 
 func (h *V2) Usage(c *gin.Context) {
@@ -278,6 +284,10 @@ func (dir *directory) snapshotDate(subjects []string) string {
 }
 
 func (dir *directory) public(e *d.Entry, recent bool) gin.H {
+	return dir.publicWithRanking(e, recent, "usnews_grad")
+}
+
+func (dir *directory) publicWithRanking(e *d.Entry, recent bool, rankingProvider string) gin.H {
 	w := dir.WindowFor(e.Discipline)
 	from, to := w.First, w.Last
 	if recent {
@@ -293,22 +303,31 @@ func (dir *directory) public(e *d.Entry, recent bool) gin.H {
 		}
 		a.Publications = &n
 	}
-	row := gin.H{"appointmentId": e.ID, "disciplineId": e.Discipline, "schoolKey": e.School, "schoolRank": e.Rank, "advisor": a, "multiSource": e.Multi, "campus": e.Campus, "snapshotDate": w.Date}
+	row := gin.H{"appointmentId": e.ID, "disciplineId": e.Discipline, "schoolKey": e.School, "advisor": a, "multiSource": e.Multi, "campus": e.Campus, "snapshotDate": w.Date}
+	if rankingProvider != "none" {
+		if rv, ok := e.EntryRanking(rankingProvider); ok {
+			row["schoolRank"] = rv.RankMin
+			row["schoolRankDisplay"] = rv.Display
+			if rv.SubjectLabel != "" {
+				row["schoolRankLabel"] = rv.SubjectLabel
+			}
+		}
+		if all := e.PublicRankings(); len(all) > 0 {
+			row["rankings"] = all
+		}
+	}
 	if e.Micro != nil {
 		meta := *e.Micro
 		meta.Published = nil
 		row["microelectronics"] = meta
-		delete(row, "schoolRank")
 	}
 	if e.Math != nil {
 		meta := *e.Math
 		meta.AnnualCredit = nil
 		row["math"] = meta
-		delete(row, "schoolRank")
 	}
 	if e.Bio != nil {
 		row["bio"] = *e.Bio
-		delete(row, "schoolRank")
 	}
 	return row
 }
@@ -349,7 +368,7 @@ func bad(c *gin.Context) {
 }
 
 func (h *V2) Advisors(c *gin.Context) {
-	if !ValidateAllowedParams(c, "discipline", "school", "field", "organism", "system", "method", "disease", "q", "period", "sort", "order", "page", "page_size", "id", "degree", "entryYear") {
+	if !ValidateAllowedParams(c, "discipline", "school", "field", "organism", "system", "method", "disease", "q", "period", "sort", "order", "page", "page_size", "id", "degree", "entryYear", "ranking") {
 		return
 	}
 	dir := h.catalog(c)
@@ -385,10 +404,17 @@ func (h *V2) Advisors(c *gin.Context) {
 		}
 		f.Year = year
 	}
-	for _, key := range []string{"q", "period", "sort", "order", "degree", "entryYear"} {
+	for _, key := range []string{"q", "period", "sort", "order", "degree", "entryYear", "ranking"} {
 		if _, ok := SingleParam(c, key); !ok {
 			return
 		}
+	}
+	rankingProvider := q.Get("ranking")
+	if rankingProvider == "" {
+		rankingProvider = "usnews_grad"
+	} else if rankingProvider != "none" && !d.ValidRankingProvider(rankingProvider) {
+		bad(c)
+		return
 	}
 	if !dir.valid(f, q["discipline"]) || !distinct(q["id"], func(k string) bool {
 		prefix, id, ok := strings.Cut(k, "__")
@@ -424,12 +450,21 @@ func (h *V2) Advisors(c *gin.Context) {
 	if len(subjects) == 0 {
 		subjects = dir.subjects
 	}
-	if len(subjects) == 1 && subjects[0] != "cs" {
-		if key == "rank" || key == "citations" || (subjects[0] == d.Bio && key == "publications") {
+	if len(subjects) == 1 {
+		disc := subjects[0]
+		if key == "rank" && !dir.HasRanking(disc, rankingProvider) {
 			bad(c)
 			return
 		}
-		if key == "" {
+		if disc != "cs" {
+			if key == "citations" || (disc == d.Bio && key == "publications") {
+				bad(c)
+				return
+			}
+			if key == "" {
+				key = "name"
+			}
+		} else if key == "" && !dir.HasRanking(disc, rankingProvider) {
 			key = "name"
 		}
 	}
@@ -462,9 +497,20 @@ func (h *V2) Advisors(c *gin.Context) {
 			}
 			return &n
 		}
-		return &e.Rank
+		if rv, ok := e.EntryRanking(rankingProvider); ok {
+			v := rv.RankMin
+			return &v
+		}
+		return nil
 	}
 	slices.SortFunc(rows, func(a, b *d.Entry) int {
+		if key == "name" {
+			diff := cmp.Compare(a.Advisor.Name, b.Advisor.Name)
+			if order == "desc" {
+				diff = -diff
+			}
+			return cmp.Or(diff, cmp.Compare(a.ID, b.ID))
+		}
 		x, y := value(a), value(b)
 		if x == nil && y != nil {
 			return 1
@@ -476,8 +522,14 @@ func (h *V2) Advisors(c *gin.Context) {
 		if x != nil {
 			diff = cmp.Compare(*x, *y)
 		}
-		if key == "name" {
-			diff = cmp.Compare(a.Advisor.Name, b.Advisor.Name)
+		if key == "" || key == "rank" {
+			if diff == 0 {
+				ra, oka := a.EntryRanking(rankingProvider)
+				rb, okb := b.EntryRanking(rankingProvider)
+				if oka && okb {
+					diff = cmp.Compare(ra.RankMax, rb.RankMax)
+				}
+			}
 		}
 		if order == "desc" {
 			diff = -diff
@@ -486,7 +538,7 @@ func (h *V2) Advisors(c *gin.Context) {
 	})
 	items := []gin.H{}
 	for _, e := range pageOf(rows, page, size) {
-		items = append(items, dir.public(e, recent))
+		items = append(items, dir.publicWithRanking(e, recent, rankingProvider))
 	}
 	response.OK(c, gin.H{"items": items, "total": len(rows), "page": page, "pageSize": size, "releaseId": dir.ID, "snapshotDate": dir.snapshotDate(subjects)})
 }

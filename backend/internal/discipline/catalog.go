@@ -28,26 +28,28 @@ type Entry struct {
 	Books    map[int]int    `json:"annualBooks,omitempty"`
 	Campus   string         `json:"campus,omitempty"`
 
-	ID         string           `json:"appointmentId"`
-	Discipline string           `json:"disciplineId"`
-	School     string           `json:"schoolKey"`
-	Rank       int              `json:"schoolRank"`
-	Fields     []string         `json:"fields"`
-	Advisor    model.AdvisorDTO `json:"advisor"`
-	Annual     map[int]int      `json:"annual"`
-	Multi      bool             `json:"multi"`
-	Research   string           `json:"research"`
+	ID         string                  `json:"appointmentId"`
+	Discipline string                  `json:"disciplineId"`
+	School     string                  `json:"schoolKey"`
+	Rank       int                     `json:"schoolRank"`
+	Rankings   map[string]RankingValue `json:"rankings,omitempty"`
+	Fields     []string                `json:"fields"`
+	Advisor    model.AdvisorDTO        `json:"advisor"`
+	Annual     map[int]int             `json:"annual"`
+	Multi      bool                    `json:"multi"`
+	Research   string                  `json:"research"`
 }
 
 type Catalog struct {
-	Sources map[string]Window `json:"sources,omitempty"`
-	ID      string            `json:"-"`
-	Date    string            `json:"snapshotDate"`
-	Version string            `json:"rankingVersion"`
-	First   int               `json:"firstYear"`
-	Last    int               `json:"lastYear"`
-	Entries []Entry           `json:"entries"`
-	ByID    map[string]*Entry `json:"-"`
+	Sources          map[string]Window     `json:"sources,omitempty"`
+	RankingProviders []RankingProviderInfo `json:"rankingProviders,omitempty"`
+	ID               string                `json:"-"`
+	Date             string                `json:"snapshotDate"`
+	Version          string                `json:"rankingVersion"`
+	First            int                   `json:"firstYear"`
+	Last             int                   `json:"lastYear"`
+	Entries          []Entry               `json:"entries"`
+	ByID             map[string]*Entry     `json:"-"`
 }
 
 type Store struct {
@@ -84,6 +86,9 @@ func (s *Store) Load(ctx context.Context) (*Catalog, error) {
 			}
 			return errors.New("unknown discipline")
 		})
+		if err == nil && c != nil {
+			c.loadRankings(tx)
+		}
 		return err
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {

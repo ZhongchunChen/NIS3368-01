@@ -3,20 +3,25 @@ const main = document.querySelector("main"), nav = document.querySelector("nav")
 const identity = document.querySelector("#identity"), dialog = document.querySelector("dialog");
 const notice = document.querySelector("#notice");
 const titles = {overview:"概览", users:"用户", tickets:"反馈与勘误", review:"待核邮件", corrections:"修订线索",
-  "mail-jobs":"邮件投递", suppressions:"抑制名单", audit:"审计", accounts:"管理员"};
+  "mail-jobs":"邮件投递", suppressions:"抑制名单", rankings:"学科排名", audit:"审计", accounts:"管理员"};
 const pages = {support:["overview","users","tickets","review"], accounts:["overview","users"],
-  ops:["overview","mail-jobs","suppressions"], data:["overview","corrections"], audit:["audit"], owner:Object.keys(titles)};
+  ops:["overview","mail-jobs","suppressions","rankings"], data:["overview","corrections","rankings"], audit:["audit"], owner:Object.keys(titles)};
 const labels = {id:"编号",name:"账号",role:"角色",enabled:"启用",public_id:"用户 ID",email:"邮箱",status:"状态",
   email_verified_at:"邮箱验证时间",is_edu_verified:"校园认证",ai_quota_tier:"配额等级",created_at:"创建时间",updated_at:"更新时间",
   category:"分类",subject:"主题",assignee:"负责人",advisor_appointment_id:"导师任职",correction:"待修订",body:"正文",
   template_type:"模板",masked:"收件地址",attempts:"尝试次数",failure:"投递结果",expires_at:"过期时间",next_attempt_at:"计划时间",
   reason:"原因",actor:"操作者",target:"对象",action:"动作",request_id:"请求 ID",result:"结果",before_state:"操作前",after_state:"操作后",
-  school:"学校",domains:"授权域名数",total:"总计",delay_seconds:"最久等待（秒）",metric:"指标",amount:"值",day:"日期"};
+  school:"学校",domains:"授权域名数",total:"总计",delay_seconds:"最久等待（秒）",metric:"指标",amount:"值",day:"日期",
+  release_id:"版本摘要",provider:"榜单",discipline_id:"学科",edition_year:"年份",subject_label:"口径",origin:"来源",
+  row_count:"院校数",diff_summary:"变更摘要",observed_at:"采集时间",published_at:"发布时间",published_by:"发布人",
+  mode:"方式",requested_by:"申请人",request_reason:"申请原因",error_message:"错误",approved_by:"审核人"};
 const statusNames = {open:"待处理", processing:"处理中", waiting:"待用户回复", resolved:"已解决",1:"正常",2:"封禁",
-  sent:"已发送",pending:"等待",sending:"发送中",failed:"失败",unknown:"待对账",cancelled:"已取消",suppressed:"已抑制",bounced:"退信",complaint:"投诉"};
+  sent:"已发送",pending:"等待",sending:"发送中",running:"执行中",staged:"待审发布",published:"已发布",superseded:"已替代",rejected:"已驳回",
+  failed:"失败",unknown:"待对账",cancelled:"已取消",suppressed:"已抑制",bounced:"退信",complaint:"投诉"};
 const actions = {detail:"查看", block:"封禁",unblock:"解封",sync:"同步缓存",claim:"认领",note:"内部备注",reply:"公开回复",
   close:"取消",resolve:"解决",reopen:"重开",category:"修改分类",correction:"标记待修订",contact:"查看联系邮箱",
-  retry:"立即重试",release:"解除抑制",role:"调整角色",disable:"停用",dismiss:"核实后归档"};
+  retry:"立即重试",release:"解除抑制",role:"调整角色",disable:"停用",dismiss:"核实后归档",
+  "trigger-ranking":"手动触发排名更新",publish:"发布版本",reject:"驳回版本"};
 const esc = value => String(value ?? "—").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let session, page, filters, offset, idle, version = 0, timer;
 function notify(message) {
@@ -71,6 +76,7 @@ function controls(row) {
     case "review": return buttons(["dismiss"],row.id);
     case "suppressions": return buttons(["release"],row.email_hash);
     case "mail-jobs": return row.status==="pending" && row.attempts>0 ? buttons(["retry"],row.id) : "";
+    case "rankings": return row.status==="staged" && row.release_id ? buttons(["publish","reject"],row.release_id) : "";
     case "accounts": return row.name!==session.Name && Number(row.enabled) ? buttons(["role","disable"],row.name) : "";
     default: return "";
   }
@@ -119,7 +125,13 @@ async function load() {
   if(page==="users"&&!filters.query) return;
   const params=new URLSearchParams({...filters,page:offset});
   const data=page==="users"?await api("users",filters):await api((page==="review"?"tickets?review=1&":page+"?")+params);
-  main.insertAdjacentHTML("beforeend",page==="overview"?overview(data):table(data));
+  if(page==="rankings") {
+    main.insertAdjacentHTML("beforeend",`<div class="tools">${buttons(["trigger-ranking"],"rankings")}</div>
+      <h2>排名版本（已发布 / 待审）</h2>${table(data.releases||[])}
+      <h2>手动更新任务队列</h2>${table(data.jobs||[])}`);
+  } else {
+    main.insertAdjacentHTML("beforeend",page==="overview"?overview(data):table(data));
+  }
   if(page==="corrections"&&data.length) {
     const link=document.createElement("a");link.download="corrections.json";link.textContent="导出本页 JSON";
     link.href="data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(data,null,2));main.append(link);
@@ -142,7 +154,33 @@ async function actionForm(action,target) {
       <div class="tools">${buttons(["claim","category","note","reply","contact","resolve","reopen",...(data.appointment?["correction"]:[])],target)}</div>`);
     return;
   }
-  const high=["block","unblock","sync","release","role","disable"].includes(action);
+  if(action==="trigger-ranking") {
+    popup(`<form class="stack" id="change"><h2>手动触发排名更新</h2>
+      <p>提交任务至队列，由 data-update 手动消费并生成待审版本，核对 Diff 后再确认发布。</p>
+      <input type="hidden" name="Action" value="trigger"><input type="hidden" name="Target" value="ranking-job">
+      <label>榜单来源<select name="Provider">
+        <option value="csrankings">CSRankings（开源顶会，仅 CS）</option>
+        <option value="openalex">OpenAlex（开源科研产出，四学科）</option>
+        <option value="gras">GRAS 软科（结构化接口，四学科）</option>
+        <option value="usnews_grad">U.S. News 研究生院（需 CSV 导入）</option>
+        <option value="qs_subject">QS 学科排名（需 CSV 导入）</option>
+      </select></label>
+      <label>学科<select name="Discipline">
+        <option value="cs">计算机科学 (CS)</option><option value="math">数学 (Math)</option>
+        <option value="microelectronics">微电子 (Micro / EE)</option><option value="bio">生物学 (Bio)</option>
+      </select></label>
+      <label>榜单年份<input name="Year" type="number" min="2020" max="2100" value="2026" required></label>
+      <label>更新方式<select name="Mode">
+        <option value="collect">自动拉取（CSRankings / OpenAlex / GRAS）</option>
+        <option value="csv_import">核对 CSV 导入（USN / QS / 人工修订）</option>
+      </select></label>
+      <label>CSV 内容（仅 CSV 导入时填写，表头需含 school,rank）<textarea rows="6" name="Body" maxlength="204800" placeholder="school,rank,source_url&#10;Massachusetts Institute of Technology,1,https://..."></textarea></label>
+      <label>操作原因<input name="Reason" required maxlength="80"></label>
+      <label>新的动态口令<input name="Code" type="password" required autocomplete="one-time-code" pattern="[0-9]{6}"></label>
+      <p role="alert"></p><button class="primary">提交更新任务</button></form>`);
+    return;
+  }
+  const high=["block","unblock","sync","release","role","disable","publish","reject"].includes(action);
   const values={category:["account","correction","suggestion","other"],role:Object.keys(pages)}[action];
   popup(`<form class="stack" id="change"><h2>${actions[action]}</h2><p>${esc(target)}</p>
     <input type="hidden" name="Target" value="${esc(target)}"><input type="hidden" name="Action" value="${action}">
@@ -178,6 +216,7 @@ document.addEventListener("submit",async event=>{
     if(form.id==="login") await enter(await api("session",input));
     if(form.id==="search") {filters=input;offset=0;await load();}
     if(form.id==="change") {
+      if(input.Year!==undefined) input.Year=Number(input.Year);
       const path=({users:"status",review:"tickets"})[page]||page;
       const result=await api(path,input);
       if(result.address) {popup(`<h2>联系邮箱</h2><p>${esc(result.address)}</p>`);return;}

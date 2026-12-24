@@ -2,14 +2,23 @@ package ops
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"gorm.io/gorm"
 )
 
-type change struct{ Target, Action, Reason, Body, Code, Value string }
+type change struct {
+	Target, Action, Reason, Body, Code, Value string
+	Provider, Discipline, Mode                string
+	Year                                      int
+}
+
+var releaseIDOK = regexp.MustCompile("^[0-9a-f]{64}$")
 
 func changed(r *gorm.DB) error {
 	if r.Error != nil {
@@ -59,6 +68,92 @@ func (s *Server) apply(tx *gorm.DB, v session, path string, in change, out map[s
 			return "delayed", "pending", changed(tx.Exec(`UPDATE mail_outbox SET next_attempt_at=NOW() WHERE id=? AND status='pending' AND attempts>0 AND next_attempt_at>NOW() AND expires_at>NOW()
  AND NOT EXISTS(SELECT 1 FROM mail_suppressions WHERE email_hash=recipient_hash AND released_at IS NULL)`, in.Target))
 		}
+	case "rankings":
+		return s.rankingChange(tx, v, in, out)
+	}
+	return "", "", denied
+}
+
+func validateRankingTrigger(in change) error {
+	if !discipline.ValidRankingProvider(in.Provider) {
+		return denied
+	}
+	if !slices.Contains([]string{"cs", "math", discipline.Micro, discipline.Bio}, in.Discipline) {
+		return denied
+	}
+	if in.Provider == "csrankings" && in.Discipline != "cs" {
+		return denied
+	}
+	if in.Year < 2020 || in.Year > 2100 {
+		return denied
+	}
+	switch in.Mode {
+	case "collect":
+		if in.Provider == "usnews_grad" || in.Provider == "qs_subject" || strings.TrimSpace(in.Body) != "" {
+			return denied
+		}
+	case "csv_import":
+		csvText := strings.TrimSpace(in.Body)
+		if csvText == "" || len(csvText) > 200*1024 {
+			return denied
+		}
+		firstLine, _, _ := strings.Cut(csvText, "\n")
+		lower := strings.ToLower(firstLine)
+		if (!strings.Contains(lower, "school") && !strings.Contains(lower, "canonical_school_id")) || !strings.Contains(lower, "rank") {
+			return denied
+		}
+	default:
+		return denied
+	}
+	return nil
+}
+
+func (s *Server) rankingChange(tx *gorm.DB, v session, in change, out map[string]any) (string, string, error) {
+	switch in.Action {
+	case "trigger":
+		if err := validateRankingTrigger(in); err != nil {
+			return "", "", err
+		}
+		var csvArg any
+		if in.Mode == "csv_import" {
+			csvArg = strings.TrimSpace(in.Body)
+		}
+		res := tx.Exec(`INSERT INTO ranking_update_jobs(provider,discipline_id,edition_year,mode,payload_csv,status,requested_by,request_reason)
+ VALUES(?,?,?,?,?,'pending',?,?)`, in.Provider, in.Discipline, in.Year, in.Mode, csvArg, v.Name, strings.TrimSpace(in.Reason))
+		if err := changed(res); err != nil {
+			return "", "", err
+		}
+		return "none", fmt.Sprintf("%s/%s/%d:%s", in.Provider, in.Discipline, in.Year, in.Mode), nil
+	case "publish":
+		if !releaseIDOK.MatchString(in.Target) {
+			return "", "", denied
+		}
+		var rel struct{ Provider, DisciplineID string }
+		res := tx.Raw("SELECT provider,discipline_id FROM ranking_releases WHERE release_id=? AND status='staged' FOR UPDATE", in.Target).Scan(&rel)
+		if res.Error != nil || res.RowsAffected != 1 {
+			return "", "", denied
+		}
+		if err := tx.Exec("UPDATE ranking_releases SET status='superseded' WHERE provider=? AND discipline_id=? AND status='published' AND release_id<>?", rel.Provider, rel.DisciplineID, in.Target).Error; err != nil {
+			return "", "", err
+		}
+		if err := changed(tx.Exec("UPDATE ranking_releases SET status='published',published_at=NOW(),published_by=? WHERE release_id=? AND status='staged'", v.Name, in.Target)); err != nil {
+			return "", "", err
+		}
+		if err := tx.Exec("UPDATE ranking_update_jobs SET status='published',approved_by=?,approved_at=NOW() WHERE release_id=? AND status='staged'", v.Name, in.Target).Error; err != nil {
+			return "", "", err
+		}
+		return "staged", "published", nil
+	case "reject":
+		if !releaseIDOK.MatchString(in.Target) {
+			return "", "", denied
+		}
+		if err := changed(tx.Exec("UPDATE ranking_releases SET status='rejected' WHERE release_id=? AND status='staged'", in.Target)); err != nil {
+			return "", "", err
+		}
+		if err := tx.Exec("UPDATE ranking_update_jobs SET status='cancelled',approved_by=?,approved_at=NOW() WHERE release_id=? AND status='staged'", v.Name, in.Target).Error; err != nil {
+			return "", "", err
+		}
+		return "staged", "rejected", nil
 	}
 	return "", "", denied
 }

@@ -53,6 +53,20 @@ func (s *Server) read(db *gorm.DB, v session, path string, r *http.Request) (any
 		return rows(db, "SELECT masked,email_hash,reason,created_at FROM mail_suppressions WHERE released_at IS NULL ORDER BY created_at DESC LIMIT 50 OFFSET ?", offset)
 	case "corrections":
 		return rows(db, "SELECT id,advisor_appointment_id,subject,category,status,updated_at FROM feedback_tickets WHERE correction=1 ORDER BY updated_at DESC,id LIMIT 50 OFFSET ?", offset)
+	case "rankings":
+		releases, err := rows(db, `SELECT release_id,provider,discipline_id,edition_year,subject_label,status,origin,row_count,
+ CAST(diff_summary AS CHAR) diff_summary,observed_at,published_at,published_by
+ FROM ranking_releases ORDER BY observed_at DESC,release_id DESC LIMIT 50 OFFSET ?`, offset)
+		if err != nil {
+			return nil, err
+		}
+		jobs, err := rows(db, `SELECT id,provider,discipline_id,edition_year,mode,status,requested_by,request_reason,
+ release_id,CAST(diff_summary AS CHAR) diff_summary,error_message,created_at,approved_by
+ FROM ranking_update_jobs ORDER BY id DESC LIMIT 50 OFFSET ?`, offset)
+		if err != nil {
+			return nil, err
+		}
+		return data{"releases": releases, "jobs": jobs}, nil
 	case "tickets":
 		if p.Get("review") == "1" {
 			return rows(db, "SELECT id,kind,body,created_at FROM inbound_receipts WHERE disposition='review' ORDER BY id DESC LIMIT 50 OFFSET ?", offset)

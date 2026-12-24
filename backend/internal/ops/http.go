@@ -51,7 +51,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, 403)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 32768)
+		var maxBody int64 = 32768
+		if path == "rankings" {
+			maxBody = 262144
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	} else if r.Method != "GET" {
 		fail(w, 405)
 		return
@@ -113,7 +117,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400)
 		return
 	}
-	high := path == "status" || path == "suppressions" || path == "accounts"
+	high := path == "status" || path == "suppressions" || path == "accounts" || path == "rankings"
 	if high && (strings.TrimSpace(in.Reason) == "" || !s.limit(r.Context(), "factor:"+v.Name, 10)) {
 		fail(w, 403)
 		return
