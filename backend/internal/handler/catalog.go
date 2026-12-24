@@ -3,6 +3,8 @@ package handler
 import (
 	"cmp"
 	"context"
+	"errors"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 
 	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
@@ -55,7 +58,11 @@ type directory struct {
 func (h *V2) catalog(c *gin.Context) *directory {
 	cat, err := h.Source.Load(c.Request.Context())
 	if err != nil {
-		response.ServiceUnavailable(c, "no available snapshot")
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Error(c, http.StatusServiceUnavailable, response.CodeNoSnapshot, "暂无可用的导师数据。")
+		} else {
+			response.ServiceUnavailable(c, "导师数据加载失败，请稍后重试。")
+		}
 		return nil
 	}
 	h.mu.Lock()

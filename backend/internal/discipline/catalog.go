@@ -140,6 +140,7 @@ func (c *Catalog) validate() error {
 // or rows, so only merge a complete, valid part into the shared directory.
 func loadAvailable(ctx context.Context, enabled []string, load func(string, *Catalog) error) (*Catalog, error) {
 	var combined *Catalog
+	var loadErr error
 	for _, id := range []string{"cs", "math", Micro, Bio} {
 		if !slices.Contains(enabled, id) {
 			continue
@@ -157,6 +158,7 @@ func loadAvailable(ctx context.Context, enabled []string, load func(string, *Cat
 		}
 		if err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				loadErr = err
 				slog.Warn("skipping unavailable snapshot", "discipline", id, "error_type", fmt.Sprintf("%T", err))
 			}
 			continue
@@ -174,6 +176,9 @@ func loadAvailable(ctx context.Context, enabled []string, load func(string, *Cat
 		combined.ByID = nil // append may have moved the backing array
 	}
 	if combined == nil {
+		if loadErr != nil {
+			return nil, loadErr
+		}
 		return nil, gorm.ErrRecordNotFound
 	}
 	if combined.ByID == nil {

@@ -126,6 +126,15 @@ func TestAvailableDisciplines(t *testing.T) {
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatal(err)
 	}
+	_, err = loadAvailable(context.Background(), []string{"math", "cs"}, func(id string, c *Catalog) error {
+		if id == "math" {
+			return load(id, c)
+		}
+		return nil
+	})
+	if err == nil || errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatal("read failure masked by an empty snapshot", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	_, err = loadAvailable(ctx, []string{"cs", Bio}, func(id string, c *Catalog) error {
 		if id == Bio {

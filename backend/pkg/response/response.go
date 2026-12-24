@@ -31,6 +31,7 @@ const (
 	CodeBodyTooLarge         = "body_too_large"
 	CodeUnsupportedMediaType = "unsupported_media_type"
 	CodeRateLimited          = "rate_limited"
+	CodeNoSnapshot           = "no_snapshot"
 	CodeServiceUnavailable   = "service_unavailable"
 	CodeInternalError        = "internal_error"
 )

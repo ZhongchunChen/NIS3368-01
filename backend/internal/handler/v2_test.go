@@ -16,6 +16,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
+	"gorm.io/gorm"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
 
@@ -28,6 +29,29 @@ import (
 type fakeRelease struct{ cat *d.Catalog }
 
 func (f fakeRelease) Load(context.Context) (*d.Catalog, error) { return f.cat, nil }
+
+type failedRelease struct{ err error }
+
+func (f failedRelease) Load(context.Context) (*d.Catalog, error) { return nil, f.err }
+
+func TestCatalogUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{gorm.ErrRecordNotFound, "no_snapshot"},
+		{fmt.Errorf("private database error"), "service_unavailable"},
+	} {
+		h := V2{Source: failedRelease{tc.err}}
+		g := gin.New()
+		g.GET("/", h.Disciplines)
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+		if w.Code != 503 || !strings.Contains(w.Body.String(), `"code":"`+tc.code+`"`) || strings.Contains(w.Body.String(), "private") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
 
 func fixtureV2() *V2 {
 	cat := &d.Catalog{First: 2022, Last: 2026, ID: "test", Version: "cs-v2.0", ByID: map[string]*d.Entry{}}
