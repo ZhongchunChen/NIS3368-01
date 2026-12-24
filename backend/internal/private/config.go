@@ -3,7 +3,6 @@ package private
 
 import (
 	"context"
-	"errors"
 	"log"
 	"net/url"
 	"os"
@@ -51,7 +50,7 @@ func DB(name string) *gorm.DB {
 func Redis(name string) *redis.Client {
 	opts, err := redis.ParseURL(Required(name))
 	if err != nil || (!Local() && (opts.TLSConfig == nil || opts.TLSConfig.InsecureSkipVerify)) {
-		log.Fatal(errors.New("invalid Redis URL or missing verified TLS"))
+		log.Fatal("invalid Redis URL or missing verified TLS")
 	}
 	opts.MaxRetries = -1
 	opts.DialTimeout = time.Second

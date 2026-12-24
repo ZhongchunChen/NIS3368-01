@@ -100,7 +100,16 @@ func TestOperations(t *testing.T) {
 	req("POST", "users", data{"query": "anything"}, 403)
 	check(json.Unmarshal(body, &v))
 	for _, path := range []string{"overview", "tickets", "audit", "suppressions", "mail-jobs", "accounts", "corrections"} {
-		req("GET", path, nil, 200)
+		result := req("GET", path, nil, 200)
+		if path == "overview" {
+			var out struct{ Snapshots map[string][]data }
+			check(json.Unmarshal(result, &out))
+			for key, value := range out.Snapshots {
+				if value == nil {
+					t.Fatalf("%s snapshot query failed", key)
+				}
+			}
+		}
 	}
 	db := private.DB("TEST_APP_DSN")
 	email := name + "@campus.test"
@@ -123,7 +132,13 @@ func TestOperations(t *testing.T) {
 	testReplies(t, worker, mid, email, ticket)
 	code := totp(raw, time.Now().Unix()/30)
 	block := change{Target: id, Action: "block", Code: code, Reason: "test"}
-	req("POST", "status", block, 200)
+	reply := req("POST", "status", block, 200)
+	if strings.Contains(string(reply), "warning") {
+		t.Fatal("revocation sync failed")
+	}
+	if err := db.Exec("UPDATE users SET status=1 WHERE public_id=?", id).Error; err == nil {
+		t.Fatal("app can unban users")
+	}
 	block.Action = "unblock"
 	req("POST", "status", block, 403)
 	if s.Revocations.Get(t.Context(), repository.RevocationKey(id)).Err() == nil {
@@ -134,6 +149,17 @@ func TestOperations(t *testing.T) {
 	}
 	if s.Revocations.Set(t.Context(), repository.RevocationKey(id), "1", time.Minute).Err() != nil {
 		t.Fatal("ACL disallows revocation")
+	}
+	s.Revocations.Close()
+	block.Code = totp(raw, time.Now().Unix()/30+1)
+	outage := req("POST", "status", block, 200)
+	if !strings.Contains(string(outage), "warning") {
+		t.Fatal("missing outage warning")
+	}
+	var status int
+	check(db.Raw("SELECT status FROM users WHERE public_id=?", id).Row().Scan(&status))
+	if status != 1 {
+		t.Fatal("cache failure rolled back authoritative status")
 	}
 	_, _, err = s.Provision(name, "owner", password, "recovery", true)
 	check(err)

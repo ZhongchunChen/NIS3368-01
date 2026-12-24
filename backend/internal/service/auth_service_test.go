@@ -261,7 +261,7 @@ func TestAuthService_LifecycleRevocationAndAuditLogs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Login with new password: %v", err)
 	}
-	if err := svc.SetUserStatus(ctx, "admin-uuid", loginRes2.User.PublicID, model.UserStatusBlocked); err != nil {
+	if err := simulateStatusChange(ctx, store, state, loginRes2.User.PublicID, model.UserStatusBlocked); err != nil {
 		t.Fatalf("SetUserStatus(blocked): %v", err)
 	}
 	if _, err := svc.AuthenticateToken(ctx, loginRes2.AccessToken); !errors.Is(err, ErrAccountBlocked) {
@@ -269,7 +269,7 @@ func TestAuthService_LifecycleRevocationAndAuditLogs(t *testing.T) {
 	}
 
 	// Unban -> login -> Soft-delete & re-register same email
-	if err := svc.SetUserStatus(ctx, "admin-uuid", loginRes2.User.PublicID, model.UserStatusActive); err != nil {
+	if err := simulateStatusChange(ctx, store, state, loginRes2.User.PublicID, model.UserStatusActive); err != nil {
 		t.Fatalf("SetUserStatus(active): %v", err)
 	}
 	loginRes3, err := svc.Login(ctx, LoginInput{Email: "alice@example.test", Password: "NewStrongPassword456!"})
@@ -339,7 +339,7 @@ func TestAuthService_StaleCacheFillCannotOverwriteRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Login after password change: %v", err)
 	}
-	if err := svc.SetUserStatus(ctx, "admin-id", pubID, model.UserStatusBlocked); err != nil {
+	if err := simulateStatusChange(ctx, store, state, pubID, model.UserStatusBlocked); err != nil {
 		t.Fatalf("SetUserStatus(blocked): %v", err)
 	}
 
@@ -353,4 +353,13 @@ func TestAuthService_StaleCacheFillCannotOverwriteRevocation(t *testing.T) {
 	if _, err := svc.AuthenticateToken(ctx, login2.AccessToken); !errors.Is(err, ErrAccountBlocked) {
 		t.Fatalf("stale cache fill bypassed account ban! err = %v, want ErrAccountBlocked", err)
 	}
+}
+
+// Simulate a change made outside the application by the management service.
+func simulateStatusChange(ctx context.Context, store *fakeUserStore, cache *fakeAuthStateStore, id string, status uint8) error {
+	next, err := store.SetUserStatusAndBumpVersion(ctx, id, status)
+	if err != nil {
+		return err
+	}
+	return cache.SetUserAuthState(ctx, id, next, time.Minute)
 }

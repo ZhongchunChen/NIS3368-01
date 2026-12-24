@@ -1,0 +1,8 @@
+# Local only. Production connects to provisioned private TLS endpoints.
+services:
+  admin:
+    networks: [default, application]
+networks:
+  application:
+    external: true
+    name: jiaoliu-net

@@ -129,3 +129,83 @@ func TestActionLifecycle(t *testing.T) {
 	_, err = users.SoftDeleteAndRewriteEmail(ctx, u.PublicID, time.Now())
 	check(err)
 }
+
+func TestResendExpiryAndDeletion(t *testing.T) {
+	if os.Getenv("OPS_DISPOSABLE") != "1" {
+		t.Skip("requires disposable MySQL")
+	}
+	t.Setenv("MAIL_KEYS", "a:"+base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	q, _ := mailer.Load()
+	db := private.DB("TEST_APP_DSN")
+	repo := repository.NewUserRepository(db)
+	repo.Queue = q
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := &model.User{PublicID: mailer.Random(16), Email: mailer.Random(8) + "@sub.campus.test", PasswordHash: "unused"}
+	check(repo.CreateUser(ctx, u))
+	current := func() string {
+		var j mailer.Job
+		check(db.Raw("SELECT * FROM mail_outbox WHERE user_id=? AND status='pending'", u.ID).Scan(&j).Error)
+		p, err := q.Open(j)
+		check(err)
+		return p.Text
+	}
+	old := current()
+	check(db.Exec("UPDATE account_action_tokens SET created_at=NOW()-INTERVAL 2 MINUTE WHERE user_id=?", u.ID).Error)
+	check(repo.RequestAction(ctx, u.PublicID, "", mailer.Verify))
+	if _, _, err := repo.Confirm(ctx, old, mailer.Verify, ""); err == nil {
+		t.Fatal("superseded verification accepted")
+	}
+	_, _, err := repo.Confirm(ctx, current(), mailer.Verify, "")
+	check(err)
+	me, err := repo.GetActiveUserByPublicID(ctx, u.PublicID)
+	check(err)
+	if me.EmailVerifiedAt == nil || me.IsEduVerified || me.AIQuotaTier != 1 {
+		t.Fatal("unapproved subdomain upgraded")
+	}
+	check(repo.RequestAction(ctx, "", u.Email, mailer.Reset))
+	expired := current()
+	check(db.Exec("UPDATE account_action_tokens SET expires_at=NOW()-INTERVAL 1 SECOND WHERE user_id=?", u.ID).Error)
+	if _, _, err := repo.Confirm(ctx, expired, mailer.Reset, "fake"); err == nil {
+		t.Fatal("expired reset accepted")
+	}
+	_, err = repo.SoftDeleteAndRewriteEmail(ctx, u.PublicID, time.Now())
+	check(err)
+	var remaining int
+	check(db.Raw("SELECT COUNT(*) FROM mail_outbox WHERE user_id=? AND payload_ciphertext IS NOT NULL", u.ID).Row().Scan(&remaining))
+	if remaining != 0 {
+		t.Fatal("ciphertext retained")
+	}
+}
+
+type refused struct{}
+
+func (refused) Send(context.Context, mailer.Message) string { return "hard_bounce" }
+func TestSMTPRefusal(t *testing.T) {
+	if os.Getenv("OPS_DISPOSABLE") != "1" {
+		t.Skip("requires disposable MySQL")
+	}
+	t.Setenv("MAIL_KEYS", "v1:"+base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	q, _ := mailer.Load()
+	repo := repository.NewUserRepository(private.DB("TEST_APP_DSN"))
+	repo.Queue = q
+	w := mailer.Worker{Queue: q, DB: private.DB("MAIL_DSN"), Provider: refused{}, Domain: "example.test"}
+	u := &model.User{PublicID: mailer.Random(16), Email: mailer.Random(8) + "@example.test", PasswordHash: "unused"}
+	if err := repo.CreateUser(t.Context(), u); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.RunOne(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	err := w.DB.Raw(`SELECT COUNT(*) FROM mail_outbox o JOIN mail_suppressions s ON s.email_hash=o.recipient_hash
+ WHERE o.user_id=? AND o.status='bounced' AND o.payload_ciphertext IS NULL AND s.reason='hard_bounce'`, u.ID).Row().Scan(&n)
+	if err != nil || n != 1 {
+		t.Fatal("SMTP hard bounce", err, n)
+	}
+}

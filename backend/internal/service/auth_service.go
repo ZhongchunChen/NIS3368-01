@@ -45,7 +45,6 @@ type UserStore interface {
 	GetActiveUserByPublicID(ctx context.Context, publicID string) (*model.User, error)
 	UpdateLastLogin(ctx context.Context, publicID string, loginAt time.Time, loginIP string) error
 	UpdatePasswordAndBumpVersion(ctx context.Context, publicID, newPasswordHash string) (repository.CachedUserAuthState, error)
-	SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (repository.CachedUserAuthState, error)
 	SoftDeleteAndRewriteEmail(ctx context.Context, publicID string, now time.Time) (uint32, error)
 }
 
@@ -276,6 +275,9 @@ func (s *AuthService) AuthenticateToken(ctx context.Context, rawToken string) (A
 		return AuthenticatedUser{}, ErrInvalidToken
 	}
 
+	if claims.Role == model.UserRoleAdmin {
+		return AuthenticatedUser{}, ErrTokenRevoked
+	}
 	if s.state != nil {
 		blacklisted, err := s.state.IsTokenBlacklisted(ctx, claims.JTI)
 		if err != nil {
@@ -401,7 +403,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, publicID, currentPassw
 	// Write-through the incremented token_version atomically (monotonic Lua script)
 	// so any concurrent cache-miss fill carrying an older token_version is rejected.
 	if s.state != nil {
-		if err := s.state.SetUserAuthState(ctx, publicID, newState, s.revocationCacheTTL()); err != nil {
+		if err := s.state.SetUserAuthState(ctx, publicID, newState, userAuthStateCacheTTL); err != nil {
 			return err
 		}
 	}
@@ -409,35 +411,6 @@ func (s *AuthService) ChangePassword(ctx context.Context, publicID, currentPassw
 	s.log.Info("audit",
 		zap.String("action", "auth.change_password"),
 		zap.String("actor_public_id", publicID),
-		zap.Uint32("token_version", newState.TokenVersion),
-	)
-	return nil
-}
-
-// SetUserStatus allows an admin to freeze/unfreeze an account, bumping
-// token_version and writing the new state monotonically to Redis immediately.
-func (s *AuthService) SetUserStatus(ctx context.Context, actorPublicID, targetPublicID string, status uint8) error {
-	if status != model.UserStatusActive && status != model.UserStatusBlocked {
-		return ErrInvalidParameter
-	}
-	newState, err := s.users.SetUserStatusAndBumpVersion(ctx, targetPublicID, status)
-	if errors.Is(err, repository.ErrNotFound) {
-		return ErrUserNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if s.state != nil {
-		if err := s.state.SetUserAuthState(ctx, targetPublicID, newState, s.revocationCacheTTL()); err != nil {
-			return err
-		}
-	}
-
-	s.log.Info("audit",
-		zap.String("action", "admin.set_user_status"),
-		zap.String("actor_public_id", actorPublicID),
-		zap.String("target_public_id", targetPublicID),
-		zap.Uint8("status", status),
 		zap.Uint32("token_version", newState.TokenVersion),
 	)
 	return nil
@@ -461,7 +434,7 @@ func (s *AuthService) DeleteAccount(ctx context.Context, caller AuthenticatedUse
 			TokenVersion: newVersion,
 			Role:         0,
 		}
-		_ = s.state.SetUserAuthState(ctx, caller.PublicID, tombstone, s.revocationCacheTTL())
+		_ = s.state.SetUserAuthState(ctx, caller.PublicID, tombstone, userAuthStateCacheTTL)
 		if remaining := time.Until(caller.ExpiresAt); remaining > 0 {
 			_ = s.state.BlacklistToken(ctx, caller.JTI, remaining)
 		}
@@ -472,13 +445,6 @@ func (s *AuthService) DeleteAccount(ctx context.Context, caller AuthenticatedUse
 		zap.String("actor_public_id", caller.PublicID),
 	)
 	return nil
-}
-
-func (s *AuthService) revocationCacheTTL() time.Duration {
-	if s.jwt != nil && s.jwt.AccessTTL() > userAuthStateCacheTTL {
-		return s.jwt.AccessTTL()
-	}
-	return userAuthStateCacheTTL
 }
 
 func normalizeAndValidateEmail(raw string) (string, error) {

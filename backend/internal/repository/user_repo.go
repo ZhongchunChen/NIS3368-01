@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 )
 
@@ -120,42 +120,6 @@ func (r *UserRepository) UpdatePasswordAndBumpVersion(ctx context.Context, publi
 
 		state = CachedUserAuthState{
 			Status:       user.Status,
-			TokenVersion: user.TokenVersion + 1,
-			Role:         user.Role,
-		}
-		return nil
-	})
-	if err != nil {
-		return CachedUserAuthState{}, err
-	}
-	return state, nil
-}
-
-// SetUserStatusAndBumpVersion atomically updates account status and increments
-// token_version, returning the authoritative post-update state.
-func (r *UserRepository) SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (CachedUserAuthState, error) {
-	var state CachedUserAuthState
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var user model.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id = ?", publicID).Take(&user).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNotFound
-			}
-			return fmt.Errorf("load user for status update: %w", err)
-		}
-
-		res := tx.Model(&model.User{}).
-			Where("id = ?", user.ID).
-			Updates(map[string]any{
-				"status":        status,
-				"token_version": gorm.Expr("token_version + 1"),
-			})
-		if res.Error != nil {
-			return fmt.Errorf("update status and token_version: %w", res.Error)
-		}
-
-		state = CachedUserAuthState{
-			Status:       status,
 			TokenVersion: user.TokenVersion + 1,
 			Role:         user.Role,
 		}

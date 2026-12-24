@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,7 +59,7 @@ var permissions = map[string]string{
 }
 
 func allowed(role, permission string) bool {
-	return permission != "" && strings.Contains(" "+permissions[role]+" ", " "+permission+" ")
+	return slices.Contains(strings.Fields(permissions[role]), permission)
 }
 func audit(tx *gorm.DB, actor, target, action, reason, id, result, before, after string) error {
 	return tx.Exec(`INSERT INTO jl_management.admin_audit(actor,target,action,reason,request_id,result,before_state,after_state)

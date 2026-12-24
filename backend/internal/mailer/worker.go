@@ -98,6 +98,14 @@ func (w *Worker) RunOne(ctx context.Context) error {
 		return err
 	}
 	status := w.deliver(ctx, j)
+	if status == "hard_bounce" {
+		p, err := w.Queue.Open(j)
+		if err != nil {
+			return err
+		}
+		bounce := Event{Kind: status, Address: p.To, MessageID: "smtp:" + j.BusinessKey, InReplyTo: j.ProviderMsgID}
+		return db.Transaction(bounce.apply)
+	}
 	failure := status
 	switch status {
 	case "sent":

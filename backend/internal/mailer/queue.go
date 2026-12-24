@@ -99,7 +99,7 @@ func (q *Queue) Open(j Job) (Payload, error) {
 	return p, nil
 }
 func (q *Queue) Enqueue(tx *gorm.DB, uid uint64, to, kind, text, ticket, key string, minutes int) error {
-	if err := tx.Exec("INSERT IGNORE INTO mail_budget(day_key) VALUES(CURDATE())").Error; err != nil {
+	if err := tx.Exec("INSERT INTO mail_budget(day_key) VALUES(CURDATE()) ON DUPLICATE KEY UPDATE used=used").Error; err != nil {
 		return err
 	}
 	r := tx.Exec("UPDATE mail_budget SET used=used+1 WHERE day_key=CURDATE() AND used<?", q.Budget)
@@ -121,12 +121,13 @@ func (q *Queue) Enqueue(tx *gorm.DB, uid uint64, to, kind, text, ticket, key str
 
 // Caller owns the users row lock (or just inserted it).
 func (q *Queue) Issue(tx *gorm.DB, uid uint64, email, purpose string) error {
-	var n int
-	if err := tx.Raw(`SELECT COUNT(*) + 5*COALESCE(MAX(created_at>NOW()-INTERVAL 60 SECOND),0)
- FROM account_action_tokens WHERE user_id=? AND purpose=? AND created_at>=NOW()-INTERVAL 1 DAY`, uid, purpose).Row().Scan(&n); err != nil {
+	var count int
+	var cooling bool
+	if err := tx.Raw(`SELECT COUNT(*),COALESCE(MAX(created_at>NOW()-INTERVAL 60 SECOND),0)
+ FROM account_action_tokens WHERE user_id=? AND purpose=? AND created_at>=NOW()-INTERVAL 1 DAY`, uid, purpose).Row().Scan(&count, &cooling); err != nil {
 		return err
 	}
-	if n >= 5 {
+	if count >= 5 || cooling {
 		return ErrLimit
 	}
 	if err := Cancel(tx, uid, purpose); err != nil {

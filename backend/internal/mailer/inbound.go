@@ -118,8 +118,11 @@ func (e Event) apply(tx *gorm.DB) error {
 	} else {
 		var j Job
 		res := tx.Raw("SELECT id,recipient_hash FROM mail_outbox WHERE provider_msg_id=? AND recipient_hash=? FOR UPDATE", e.InReplyTo, AddressHash(e.Address)).Scan(&j)
-		if res.Error != nil || j.ID == 0 {
+		if res.Error != nil {
 			return res.Error
+		}
+		if j.ID == 0 {
+			return tx.Exec("UPDATE inbound_receipts SET disposition='review',sender=? WHERE id=?", e.Address, rid).Error
 		}
 		status := "bounced"
 		switch e.Kind {

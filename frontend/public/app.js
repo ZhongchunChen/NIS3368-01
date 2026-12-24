@@ -332,10 +332,13 @@
 
   function openMailLink() {
     const match = /^#(verify-email|reset-password)\/(.*)$/.exec(location.hash);
-    if (!match) return;
+    if (!match) return false;
     history.replaceState(null, "", location.pathname + location.search + "#profile");
     const [, kind, token] = match;
-    if (!/^[0-9a-f]{64}$/.test(token)) return showDialog("链接无效", "<p>请重新申请邮件。</p>");
+    if (!/^[0-9a-f]{64}$/.test(token)) {
+      showDialog("链接无效", "<p>请重新申请邮件。</p>");
+      return true;
+    }
     if (kind === "verify-email") {
       actionForm("邮箱验证", "<p>确认验证收到这封邮件的邮箱？</p>", "确认验证", async () => {
         await api.verifyEmail(token);
@@ -355,6 +358,7 @@
         return "密码已重置，请使用新密码登录。";
       });
     }
+    return true;
   }
 
   const ticketStatus = { open: "待处理", processing: "处理中", waiting: "待用户回复", resolved: "已解决" };
@@ -696,7 +700,7 @@
     if (state.panel) closePanel();
   });
 
-  window.addEventListener("hashchange", () => { const mailLink = /^#(verify-email|reset-password)\//.test(location.hash); openMailLink(); navigate(mailLink); });
+  window.addEventListener("hashchange", () => navigate(openMailLink()));
   openMailLink();
   document.querySelector(".skip").addEventListener("click", event => {
     event.preventDefault();

@@ -139,6 +139,7 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
       MYSQL_USER: ${APP_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
       MYSQL_PASSWORD: ${APP_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
+      REDIS_ADDR: ${APP_REDIS_ADDR:-}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis-password}
@@ -219,10 +220,14 @@ services:
   nginx:
     image: nginx:alpine
     container_name: jiaoliu-nginx
+    environment:
+      APP_EDGE_HOSTS: ${APP_EDGE_HOSTS:-localhost 127.0.0.1}
+      NGINX_ENVSUBST_FILTER: ^APP_EDGE_HOSTS$
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
     ports:
       - "${NGINX_BIND_ADDR:-127.0.0.1}:${NGINX_PORT:-8080}:80"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/nginx.conf:/etc/nginx/templates/nginx.conf.template:ro
       - ./frontend/public:/usr/share/nginx/html:ro
     depends_on:
       backend:

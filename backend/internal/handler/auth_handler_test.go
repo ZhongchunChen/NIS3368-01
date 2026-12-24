@@ -68,17 +68,6 @@ func (s *stubUserStore) UpdatePasswordAndBumpVersion(ctx context.Context, public
 	return repository.CachedUserAuthState{}, repository.ErrNotFound
 }
 
-func (s *stubUserStore) SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (repository.CachedUserAuthState, error) {
-	for _, u := range s.users {
-		if u.PublicID == publicID && !u.DeletedAt.Valid {
-			u.Status = status
-			u.TokenVersion++
-			return repository.CachedUserAuthState{Status: u.Status, TokenVersion: u.TokenVersion, Role: u.Role}, nil
-		}
-	}
-	return repository.CachedUserAuthState{}, repository.ErrNotFound
-}
-
 func (s *stubUserStore) SoftDeleteAndRewriteEmail(ctx context.Context, publicID string, now time.Time) (uint32, error) {
 	for email, u := range s.users {
 		if u.PublicID == publicID && !u.DeletedAt.Valid {

@@ -2,10 +2,10 @@ package handler
 
 import (
 	"errors"
-	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"

@@ -2,6 +2,7 @@
 
 本模块定义平台账号表和导师资料库的 MySQL 结构，并提供导师资料的校验和导入脚本。
 
+- 主站账号功能还需要 [`mail_admin.sql`](mail_admin.sql)。在 `schema.sql` 之后、`roles.sql` 之前由迁移用户执行，见[部署与验收手册](../backend/docs/mail-admin.md)。
 - [`schema.sql`](schema.sql) 创建 `jiaoliu` 数据库和 9 张空表，包括用户、学校、导师、研究方向、招生公告、会议计数和论文关联。
 - [`init_mysql.py`](init_mysql.py) 读取并校验学校资料包，执行同目录的 `schema.sql`，再将导师数据写入 MySQL。
 

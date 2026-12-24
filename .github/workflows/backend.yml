@@ -11,6 +11,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
+      mailpit:
+        image: axllent/mailpit:v1.35.1
+        ports: ["1025:1025", "8025:8025"]
       mysql:
         image: mysql:8.4
         ports: ["3307:3306"]
@@ -46,7 +49,24 @@ jobs:
           redis-server --port 0 --unixsocket "$JL_TEST_REDIS_SOCKET" --daemonize yes --save ""
           mysql -h127.0.0.1 -P3307 -uroot < database/schema.sql
           mysql -h127.0.0.1 -P3307 -uroot < database/mock/seed.sql
+          mysql -h127.0.0.1 -P3307 -uroot < database/mail_admin.sql
           mysql -h127.0.0.1 -P3307 -uroot < database/roles.sql
+          for subject in math micro bio; do
+            mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${subject}_schema.sql"
+            mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${subject}_admin.sql"
+          done
+          mysql -h127.0.0.1 -P3307 -uroot jiaoliu <<'SQL'
+          CREATE USER 'app_test' IDENTIFIED BY 'disposable-ci', 'mail_test' IDENTIFIED BY 'disposable-ci', 'admin_test' IDENTIFIED BY 'disposable-ci';
+          GRANT jl_api TO app_test;
+          GRANT jl_mail TO mail_test;
+          GRANT jl_admin TO admin_test;
+          SET DEFAULT ROLE ALL TO app_test,mail_test,admin_test;
+          INSERT INTO campus_domains VALUES ('campus.test','Test Campus');
+          SQL
+          redis-server --bind 127.0.0.1 --port 16382 --daemonize yes --save "" --user jl_revoke on '>disposable-ci' '%W~jiaoliu:auth:invalidate:*' +set +ping
+          redis-server --bind 127.0.0.1 --port 16383 --daemonize yes --save ""
+          SESSION_PASSWORD=x ADMIN_DSN=x ADMIN_KEY=x REVOCATION_REDIS_URL=x MAIL_KEYS=x docker compose -f compose.admin.yaml config -q
+          MAIL_DSN=x MAIL_KEYS=x docker compose -f compose.yaml -f compose.mail.yaml --profile capture config -q
           docker compose config -q
           docker compose -f compose.yaml -f compose.math.yaml --profile math config -q
       - working-directory: backend
@@ -57,6 +77,19 @@ jobs:
           go test -race ./...
           go test -tags=integration ./internal/repository -run MySQLIntegration
           go build ./...
+      - name: Account and operations integration with restricted service logins
+        working-directory: backend
+        env:
+          OPS_DISPOSABLE: "1"
+          LOCAL_ONLY: "true"
+          TEST_APP_DSN: "app_test:disposable-ci@tcp(127.0.0.1:3307)/jiaoliu"
+          ADMIN_DSN: "admin_test:disposable-ci@tcp(127.0.0.1:3307)/jiaoliu"
+          MAIL_DSN: "mail_test:disposable-ci@tcp(127.0.0.1:3307)/jiaoliu"
+          ADMIN_REDIS_URL: "redis://127.0.0.1:16383"
+          REVOCATION_REDIS_URL: "redis://jl_revoke:disposable-ci@127.0.0.1:16382"
+          TEST_MAILPIT: "127.0.0.1:1025"
+          TEST_MAILPIT_HTTP: "http://127.0.0.1:8025"
+        run: go test -race -p 1 -count=1 ./internal/mailer ./internal/ops
       - run: |
           python -m pip install -r ai/requirements.lock
           python -m pip check

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
 )

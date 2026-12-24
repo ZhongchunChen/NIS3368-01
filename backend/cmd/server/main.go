@@ -4,18 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"go.uber.org/zap"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/recommendation"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
@@ -34,6 +35,15 @@ func run() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
+	if cfg.AppEnv == "production" {
+		if os.Getenv("APP_PUBLIC_ORIGIN") == "" {
+			return errors.New("APP_PUBLIC_ORIGIN required in production")
+		}
+		dsn, err := mysql.ParseDSN(cfg.MySQL.DSN)
+		if err != nil || dsn.TLSConfig != "true" || !cfg.Redis.TLS {
+			return errors.New("production requires verified MySQL and Redis TLS")
+		}
+	}
 	registry := recommendation.Registered()
 	for _, id := range cfg.V2Disciplines {
 		if _, ok := registry[id]; !ok {

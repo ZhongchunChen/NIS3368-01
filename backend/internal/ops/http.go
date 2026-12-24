@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"context"
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
@@ -136,7 +137,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return audit(tx, v.Name, in.Target, path+"."+in.Action, in.Reason, id, "ok", before, after)
 	})
 	if err != nil {
-		audit(db, v.Name, "", path, "", id, "failed", "", "")
+		audit(db, v.Name, in.Target, path, "", id, "failed", "", "")
 		if errors.Is(err, denied) {
 			fail(w, 403)
 		} else if errors.Is(err, mailer.ErrLimit) {
@@ -147,7 +148,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "status" {
-		if s.Revocations.Set(r.Context(), repository.RevocationKey(in.Target), "1", 6*time.Minute).Err() != nil {
+		if s.Revocations.Set(context.WithoutCancel(r.Context()), repository.RevocationKey(in.Target), "1", 6*time.Minute).Err() != nil {
 			out["warning"] = "数据库已更新。缓存最迟于 5 分钟 TTL 过期，可手动触发再次同步。"
 			audit(db, v.Name, in.Target, "cache_sync", "", id, "failed", "", "")
 		}

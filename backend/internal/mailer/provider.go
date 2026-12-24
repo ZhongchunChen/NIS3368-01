@@ -95,6 +95,12 @@ func (s SMTP) Send(ctx context.Context, m Message) string {
 		return smtpFailure(err, false)
 	}
 	if err = c.Rcpt(m.To); err != nil {
+		// Only an explicit bad destination mailbox status should suppress a
+		// recipient. Sender policy and other 550 responses may be unrelated.
+		var rejection *textproto.Error
+		if errors.As(err, &rejection) && rejection.Code/100 == 5 && strings.HasPrefix(rejection.Msg, "5.1.1 ") {
+			return "hard_bounce"
+		}
 		return smtpFailure(err, false)
 	}
 	body, err := c.Data()

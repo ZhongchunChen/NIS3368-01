@@ -48,8 +48,14 @@
 | `GET /api/v1/users/me` | Bearer | 查询当前登录用户资料 |
 | `GET /api/v1/users/me/quota` | Bearer | 查询当前用户今日 AI 配额详情 |
 | `DELETE /api/v1/users/me` | SameOrigin + Bearer | 事务内软删除并改写邮箱释放唯一索引，同时吊销令牌 |
-| `GET /api/v1/users/:public_id` | Bearer（本人或管理员） | 对象级权限保护的用户资料查询 |
-| `POST /api/v1/admin/users/:public_id/status` | SameOrigin + 管理员（`role=9`） | 冻结/解冻账号并递增 `token_version` |
+| `POST /api/v1/users/me/email-verification` | SameOrigin + Bearer | 发送到当前账号的邮箱，请求体为 `{}` |
+| `POST /api/v1/auth/email-verification/confirm` | SameOrigin + 限流 | 提交 `{token}`，验证后按精确域名判断校园认证 |
+| `POST /api/v1/auth/password-reset/request` | SameOrigin + 限流 | 提交 `{email}`，统一返回受理 |
+| `POST /api/v1/auth/password-reset/confirm` | SameOrigin + 限流 | 提交 `{token,newPassword}`，重置后重新登录 |
+| `POST /api/v1/feedback` | SameOrigin + Bearer | 提交 `{category,subject,body,appointment_id?}`，返回工单 ID |
+| `GET /api/v1/feedback`、`GET /api/v1/feedback/:id` | Bearer | 本人最近 50 单及公开会话 |
+
+旧跨账号查询和管理接口已移除。首次部署及旧库升级请先阅读[邮件与独立管理站手册](docs/mail-admin.md)。
 
 ### 内部 AI 服务接口（仅容器内网，`X-Internal-Token` 鉴权）
 | 方法与路径 | 说明 |

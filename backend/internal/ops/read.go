@@ -55,7 +55,7 @@ func (s *Server) read(db *gorm.DB, v session, path string, r *http.Request) (any
 		return rows(db, "SELECT id,advisor_appointment_id,subject,category,status,updated_at FROM feedback_tickets WHERE correction=1 ORDER BY updated_at DESC,id LIMIT 50 OFFSET ?", offset)
 	case "tickets":
 		if p.Get("review") == "1" {
-			return rows(db, "SELECT id,body,created_at FROM inbound_receipts WHERE disposition='review' ORDER BY id DESC LIMIT 50 OFFSET ?", offset)
+			return rows(db, "SELECT id,kind,body,created_at FROM inbound_receipts WHERE disposition='review' ORDER BY id DESC LIMIT 50 OFFSET ?", offset)
 		}
 		scope := "(assignee IS NULL OR assignee=? OR ?='owner')"
 		if id := p.Get("id"); id != "" {
