@@ -1,5 +1,6 @@
 -- Run as a migration identity after schema.sql, on the same MySQL 8 instance.
 USE jiaoliu;
+SET NAMES utf8mb4;
 SET @ddl = IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
  AND table_name='users' AND column_name='email_verified_at'), 'SELECT 1',
  'ALTER TABLE users ADD email_verified_at DATETIME NULL');
@@ -11,11 +12,14 @@ UPDATE users SET role=1,token_version=token_version+1 WHERE role=9;
 CREATE TABLE IF NOT EXISTS campus_domains (
  domain VARCHAR(253) CHARACTER SET ascii PRIMARY KEY, school VARCHAR(160) NOT NULL
 );
+-- https://net.sjtu.edu.cn/wlfw/dzyj.htm
+INSERT INTO campus_domains(domain,school) VALUES ('sjtu.edu.cn','上海交通大学')
+ON DUPLICATE KEY UPDATE school=school;
 CREATE TABLE IF NOT EXISTS mail_budget (
  day_key DATE PRIMARY KEY, used INT UNSIGNED NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS account_action_tokens (
- token_digest CHAR(64) CHARACTER SET ascii PRIMARY KEY, purpose ENUM('verify_email','password_reset') NOT NULL,
+ token_digest CHAR(64) CHARACTER SET ascii PRIMARY KEY, purpose ENUM('verify_email','password_reset','change_email') NOT NULL,
  user_id BIGINT UNSIGNED NOT NULL, email_snapshot VARCHAR(128) NOT NULL,
  expires_at DATETIME NOT NULL, consumed_at DATETIME, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  INDEX(user_id,purpose,created_at), INDEX(expires_at), FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -38,7 +42,7 @@ CREATE TABLE IF NOT EXISTS feedback_messages (
 CREATE TABLE IF NOT EXISTS mail_outbox (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, business_key CHAR(64) CHARACTER SET ascii NOT NULL UNIQUE,
  user_id BIGINT UNSIGNED NOT NULL, ticket_id CHAR(32) CHARACTER SET ascii,
- template_type ENUM('verify_email','password_reset','reply') NOT NULL,
+ template_type ENUM('verify_email','password_reset','reply','change_email') NOT NULL,
  recipient_hash CHAR(64) CHARACTER SET ascii NOT NULL, masked VARCHAR(160) NOT NULL,
  payload_ciphertext MEDIUMBLOB, key_version VARCHAR(32) NOT NULL,
  status ENUM('pending','sending','sent','failed','unknown','cancelled','suppressed','bounced','complaint') NOT NULL DEFAULT 'pending',
@@ -87,4 +91,12 @@ CREATE TABLE IF NOT EXISTS jiaoliu.email_changes (
  changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  INDEX(user_id,changed_at),
  FOREIGN KEY(user_id) REFERENCES jiaoliu.users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS jiaoliu.pending_registrations (
+ email VARCHAR(128) PRIMARY KEY,
+ token_digest CHAR(64) CHARACTER SET ascii NOT NULL UNIQUE,
+ password_hash VARCHAR(128) NOT NULL, nickname VARCHAR(64) NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, expires_at DATETIME NOT NULL,
+ INDEX(expires_at)
 );

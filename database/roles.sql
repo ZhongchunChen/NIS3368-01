@@ -55,3 +55,6 @@ GRANT SELECT ON jiaoliu.publications TO 'jl_admin';
 GRANT SELECT ON jiaoliu.faculty_admission_notices TO 'jl_admin';
 GRANT SELECT ON jiaoliu.faculty_venue_counts TO 'jl_admin';
 GRANT SELECT, INSERT ON jiaoliu.email_changes TO 'jl_api';
+
+GRANT SELECT,INSERT,UPDATE,DELETE ON jiaoliu.pending_registrations TO 'jl_api';
+GRANT SELECT(email,token_digest,expires_at),DELETE ON jiaoliu.pending_registrations TO 'jl_mail';
