@@ -175,3 +175,52 @@ func (r *UserRepository) SoftDeleteAndRewriteEmail(ctx context.Context, publicID
 	}
 	return newVersion, nil
 }
+
+var ErrEmailChangeLimit = errors.New("email change limit reached")
+
+func (r *UserRepository) SetNickname(ctx context.Context, id string, version uint32, nickname string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var user model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id=? AND status=1 AND token_version=?", id, version).Take(&user).Error; err != nil {
+			return err
+		}
+		return tx.Model(&user).Update("nickname", nickname).Error
+	})
+}
+
+func (r *UserRepository) ChangeEmail(ctx context.Context, id string, version uint32, email string) (CachedUserAuthState, error) {
+	var state CachedUserAuthState
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var u model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id=? AND status=1 AND token_version=?", id, version).Take(&u).Error; err != nil {
+			return err
+		}
+		var count int
+		if err := tx.Raw("SELECT COUNT(*) FROM email_changes WHERE user_id=? AND changed_at>NOW()-INTERVAL 30 DAY", u.ID).Row().Scan(&count); err != nil {
+			return err
+		}
+		if count >= 3 {
+			return ErrEmailChangeLimit
+		}
+		err := tx.Model(&u).Updates(map[string]any{
+			"email":             email,
+			"email_verified_at": nil,
+			"is_edu_verified":   false,
+			"ai_quota_tier":     model.AIQuotaTierBasic,
+			"token_version":     version + 1,
+		}).Error
+		var duplicate *mysqldriver.MySQLError
+		if errors.As(err, &duplicate) && duplicate.Number == mysqlErrDuplicateEntry {
+			return ErrDuplicateEmail
+		}
+		if err != nil {
+			return err
+		}
+		if err := mailer.Cancel(tx, u.ID, ""); err != nil {
+			return err
+		}
+		state = CachedUserAuthState{Status: u.Status, Role: u.Role, TokenVersion: version + 1}
+		return tx.Exec("INSERT INTO email_changes(user_id) VALUES(?)", u.ID).Error
+	})
+	return state, err
+}

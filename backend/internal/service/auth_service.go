@@ -549,3 +549,55 @@ func (s *AuthService) ConfirmAction(ctx context.Context, token, password, purpos
 	}
 	return nil
 }
+
+type profileStore interface {
+	SetNickname(context.Context, string, uint32, string) error
+	ChangeEmail(context.Context, string, uint32, string) (repository.CachedUserAuthState, error)
+}
+
+func (s *AuthService) SetNickname(ctx context.Context, caller AuthenticatedUser, nickname string) error {
+	store, ok := s.users.(profileStore)
+	if !ok {
+		return ErrInvalidParameter
+	}
+	return store.SetNickname(ctx, caller.PublicID, caller.TokenVersion, model.CleanText(nickname, 64))
+}
+
+func (s *AuthService) ChangeEmail(ctx context.Context, caller AuthenticatedUser, raw, password string) error {
+	store, ok := s.users.(profileStore)
+	if !ok {
+		return ErrInvalidParameter
+	}
+	email, err := normalizeAndValidateEmail(raw)
+	if err != nil {
+		return err
+	}
+	u, err := s.users.GetActiveUserByPublicID(ctx, caller.PublicID)
+	if err != nil {
+		return err
+	}
+	if u.TokenVersion != caller.TokenVersion {
+		return ErrTokenRevoked
+	}
+	if len(password) > maxPasswordBytes || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+		return ErrInvalidCredentials
+	}
+	if strings.EqualFold(email, u.Email) {
+		return ErrInvalidParameter
+	}
+	state, err := store.ChangeEmail(ctx, caller.PublicID, caller.TokenVersion, email)
+	if errors.Is(err, repository.ErrDuplicateEmail) {
+		return ErrEmailAlreadyExists
+	}
+	if err != nil {
+		return err
+	}
+	if s.state != nil {
+		ctx = context.WithoutCancel(ctx)
+		if err := s.state.SetUserAuthState(ctx, caller.PublicID, state, userAuthStateCacheTTL); err != nil {
+			_ = s.state.DeleteUserAuthState(ctx, caller.PublicID)
+			s.log.Error("email change committed; revocation cache unavailable")
+		}
+	}
+	return nil
+}

@@ -125,6 +125,8 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 
 			usersGroup := apiV1.Group("/users", requireAuth)
 			usersGroup.POST("/me/email-verification", sameOrigin, authRateLimit, deps.AuthHandler.Resend)
+			usersGroup.POST("/me/email", sameOrigin, authRateLimit, deps.AuthHandler.ChangeEmail)
+			usersGroup.POST("/me/nickname", sameOrigin, authRateLimit, deps.AuthHandler.Nickname)
 			if f := deps.Feedback; f != nil {
 				feedback := apiV1.Group("/feedback", requireAuth)
 				feedback.POST("", sameOrigin, middleware.RateLimit(deps.RateLimiter, "feedback", 5, time.Hour), f.Create)

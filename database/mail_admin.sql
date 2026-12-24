@@ -79,3 +79,12 @@ CREATE TABLE IF NOT EXISTS jl_management.admin_audit (
  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  INDEX(actor,created_at),INDEX(target,created_at),INDEX(request_id),INDEX(created_at)
 );
+
+-- Successful changes only. No old addresses retained.
+CREATE TABLE IF NOT EXISTS jiaoliu.email_changes (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ user_id BIGINT UNSIGNED NOT NULL,
+ changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ INDEX(user_id,changed_at),
+ FOREIGN KEY(user_id) REFERENCES jiaoliu.users(id) ON DELETE CASCADE
+);

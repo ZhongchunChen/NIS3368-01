@@ -89,7 +89,7 @@ jobs:
           REVOCATION_REDIS_URL: "redis://jl_revoke:disposable-ci@127.0.0.1:16382"
           TEST_MAILPIT: "127.0.0.1:1025"
           TEST_MAILPIT_HTTP: "http://127.0.0.1:8025"
-        run: go test -race -p 1 -count=1 ./internal/mailer ./internal/ops
+        run: go test -race -p 1 -count=1 ./internal/mailer ./internal/ops ./internal/service
       - run: |
           python -m pip install -r ai/requirements.lock
           python -m pip check

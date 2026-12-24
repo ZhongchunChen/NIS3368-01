@@ -82,6 +82,29 @@ func (s *stubUserStore) SoftDeleteAndRewriteEmail(ctx context.Context, publicID 
 	return 0, repository.ErrNotFound
 }
 
+func (s *stubUserStore) SetNickname(_ context.Context, id string, version uint32, nickname string) error {
+	for _, u := range s.users {
+		if u.PublicID == id && u.TokenVersion == version {
+			u.Nickname = nickname
+			return nil
+		}
+	}
+	return gorm.ErrRecordNotFound
+}
+
+func (s *stubUserStore) ChangeEmail(_ context.Context, id string, version uint32, email string) (repository.CachedUserAuthState, error) {
+	for old, u := range s.users {
+		if u.PublicID == id && u.TokenVersion == version {
+			delete(s.users, old)
+			u.Email = email
+			u.TokenVersion++
+			s.users[email] = u
+			return repository.CachedUserAuthState{Status: u.Status, Role: u.Role, TokenVersion: u.TokenVersion}, nil
+		}
+	}
+	return repository.CachedUserAuthState{}, gorm.ErrRecordNotFound
+}
+
 type stubAuthStateStore struct {
 	blacklist map[string]bool
 	userState map[string]repository.CachedUserAuthState
@@ -132,6 +155,8 @@ func TestAuthHandler_RegisterLoginLogoutAndRBAC(t *testing.T) {
 	r.POST("/api/v1/auth/logout", requireAuth, authH.Logout)
 	r.POST("/api/v1/auth/change-password", requireAuth, authH.ChangePassword)
 	r.GET("/api/v1/users/me", requireAuth, authH.Me)
+	r.POST("/api/v1/users/me/nickname", requireAuth, authH.Nickname)
+	r.POST("/api/v1/users/me/email", requireAuth, authH.ChangeEmail)
 	r.DELETE("/api/v1/users/me", requireAuth, authH.DeleteMe)
 
 	doReq := func(method, path, body, token string) *httptest.ResponseRecorder {
@@ -188,12 +213,42 @@ func TestAuthHandler_RegisterLoginLogoutAndRBAC(t *testing.T) {
 		t.Errorf("vertical escalation status = %d, want 404", got)
 	}
 
+	for _, tc := range []struct {
+		path, body string
+		status     int
+	}{
+		{"nickname", `{"nickname":"a\nb"}`, 400},
+		{"nickname", `{"nickname":"` + strings.Repeat("甲", 65) + `"}`, 400},
+		{"nickname", `{"nickname":"甲","role":9}`, 400},
+		{"nickname", `{"nickname":"甲"}`, 200},
+		{"email", `{"email":"b@example.test","currentPassword":"wrong"}`, 403},
+		{"email", `{"email":"A@example.test","currentPassword":"StrongPassword1!"}`, 400},
+	} {
+		rec := doReq(http.MethodPost, "/api/v1/users/me/"+tc.path, tc.body, authA.Data.AccessToken)
+		if rec.Code != tc.status {
+			t.Fatalf("%s status = %d, want %d", tc.path, rec.Code, tc.status)
+		}
+	}
+	if store.users["a@example.test"].Nickname != "甲" {
+		t.Fatal("nickname did not persist")
+	}
 	// Logout invalidates token A immediately
 	if got := doReq(http.MethodPost, "/api/v1/auth/logout", "", authA.Data.AccessToken).Code; got != http.StatusOK {
 		t.Fatalf("logout status = %d, want 200", got)
 	}
 	if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusUnauthorized {
 		t.Errorf("post-logout /users/me status = %d, want 401", got)
+	}
+
+	login := doReq(http.MethodPost, "/api/v1/auth/login", `{"email":"a@example.test","password":"StrongPassword1!"}`, "")
+	if err := json.Unmarshal(login.Body.Bytes(), &authA); err != nil {
+		t.Fatal(err)
+	}
+	if got := doReq(http.MethodPost, "/api/v1/users/me/email", `{"email":"next@example.test","currentPassword":"StrongPassword1!"}`, authA.Data.AccessToken).Code; got != http.StatusOK {
+		t.Fatalf("change email status = %d", got)
+	}
+	if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusUnauthorized {
+		t.Fatal("old token still accepted after email change")
 	}
 
 	// Change password invalidates token B immediately

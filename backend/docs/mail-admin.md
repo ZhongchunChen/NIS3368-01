@@ -28,6 +28,14 @@ SET DEFAULT ROLE jl_admin TO 'admin_svc'@'%';
 
 `campus_domains(domain,school)` 初始为空。运维审核后按小写完整域名逐行登记，每个子域名单独批准。验证事务将合格用户升至等级 2，沿用当日计数。普通邮箱验证保留基础额度。配额页和 v2 用量以主站当前用户资料为准，管理站只展示配额等级。
 
+### 账户编辑与邮箱换绑
+
+已有库升级时，依次重跑上面的 mail_admin.sql 和 roles.sql，新增 email_changes 表和昵称更新权限。主站下列接口均要求登录、同源 JSON 请求，并复用账户限流。
+
+- POST `/api/v1/users/me/nickname` 接收 `{"nickname":"新昵称"}`，最多 64 字符，传空字符串可清除昵称。成功返回更新后的用户资料。
+- POST `/api/v1/users/me/email` 接收 `{"email":"new@example.org","currentPassword":"当前密码"}`。每个账号滚动 30 天最多成功换绑 3 次，失败不会计数。成功后旧邮箱的验证和重置链接失效，取消尚未完成的旧地址邮件，所有会话需重新登录。新邮箱未验证，教育认证清除，配额恢复基础等级，保留当日已用次数。用新邮箱登录后，在账户信息页请求验证邮件。
+- 用户通过页脚进入 `#feedback`，导师信息勘误会携带任职编号。
+
 ## 2. 本机双站与 Mailpit
 
 下列配置用于隔离开发环境。分别运行 `openssl rand -base64 32` 生成发件箱密钥和独立 TOTP 密钥。Redis 密码可用 `openssl rand -hex 32` 生成。替换全部占位值，私有环境文件权限设为 0600。

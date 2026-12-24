@@ -8,6 +8,8 @@ import (
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -106,4 +108,53 @@ func (f *Feedback) Read(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"items": rows})
+}
+
+func (h *AuthHandler) Nickname(c *gin.Context) {
+	var req struct{ Nickname *string }
+	if !middleware.DecodeStrictJSON(c, h.maxJSONBodyBytes, &req) {
+		return
+	}
+	if req.Nickname == nil {
+		response.BadRequest(c, response.CodeInvalidField, "请填写昵称。")
+		return
+	}
+	nickname, ok := ValidateText(c, *req.Nickname, "nickname", 64, true)
+	if !ok {
+		return
+	}
+	u, _ := middleware.GetAuthUser(c)
+	if err := h.auth.SetNickname(c.Request.Context(), u, nickname); errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Unauthorized(c, "登录已失效。")
+		return
+	} else if err != nil {
+		handleAuthError(c, err)
+		return
+	}
+	h.Me(c)
+}
+
+func (h *AuthHandler) ChangeEmail(c *gin.Context) {
+	var req struct{ Email, CurrentPassword string }
+	if !middleware.DecodeStrictJSON(c, h.maxJSONBodyBytes, &req) {
+		return
+	}
+	u, _ := middleware.GetAuthUser(c)
+	err := h.auth.ChangeEmail(c.Request.Context(), u, req.Email, req.CurrentPassword)
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, repository.ErrNotFound):
+		response.Unauthorized(c, "登录已失效。")
+	case errors.Is(err, repository.ErrEmailChangeLimit):
+		response.TooManyRequests(c, "30 天内最多换绑 3 次。")
+	case errors.Is(err, service.ErrInvalidCredentials):
+		response.Forbidden(c, response.CodeForbidden, "当前密码不正确。")
+	case errors.Is(err, service.ErrInvalidParameter):
+		response.BadRequest(c, response.CodeInvalidField, "新邮箱不能与当前邮箱相同。")
+	case errors.Is(err, service.ErrInvalidEmail):
+		response.BadRequest(c, response.CodeInvalidField, "请填写有效的新邮箱。")
+	case errors.Is(err, service.ErrEmailAlreadyExists):
+		response.Conflict(c, "该邮箱已被使用。")
+	default:
+		actionResponse(c, err)
+	}
 }
