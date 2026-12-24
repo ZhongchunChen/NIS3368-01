@@ -230,7 +230,8 @@ JL_TEST_URL="http://127.0.0.1:29863" JL_LOCAL_MODEL=1 node frontend/v2-quota.cjs
 # Headless browser E2E (merged two-tab nav, reorder without re-charging, grouping, sequential drafts, 390px/1280px layout):
 JL_TEST_URL="http://127.0.0.1:29863" JL_LOCAL_MODEL=1 CHROME_BIN=/path/to/chrome node frontend/v2-smoke.cjs
 ```
-Security review records, residual production risks (TLS termination, trusted proxy CIDR narrowing, log retention, and external provider terms), and incident response steps are maintained in `docs/security_review.md`.
+
+Before rollout, review TLS termination, trusted proxy ranges, log retention and external provider terms. See the [deployment guide](../../deploy/README.md).
 
 ### 4.4 Offline recommendation review
 
@@ -246,7 +247,7 @@ GOMAXPROCS=2 GIN_MODE=release JL_LOAD_DURATION=15m JL_TEST_REDIS_SOCKET="$REDIS_
   nice -n 10 go test -timeout=18m -count=1 -v ./internal/handler -run '^TestCatalogLoad$'
 ```
 
-The test uses the actual Go handlers and Redis session writes, an in-memory catalog, and local keyword recall. It bypasses MySQL, HTTP transport, authentication middleware, Nginx, the embedding service and the LLM. Do not use these measurements as production latency guarantees. For a deployed test, compare wall time with the [stage measurements](../../docs/security_review.md) and include quota, provider errors and anonymized resource usage in the report.
+The test uses the actual Go handlers and Redis session writes, an in-memory catalog, and local keyword recall. It bypasses MySQL, HTTP transport, authentication middleware, Nginx, the embedding service and the LLM. Do not use these measurements as production latency guarantees. For a deployed test, record end-to-end latency and timings for each stage and include quota, provider errors and anonymized resource usage in the report.
 
 Local runs on 2026-12-22 used Go 1.27.5, Redis 8.0.6 and GOMAXPROCS=2. Both completed without failed requests.
 
