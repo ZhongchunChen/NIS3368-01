@@ -6,7 +6,7 @@
 
 先备份 `jiaoliu` 和已有的 `jl_management`。两个库须位于同一 MySQL 实例，以便封禁与审计原子提交。先核对 `SELECT public_id FROM jiaoliu.users WHERE role=9`，为需要管理权限的人员另行开通账号。迁移会将旧管理角色降为学生并递增令牌版本。新主站同时拒绝旧角色 JWT。
 
-全栈 Compose 和 mock 的新卷已挂载建表脚本。已有卷或手工安装在 `schema.sql` 之后执行以下步骤。命令从仓库根目录运行，`migration` 是本机配置的迁移登录名。
+本地全栈和宿主机开发环境的新卷已挂载建表脚本。已有卷或手工安装在 `schema.sql` 之后执行以下步骤。命令从仓库根目录运行，`migration` 是本机配置的迁移登录名。
 
 ```sh
 mysql --login-path=migration < database/mail_admin.sql
@@ -40,39 +40,41 @@ SET DEFAULT ROLE jl_admin TO 'admin_svc'@'%';
 
 下列配置用于隔离开发环境。分别运行 `openssl rand -base64 32` 生成发件箱密钥和独立 TOTP 密钥。Redis 密码可用 `openssl rand -hex 32` 生成。替换全部占位值，私有环境文件权限设为 0600。
 
-- 主站 `.env` 按根目录样例设置，指定 `APP_PUBLIC_ORIGIN=http://localhost:8080`、`APP_HEALTH_HOST=localhost:8080`、`APP_EDGE_HOSTS=localhost`、`APP_MYSQL_USER=app_svc` 及对应密码。设置 `REVOCATION_PASSWORD`、`MAIL_KEYS=v1:<发件箱密钥>`、`MAIL_DAILY_LIMIT=500`。本机应用 Redis 使用 DB 0。没有配置 MAIL_KEYS 的开发主站仍接受注册，但不会发验证邮件。
-- `.env.mail` 设置 `LOCAL_ONLY=true`、`MAIL_LIVE=false` 和 `MAIL_DSN=mail_svc:<密码>@tcp(mysql:3306)/jiaoliu`。Worker 从同一次 Compose 加载主站来源和发件箱密钥。默认只发给 Mailpit，宿主机直接运行可设 `MAILPIT_ADDR=127.0.0.1:1025`。
-- `.env.admin` 单独设置以下变量。不要把供应商凭据、主站 Redis 管理密码或 JWT 密钥交给管理站。
+- 主站 `.env` 按根目录 `.env.example` 设置，指定 `APP_PUBLIC_ORIGIN=http://localhost:8080`、`APP_HEALTH_HOST=localhost:8080`、`APP_EDGE_HOSTS=localhost`、`APP_MYSQL_USER=app_svc` 及对应密码。设置 `REVOCATION_PASSWORD`、`MAIL_KEYS=v1:<发件箱密钥>`、`MAIL_DAILY_LIMIT=500`。本机应用 Redis 使用 DB 0。没有配置 MAIL_KEYS 的开发主站仍接受注册，但不会发验证邮件。
+- 首次配置时用 `install -m 600 .env.mail.example .env.mail` 创建邮件配置，替换数据库密码。文件中设置 `LOCAL_ONLY=true`、`MAIL_LIVE=false` 和 `MAIL_DSN=mail_svc:<密码>@tcp(mysql:3306)/jiaoliu`。Worker 从同一次 Compose 加载主站来源和发件箱密钥，勿在 `.env.mail` 重复设置 `APP_PUBLIC_ORIGIN` 或 `MAIL_KEYS`，否则会覆盖主站配置。默认只发给 Mailpit，宿主机直接运行可设 `MAILPIT_ADDR=127.0.0.1:1025`。
+- 管理站单独读取仓库根目录的 `.env.admin`。首次配置且文件不存在时，运行 `install -m 600 .env.admin.example .env.admin`。填写已授权的 `admin_svc` 登录密码、独立的 `ADMIN_KEY` 和 `SESSION_PASSWORD`。将主站受限吊销密码填入 `REVOCATION_REDIS_URL`，将 `MAIL_KEYS`、`MAIL_DAILY_LIMIT` 与主站保持一致。不要把主站的 `.env` 整体传给管理站。保留已有 TOTP 密钥，避免导致管理员无法登录。
 
-```dotenv
-LOCAL_ONLY=true
-ADMIN_HOST=ops.localhost
-ADMIN_PUBLIC_ORIGIN=https://ops.localhost:8081
-ADMIN_DSN=admin_svc:<密码>@tcp(mysql:3306)/jiaoliu
-ADMIN_KEY=<独立 TOTP 密钥>
-SESSION_PASSWORD=<独立会话 Redis 密码>
-REVOCATION_REDIS_URL=redis://jl_revoke:<REVOCATION_PASSWORD>@redis:6379
-MAIL_KEYS=v1:<发件箱密钥>
-MAIL_DAILY_LIMIT=500
-```
-
-准备本地受信任的 `ops.localhost` 证书，保存为 `certs/admin/fullchain.pem` 和 `certs/admin/privkey.pem`。主站仍按原部署流程初始化数据库、导师数据及 AI。应用 Redis 启动时只在配置吊销密码后创建受限身份。更新凭据后需重建 Redis 容器。启动本机服务可用以下命令。
+准备本地受信任的 `ops.localhost` 证书，保存为 `certs/admin/fullchain.pem` 和 `certs/admin/privkey.pem`。主站仍按原部署流程初始化数据库、导师数据及 AI。应用 Redis 启动时只在配置吊销密码后创建受限身份。更新吊销密码后需用 `docker compose up -d redis` 重建主站 Redis 容器，再更新管理站。启动本机服务可用以下命令。
 
 ```sh
 docker compose --env-file .env --env-file .env.mail -f compose.yaml -f compose.mail.yaml --profile capture up -d --build
+docker compose --env-file .env -f compose.yaml up -d --wait mysql
+python3 scripts/check_admin_db.py --create
 docker compose --env-file .env.admin -f compose.admin.yaml -f compose.admin.local.yaml up -d --build
 ```
 
-访问 [主站](http://localhost:8080)、[管理站](https://ops.localhost:8081) 和 [Mailpit](http://127.0.0.1:8025)。本机覆盖文件只让管理 API 加入已创建的 `jiaoliu-net`。正式部署使用独立的 `compose.admin.yaml` 和可达的私网地址。
+本地新卷只初始化表。上面的脚本从 `.env.admin` 读取本地连接配置，缺少 `admin_svc` 时执行角色脚本并创建该账号。已有账号保持不变。省略 `--create` 可只检查管理表、账号和默认角色。使用系统 Docker 且需要提权时，脚本和 Compose 命令均加 `sudo`。
+
+如果已有 `admin_svc@%` 且登录报错 1045，确认要使用本地 `.env.admin` 中的密码后，执行以下命令。该操作会更改此 MySQL 服务账号的密码，保留角色及管理站用户数据。脚本通过主站网络检查新密码及管理表读取权限。成功后重建管理服务以加载当前配置。
+
+```sh
+python3 scripts/check_admin_db.py --sync-password &&
+docker compose --env-file .env.admin -f compose.admin.yaml -f compose.admin.local.yaml up -d --no-deps --force-recreate --wait admin
+```
+
+访问 [主站](http://localhost:8080)、[管理站](https://ops.localhost:8081) 和 [Mailpit](http://127.0.0.1:8025)。本机覆盖文件只让管理 API 加入已创建的 `jiaoliu-net`。正式部署叠加 `deploy/admin.yaml`，通过 `ADMIN_REDIS_URL` 连接独立的 TLS Redis，见[部署指南](../../deploy/README.md)。
 
 ## 3. 管理身份、会话与恢复
 
-通过受控终端从标准输入传入 12 至 72 字节密码。以下 Bash 示例使用已启动的管理容器。命令只输出一次 TOTP 种子和八枚单次恢复码，离线保管，避开日志采集和屏幕录制。
+通过受控终端从标准输入传入 12 至 72 字节密码。以下示例适用于 Bash 和 zsh，使用已启动的管理容器。命令只输出一次 TOTP 种子和八枚单次恢复码，离线保管，避开日志采集和屏幕录制。
 
 ```bash
-read -rs -p 'Admin password: ' password
-printf '%s\n' "$password" | docker compose --env-file .env.admin -f compose.admin.yaml exec -T admin /usr/local/bin/jiaoliu-backend create operator owner initial-setup
-unset password
+(
+  printf 'Admin password (12-72 bytes): ' >&2
+  IFS= read -rs admin_pass || exit 1
+  printf '\n' >&2
+  printf '%s\n' "$admin_pass" | docker compose --env-file .env.admin -f compose.admin.yaml -f compose.admin.local.yaml exec -T admin /usr/local/bin/jiaoliu-backend create operator owner initial-setup
+)
 ```
 
 | 角色 | 权限 |
