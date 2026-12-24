@@ -36,24 +36,29 @@
 | `POST /api/v1/matches` | 接收 `{direction, summary}`（严格字段白名单，正文上限 16 KiB），返回 `{items, mode}`（`ai-semantic` 或降级 `snapshot-keywords`） |
 | `POST /api/v1/drafts` | 接收 `{advisorId, experience, variant}`，返回 `{advisorId, subject, body, mode}`（`ai-template` 或降级 `verified-template`） |
 
-> 响应头包含 `X-Quota-Limit`、`X-Quota-Remaining`、`X-Quota-Reset`；未登录请求按客户端 IP 适用基础匿名每日配额，登录用户按个人 `publicId` 与 `ai_quota_tier` 独立计费，每日 `00:00 Asia/Shanghai` 自动重置。
+> 响应头包含 `X-Quota-Limit`、`X-Quota-Remaining`、`X-Quota-Reset`；未登录或邮箱未验证的请求按客户端 IP 共享访客每日配额，已验证邮箱的登录用户按个人 `publicId` 与 `ai_quota_tier` 独立计费，每日 `00:00 Asia/Shanghai` 自动重置。
 
 ### 账号、JWT 与 RBAC
 | 方法与路径 | 权限 | 说明 |
 | --- | --- | --- |
-| `POST /api/v1/auth/register` | SameOrigin + 限流 | 注册账号并返回 JWT |
-| `POST /api/v1/auth/login` | SameOrigin + 限流 | 校验邮箱与 bcrypt 密码，记录 `last_login_ip` / `last_login_at` |
+| `POST /api/v1/auth/register` | SameOrigin + 限流 | 校验 reCAPTCHA，发送注册确认邮件，仅返回 `{pending:true}` |
+| `POST /api/v1/auth/login` | SameOrigin + 限流 | 校验 reCAPTCHA、邮箱与 bcrypt 密码，记录 `last_login_ip` / `last_login_at` |
 | `POST /api/v1/auth/logout` | SameOrigin + Bearer | 将当前 JWT `jti` 写入 Redis 黑名单（TTL 对齐令牌剩余有效期） |
 | `POST /api/v1/auth/change-password` | SameOrigin + Bearer | 修改密码并递增 `token_version`，旧令牌立即全端失效 |
 | `GET /api/v1/users/me` | Bearer | 查询当前登录用户资料 |
-| `GET /api/v1/users/me/quota` | Bearer | 查询当前用户今日 AI 配额详情 |
+| `GET /api/v1/users/me/quota` | 已验证邮箱 + Bearer | 查询当前用户今日 AI 配额详情 |
 | `DELETE /api/v1/users/me` | SameOrigin + Bearer | 事务内软删除并改写邮箱释放唯一索引，同时吊销令牌 |
-| `POST /api/v1/users/me/email-verification` | SameOrigin + Bearer | 发送到当前账号的邮箱，请求体为 `{}` |
+| `GET /api/v1/auth/recaptcha` | 公开 | 返回 `{siteKey}` |
+| `POST /api/v1/auth/register/confirm` | SameOrigin + 限流 | 提交 `{token}` 创建已验证账户，随后手动登录 |
 | `POST /api/v1/auth/email-verification/confirm` | SameOrigin + 限流 | 提交 `{token}`，验证后按精确域名判断校园认证 |
-| `POST /api/v1/auth/password-reset/request` | SameOrigin + 限流 | 提交 `{email}`，统一返回受理 |
+| `POST /api/v1/users/me/email` | SameOrigin + Bearer | 提交 `{email,currentPassword}`，向新邮箱发送换绑确认邮件 |
+| `POST /api/v1/auth/email-change/confirm` | SameOrigin + 原会话 Bearer + 限流 | 提交 `{token}`，换绑并重算学校和配额等级，保留登录 |
+| `POST /api/v1/auth/password-reset/request` | SameOrigin + 限流 | 提交 `{email,captcha}`，通过 reCAPTCHA 后统一返回受理 |
 | `POST /api/v1/auth/password-reset/confirm` | SameOrigin + 限流 | 提交 `{token,newPassword}`，重置后重新登录 |
-| `POST /api/v1/feedback` | SameOrigin + Bearer | 提交 `{category,subject,body,appointment_id?}`，返回工单 ID |
-| `GET /api/v1/feedback`、`GET /api/v1/feedback/:id` | Bearer | 本人最近 50 单及公开会话 |
+| `POST /api/v1/auth/session-reset/request` | SameOrigin + Bearer + 限流 | 向当前账户邮箱发送重置链接，提交 `{}` |
+| `POST /api/v1/auth/session-reset/confirm` | SameOrigin + 原会话 Bearer + 限流 | 提交 `{token,newPassword}`，重置并吊销旧会话 |
+| `POST /api/v1/feedback` | SameOrigin + Bearer + 已验证邮箱 | 提交 `{category,subject,body,appointment_id?}`，返回工单 ID |
+| `GET /api/v1/feedback`、`GET /api/v1/feedback/:id` | Bearer + 已验证邮箱 | 本人最近 50 单及公开会话 |
 
 旧跨账号查询和管理接口已移除。首次部署及旧库升级请先阅读[邮件与独立管理站手册](docs/mail-admin.md)。
 

@@ -26,21 +26,41 @@ SET DEFAULT ROLE jl_mail TO 'mail_svc'@'%';
 SET DEFAULT ROLE jl_admin TO 'admin_svc'@'%';
 ```
 
-`campus_domains(domain,school)` 初始为空。运维审核后按小写完整域名逐行登记，每个子域名单独批准。验证事务将合格用户升至等级 2，沿用当日计数。普通邮箱验证保留基础额度。配额页和 v2 用量以主站当前用户资料为准，管理站只展示配额等级。
+### 邮箱验证与校园认证
+
+新库在 `campus_domains(domain,school)` 预置 [上海交通大学](https://net.sjtu.edu.cn/wlfw/dzyj.htm) 的 `sjtu.edu.cn`。按完整的小写域名匹配，每个子域名单独登记。已有库在更新服务前执行一次下列命令。脚本扩展两张表的邮件类型，保留已有域名映射，并根据当前映射和验证时间重新计算未删除账户的校园认证及配额等级。
+
+```sh
+sudo docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < database/email_verification.sql
+sudo docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < database/roles.sql
+```
+
+在主站 `.env` 中填入 [Google reCAPTCHA v2 复选框](https://www.google.com/recaptcha/admin/create) 的 `RECAPTCHA_SITE_KEY` 和 `RECAPTCHA_SECRET_KEY`。本机测试添加域名 `localhost`，使用 http://localhost:8080 访问。浏览器仅在打开账号表单时加载验证码，后端通过 www.recaptcha.net 校验令牌和访问主机名。密钥缺失或验证服务不可达时，注册、登录和找回密码不可用。更改密钥后重新创建 backend 容器。
+
+注册申请写入 `pending_registrations`，仅存 bcrypt 密码哈希、令牌摘要、邮箱、昵称及时间。注册邮件与申请在同一事务入队，使用保留的 user_id 0。30 分钟内确认才在 users 中创建已验证账户，同时删除申请。重新提交申请会替换旧链接，每地址间隔 60 秒，每天最多 5 封。邮件进程清除过期申请。注册申请和确认均不签发 JWT，用户随后自行登录。旧版未验证账户凭正确密码登录时触发原地址验证，确认前不签发新令牌。
+
+昵称修改、个人配额查询及反馈工单要求已验证。普通邮箱验证后启用个人基础额度，匹配学校后获得等级 2。邮件验证仅证明确认时可以访问该邮箱。Mailpit 会捕获任何地址的邮件，仅用于隔离测试。
+
+### 密码与登录会话
+
+注册、修改和重置密码时，密码需为 8–30 个 Unicode 字符，数字、字母、特殊符号至少包含两类。旧密码仍可登录。超过 bcrypt 72 字节上限的密码先做 SHA-256 和 Base64 编码，再使用 bcrypt 存储并标注格式。
+
+- 忘记密码时提交注册邮箱和 reCAPTCHA 响应，收到邮件后可在未登录状态下重置。
+- 从账户页重置密码时，系统向当前邮箱发信。重置链接和换绑链接均绑定申请时的账户及 JWT 会话。请保留发起申请的标签页，在同一浏览器中打开链接。重新登录后需要重新申请。升级前发出的旧换绑链接也需重新申请。
+- 两类密码重置链接均为 15 分钟有效，重新申请会替换前一封。成功后所有旧登录会话失效。
 
 ### 账户编辑与邮箱换绑
 
-已有库升级时，依次重跑上面的 mail_admin.sql 和 roles.sql，新增 email_changes 表和昵称更新权限。主站下列接口均要求登录、同源 JSON 请求，并复用账户限流。
-
 - POST `/api/v1/users/me/nickname` 接收 `{"nickname":"新昵称"}`，最多 64 字符，传空字符串可清除昵称。成功返回更新后的用户资料。
-- POST `/api/v1/users/me/email` 接收 `{"email":"new@example.org","currentPassword":"当前密码"}`。每个账号滚动 30 天最多成功换绑 3 次，失败不会计数。成功后旧邮箱的验证和重置链接失效，取消尚未完成的旧地址邮件，所有会话需重新登录。新邮箱未验证，教育认证清除，配额恢复基础等级，保留当日已用次数。用新邮箱登录后，在账户信息页请求验证邮件。
+- POST `/api/v1/users/me/email` 接收 `{"email":"new@example.org","currentPassword":"当前密码"}`。校验当前密码后仅向新邮箱发送确认链接。确认前原邮箱和权限不变。
+- POST `/api/v1/auth/email-change/confirm` 接收 `{"token":"邮件中的一次性令牌"}`。链接 30 分钟内有效，重新申请或修改密码使旧换绑链接失效。确认后旧邮箱的验证和重置链接失效，待发旧邮件取消。新地址立即完成验证，按域名重新计算校园认证和额度等级，保留当日个人用量和已有登录。每次成功换绑后须等待 30 天才能再次换绑。申请、过期和失败均不计入冷却。
 - 用户通过页脚进入 `#feedback`，导师信息勘误会携带任职编号。
 
 ## 2. 本机双站与 Mailpit
 
 下列配置用于隔离开发环境。分别运行 `openssl rand -base64 32` 生成发件箱密钥和独立 TOTP 密钥。Redis 密码可用 `openssl rand -hex 32` 生成。替换全部占位值，私有环境文件权限设为 0600。
 
-- 主站 `.env` 按根目录 `.env.example` 设置，指定 `APP_PUBLIC_ORIGIN=http://localhost:8080`、`APP_HEALTH_HOST=localhost:8080`、`APP_EDGE_HOSTS=localhost`、`APP_MYSQL_USER=app_svc` 及对应密码。设置 `REVOCATION_PASSWORD`、`MAIL_KEYS=v1:<发件箱密钥>`、`MAIL_DAILY_LIMIT=500`。本机应用 Redis 使用 DB 0。没有配置 MAIL_KEYS 的开发主站仍接受注册，但不会发验证邮件。
+- 主站 `.env` 按根目录 `.env.example` 设置，指定 `APP_PUBLIC_ORIGIN=http://localhost:8080`、`APP_HEALTH_HOST=localhost:8080`、`APP_EDGE_HOSTS=localhost`、`APP_MYSQL_USER=app_svc` 及对应密码。设置 `REVOCATION_PASSWORD`、`MAIL_KEYS=v1:<发件箱密钥>`、`MAIL_DAILY_LIMIT=500`。本机应用 Redis 使用 DB 0。开发主站缺少 MAIL_KEYS 时无法注册。
 - 首次配置时用 `install -m 600 .env.mail.example .env.mail` 创建邮件配置，替换数据库密码。文件中设置 `LOCAL_ONLY=true`、`MAIL_LIVE=false` 和 `MAIL_DSN=mail_svc:<密码>@tcp(mysql:3306)/jiaoliu`。Worker 从同一次 Compose 加载主站来源和发件箱密钥，勿在 `.env.mail` 重复设置 `APP_PUBLIC_ORIGIN` 或 `MAIL_KEYS`，否则会覆盖主站配置。默认只发给 Mailpit，宿主机直接运行可设 `MAILPIT_ADDR=127.0.0.1:1025`。
 - 管理站单独读取仓库根目录的 `.env.admin`。首次配置且文件不存在时，运行 `install -m 600 .env.admin.example .env.admin`。填写已授权的 `admin_svc` 登录密码、独立的 `ADMIN_KEY` 和 `SESSION_PASSWORD`。将主站受限吊销密码填入 `REVOCATION_REDIS_URL`，将 `MAIL_KEYS`、`MAIL_DAILY_LIMIT` 与主站保持一致。不要把主站的 `.env` 整体传给管理站。保留已有 TOTP 密钥，避免导致管理员无法登录。
 
@@ -90,6 +110,50 @@ docker compose --env-file .env.admin -f compose.admin.yaml -f compose.admin.loca
 
 遗失设备时，运维核验真实身份后将开通命令中的 `create operator owner initial-setup` 改为 `recover operator owner 工单编号`。角色必须与当前账号一致。恢复会轮换密码、种子和恢复码，撤销旧会话并记审计。轮换 ADMIN_KEY 时备份旧密钥和管理库，在维护窗口为全部有效管理员逐人执行恢复。
 
+### 用子域名单独测试发信
+
+在 `.env.mail` 设置 `MAIL_NOTIFY=notify@mail.example.org` 和 `MAIL_SUPPORT=support@mail.example.org`，将 `example.org` 换成自己的域名。保留 `MAIL_LIVE=false`。验证邮件和重置邮件使用 notify，反馈回复及 Reply-To 使用 support。Mailpit 本地捕获无需 DNS。
+
+以 [Resend SMTP](https://resend.com/docs/send-with-smtp) 为例，在服务商添加整个发件域 `mail.example.org`。以下为根域 `example.org` 下的相对记录名，采用美国东部区域和默认退信子域。实际值以[域名控制台给出的记录](https://resend.com/docs/guides/dns/cloudflare)为准。
+
+| 类型 | 主机记录 | 值 |
+| --- | --- | --- |
+| MX | `send.mail` | `feedback-smtp.us-east-1.amazonses.com`，优先级 10 |
+| TXT | `send.mail` | `v=spf1 include:amazonses.com ~all` |
+| TXT | `resend._domainkey.mail` | 该域名专属的完整 DKIM 公钥记录 |
+| TXT | `_dmarc.mail` | 可选。测试期可用 `v=DMARC1; p=none`，已有更严格策略时保留原策略 |
+
+`send.mail` 的 MX 用于退信。要收取用户回复，另在 `mail` 上配置收件服务提供的 MX 并开通 support 邮箱或转发。无需将域名指向主站、Mailpit 或 Worker。外部设备打开验证和重置链接还需要可访问的 `APP_PUBLIC_ORIGIN`。
+
+在根目录执行以下命令。使用私有构建代理时在 `-f compose.mail.yaml` 之后追加 `-f compose.override.yaml`。先构建新镜像，再测试本机捕获。已有 Mailpit 时可跳过启动步骤。
+
+```sh
+mail_compose() {
+  sudo docker compose --env-file .env --env-file .env.mail \
+    -f compose.yaml -f compose.mail.yaml --profile capture "$@"
+}
+mail_compose build mail-worker
+mail_compose up -d --no-deps mailpit
+mail_compose run --rm --no-deps -e MAIL_TEST_TO=test@example.test mail-worker test-send
+```
+
+在 [Mailpit](http://127.0.0.1:8025) 查看邮件。要让常驻进程使用新发件人，执行 `mail_compose up -d --no-deps mail-worker`。
+
+域名验证通过后，确认 `SMTP_ADDR=smtp.resend.com:465`、`SMTP_USER=resend`、`MAIL_API_URL` 为空。将下方收件地址换成自己的真实邮箱，在 zsh 下输入仅有该域发信权限的 API Key。密钥通过标准输入传入一次性容器。
+
+```zsh
+(
+  sudo -v || exit 1
+  read -rs 'smtp_key?Resend API Key: ' || exit 1
+  echo
+  printf '%s\n' "$smtp_key" | mail_compose run --rm --no-deps -T \
+    -e MAIL_LIVE=true -e MAIL_TEST_TO=you@example.org --entrypoint sh mail-worker \
+    -c 'IFS= read -r SMTP_PASSWORD && export SMTP_PASSWORD && exec /usr/local/bin/jiaoliu-backend test-send'
+)
+```
+
+`test-send` 只提交一封固定内容的邮件，不读取数据库或消费队列。成功表示中继已受理，请在收件箱查看投递结果及 SPF、DKIM、DMARC 验证状态。
+
 ## 4. 生产边界与邮件适配
 
 - 两站设置 `APP_ENV=production`，关闭 `LOCAL_ONLY`。主站使用精确 HTTPS 来源，`APP_EDGE_HOSTS` 填域名，`APP_HEALTH_HOST` 与浏览器 Host 一致。管理站单独配置 `ADMIN_HOST`、`ADMIN_PUBLIC_ORIGIN` 和证书，限制在 VPN 或可信入口，保留原 Host。生产网关按实际代理地址配置可信代理。
@@ -106,7 +170,7 @@ docker compose --env-file .env.admin -f compose.admin.yaml -f compose.admin.loca
 
 ## 5. 验收、监控和回退
 
-- CI 的 [Backend integration](../../.github/workflows/backend.yml) 使用临时 MySQL、独立 Redis 和 Mailpit 权限测试。只在一次性环境设置 `OPS_DISPOSABLE=1`，串行执行 `go test -race -p 1 ./internal/mailer ./internal/ops`，测试会写入样本。浏览器闭环见 [admin/smoke.cjs](../../admin/smoke.cjs)，使用本地两站、运行中的 Worker、`TEST_MAILPIT_HTTP`、`TEST_OPERATOR`、`TEST_OPERATOR_PASSWORD` 和一次性 `TEST_OPERATOR_CODE`，安装 playwright-core 并指定 CHROME_BIN 后执行 `node admin/smoke.cjs`。仅学科目录使用固定响应。
+- CI 的 [Backend integration](../../.github/workflows/backend.yml) 使用临时 MySQL、独立 Redis 和 Mailpit 权限测试。只在一次性环境设置 `OPS_DISPOSABLE=1`，串行执行 `go test -race -p 1 ./internal/mailer ./internal/ops`，测试会写入样本。浏览器闭环见 [admin/smoke.cjs](../../admin/smoke.cjs)，使用本地两站、运行中的 Worker、`TEST_MAILPIT_HTTP`、分别用于注册和登录的有效验证码响应 `TEST_REGISTER_CAPTCHA` 和 `TEST_LOGIN_CAPTCHA`、`TEST_OPERATOR`、`TEST_OPERATOR_PASSWORD` 和一次性 `TEST_OPERATOR_CODE`，安装 playwright-core 并指定 CHROME_BIN 后执行 `node admin/smoke.cjs`。仅学科目录使用固定响应。
 - 概览显示两期快照规模、最近一次成功同步的向量数量与文档数、当日 v2 关键词降级占比。结构化匹配不进入分母。主站每 30 秒汇总，不记录查询词。关注心跳中断、积压时长、失败和待对账任务。Worker 对终态失败、缺少密钥、未知结果记录脱敏告警，可接入现有日志监控。
 - 轮换发件箱密钥时，先让 Worker 能读新旧版本，再将写端改为 `MAIL_KEYS=v2:<新密钥>,v1:<旧密钥>`。确认旧版没有剩余密文后再移除旧密钥。数据库凭据轮换时为新登录名授予原角色，逐服务切换并确认连通后撤销旧登录名。
 - 长期未验证账号只允许人工审核。核实没有实质使用后，迁移人员在同一 MySQL 会话设置 `@release_id`、`@inactive_before` 和 `@release_reason` 并执行 [release_unverified.sql](../../database/release_unverified.sql)。该脚本只处理单个符合条件的账号，禁用批量定时清理。执行失败应立即回滚。

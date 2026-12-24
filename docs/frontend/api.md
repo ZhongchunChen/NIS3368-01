@@ -2,6 +2,16 @@
 
 导师目录、浏览、个性化匹配和重排使用 `/api/v2`。账号、个人配额与 CS 草稿继续使用 `/api/v1`。成功响应使用 `{"data": ...}`，失败响应使用 `{"error":{"code":"…","message":"…"}}`。浏览器通过 [`frontend/public/api-client.js`](../../frontend/public/api-client.js) 访问。v1 接口前缀可在 [`frontend/public/index.html`](../../frontend/public/index.html) 的 `data-api-base` 修改。
 
+## 账户与邮箱
+
+登录、注册和找回密码表单通过 `GET /api/v1/auth/recaptcha` 获取公开站点密钥，将 reCAPTCHA v2 响应放入请求体的 `captcha` 字段。注册接口仅返回 `{pending:true}`。注册邮件中的 `#register-email/<token>` 由用户主动确认后调用 `POST /api/v1/auth/register/confirm`，成功后手动登录。旧版账户仍可通过 `#verify-email/<token>` 验证原地址。
+
+注册、邮箱验证、换绑及密码重置均在独立页面确认，页面读取邮件令牌后立即清除地址栏中的令牌。刷新后请重新打开邮件链接。
+
+忘记密码通过 `#forgot-password` 申请，邮件链接为 `#reset-password/<token>`。账户页主动重置的邮件链接为 `#account-reset/<token>`。该流程与换绑都要求确认请求携带原会话的 Bearer 令牌。
+
+换绑链接 `#change-email/<token>` 调用 `POST /api/v1/auth/email-change/confirm`。确认前原邮箱及校园认证保持有效，成功后同步更新学校、额度等级和账户资料，保留现有会话。成功换绑间隔至少 30 天。
+
 ## v1 联调服务兼容接口
 
 以下表格中的路径以 `/api/v1` 为前缀。页面不再调用其中的筛选、浏览、详情、排名或匹配接口。
@@ -57,7 +67,7 @@
 
 ## 快照目录与匹配 v2
 
-`GET /api/v2/disciplines` 返回 releaseId、snapshotDate、firstYear、lastYear 和学科目录。releaseId 是目录内容摘要，数据直接来自最新业务快照。无可用快照时返回 503，页面显示错误并提供重试。导航固定为导师信息和我的收藏。详情与列表中的 appointmentId 在 CS 为 cs__ 加原导师 ID。
+`GET /api/v2/disciplines` 返回 releaseId、snapshotDate、firstYear、lastYear 和学科目录。releaseId 是目录内容摘要，数据直接来自最新业务快照。没有可用快照时返回 503 和 `no_snapshot`。所有学科均不可用且发生读取或校验错误时返回 503 和 `service_unavailable`。页面分别提示暂无数据或加载失败，并提供重试。导航固定为导师信息和我的收藏。详情与列表中的 appointmentId 在 CS 为 cs__ 加原导师 ID。
 
 - `GET /api/v2/advisors` 支持多值 discipline、school、field、id，以及 q、period（all/recent）、sort（rank/name/publications/citations）、order（asc/desc）、page、page_size（1 到 50）。结果按任职封装 advisor。详情路径为 /api/v2/advisors/{appointmentId}。
 - `GET /api/v2/usage` 返回 ipMasked、quotaScope、limit、remaining、resetAt、aiEnabled。服务器识别的网络前缀只作提示。
