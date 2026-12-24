@@ -54,11 +54,25 @@ func main() {
 		}
 		// A one-off delivery must never claim pending application mail.
 		from := address("MAIL_NOTIFY")
+		origin := ""
+		if os.Getenv("APP_PUBLIC_ORIGIN") != "" {
+			origin = private.Origin("APP_PUBLIC_ORIGIN").String()
+		}
+		text, htmlBody := mailer.RenderNotice(
+			origin,
+			"邮件投递测试",
+			"这是一封来自交留的邮件投递测试，说明发信通道已连通，无需任何操作。",
+			"",
+			"你可以在邮件客户端中检查本封邮件的排版显示以及 SPF / DKIM / DMARC 校验结果。",
+		)
 		msg := mailer.Message{
-			ID:   "<" + mailer.Random(16) + from[strings.LastIndexByte(from, '@'):] + ">",
-			From: from, ReplyTo: address("MAIL_SUPPORT"), To: address("MAIL_TEST_TO"),
+			ID:      "<" + mailer.Random(16) + from[strings.LastIndexByte(from, '@'):] + ">",
+			From:    from,
+			ReplyTo: address("MAIL_SUPPORT"),
+			To:      address("MAIL_TEST_TO"),
 			Subject: "交留 · 邮件投递测试",
-			Body:    "这是一封测试邮件，无需操作。",
+			Body:    text,
+			HTML:    htmlBody,
 		}
 		if status := provider().Send(context.Background(), msg); status != "sent" {
 			log.Fatalf("test delivery: %s", status)

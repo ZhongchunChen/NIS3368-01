@@ -12,7 +12,15 @@ import (
 	"gorm.io/gorm"
 )
 
-type Message struct{ ID, From, To, ReplyTo, Subject, Body string }
+type Message struct {
+	ID      string
+	From    string
+	To      string
+	ReplyTo string
+	Subject string
+	Body    string
+	HTML    string `json:"HTML,omitempty"`
+}
 type MailProvider interface {
 	Send(context.Context, Message) string
 }
@@ -85,26 +93,67 @@ func (w *Worker) deliver(ctx context.Context, j Job) string {
 	switch j.TemplateType {
 	case ChangeEmail:
 		m.Subject = "交留 · 确认换绑邮箱"
-		m.Body = "请在 30 分钟内使用发起申请时的登录会话确认换绑。确认后将使用此邮箱登录。如果不是你本人操作，请忽略此邮件。\n" + w.Origin + "/#change-email/" + p.Text
+		m.Body, m.HTML = RenderAction(
+			w.Origin,
+			"确认换绑邮箱",
+			"你正在申请将交留账户的绑定邮箱更改为此地址。确认后将使用新邮箱登录，并自动重新识别校园邮箱认证。",
+			"链接 30 分钟内有效，请使用发起申请时的浏览器登录会话打开确认。",
+			"确认换绑邮箱",
+			w.Origin+"/#change-email/"+p.Text,
+		)
 	case Verify:
 		if j.UserID == 0 {
 			m.Subject = "交留 · 确认注册"
-			m.Body = "请在 30 分钟内确认注册。确认后才会创建账户。如非本人申请，请勿确认。\n" + w.Origin + "/#register-email/" + p.Text
+			m.Body, m.HTML = RenderAction(
+				w.Origin,
+				"确认注册交留账号",
+				"感谢申请注册交留账号。确认此邮箱后系统才会创建账户，完成后请返回页面手动登录。",
+				"链接 30 分钟内有效。如非本人申请，请忽略此邮件。",
+				"确认创建账户",
+				w.Origin+"/#register-email/"+p.Text,
+			)
 			break
 		}
 		m.Subject = "交留 · 验证邮箱"
-		m.Body = "请在 30 分钟内打开链接并确认邮箱：\n" + w.Origin + "/#verify-email/" + p.Text
+		m.Body, m.HTML = RenderAction(
+			w.Origin,
+			"验证你的邮箱",
+			"请确认此邮箱属于你本人。验证完成后可使用个人 AI 配额，校园邮箱将自动匹配对应学校认证。",
+			"链接 30 分钟内有效。",
+			"确认验证邮箱",
+			w.Origin+"/#verify-email/"+p.Text,
+		)
 	case Reset:
 		m.Subject = "交留 · 重置密码"
 		if token, bound := strings.CutPrefix(p.Text, "session:"); bound {
-			m.Body = "请在 15 分钟内使用发起申请时的登录会话重置密码。\n" + w.Origin + "/#account-reset/" + token
+			m.Body, m.HTML = RenderAction(
+				w.Origin,
+				"重置账户密码",
+				"你正在账户信息页申请重置密码。设置新密码后，所有设备的现有登录会话将立即失效。",
+				"链接 15 分钟内有效，请使用发起申请时的浏览器登录会话打开。",
+				"前往重置密码",
+				w.Origin+"/#account-reset/"+token,
+			)
 		} else {
-			m.Body = "请在 15 分钟内打开链接并设置新密码：\n" + w.Origin + "/#reset-password/" + p.Text
+			m.Body, m.HTML = RenderAction(
+				w.Origin,
+				"重置账户密码",
+				"我们收到了你的密码重置申请。点击下方按钮为交留账户设置新密码。",
+				"链接 15 分钟内有效。设置成功后，所有旧登录会话将自动失效。",
+				"设置新密码",
+				w.Origin+"/#reset-password/"+p.Text,
+			)
 		}
 	case "reply":
 		m.From = w.Support
 		m.Subject = "交留 · 反馈回复 " + j.TicketID
-		m.Body = p.Text
+		m.Body, m.HTML = RenderNotice(
+			w.Origin,
+			"反馈工单回复 · "+j.TicketID,
+			"你在交留提交的反馈收到一条新回复：",
+			p.Text,
+			"你也可以登录交留「意见反馈」页面查看完整会话记录。",
+		)
 	default:
 		return "cancelled"
 	}

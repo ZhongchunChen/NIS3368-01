@@ -107,18 +107,37 @@ func (s SMTP) Send(ctx context.Context, m Message) string {
 	if err != nil {
 		return smtpFailure(err, false)
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nReply-To: %s\r\nMessage-ID: %s\r\nDate: %s\r\nSubject: %s\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", m.From, m.To, m.ReplyTo, m.ID, time.Now().Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", m.Subject))
-	for data := base64.StdEncoding.EncodeToString([]byte(m.Body)); len(data) > 0; {
-		n := min(76, len(data))
-		b.WriteString(data[:n] + "\r\n")
-		data = data[n:]
-	}
-	if _, err = body.Write([]byte(b.String())); err != nil {
+	if _, err = body.Write(formatMIME(m, time.Now())); err != nil {
 		return smtpFailure(err, false)
 	}
 	if err = body.Close(); err != nil {
 		return smtpFailure(err, true)
 	}
 	return "sent"
+}
+
+func formatMIME(m Message, now time.Time) []byte {
+	var b strings.Builder
+	writeBase64 := func(raw string) {
+		for data := base64.StdEncoding.EncodeToString([]byte(raw)); len(data) > 0; {
+			n := min(76, len(data))
+			b.WriteString(data[:n] + "\r\n")
+			data = data[n:]
+		}
+	}
+	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nReply-To: %s\r\nMessage-ID: %s\r\nDate: %s\r\nSubject: %s\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\n",
+		m.From, m.To, m.ReplyTo, m.ID, now.Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", m.Subject))
+	if m.HTML == "" {
+		b.WriteString("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+		writeBase64(m.Body)
+		return []byte(b.String())
+	}
+	boundary := "jl-" + Random(16)
+	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", boundary)
+	fmt.Fprintf(&b, "--%s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", boundary)
+	writeBase64(m.Body)
+	fmt.Fprintf(&b, "\r\n--%s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", boundary)
+	writeBase64(m.HTML)
+	fmt.Fprintf(&b, "\r\n--%s--\r\n", boundary)
+	return []byte(b.String())
 }
