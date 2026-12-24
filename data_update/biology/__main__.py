@@ -23,6 +23,10 @@ AGENT = "JiaoliuFaculty/1.0"
 MAX_PAGE = 5 * 1024 * 1024
 
 
+class TemporarySourceError(ValueError):
+    """An upstream gateway failure, never a permission or policy response."""
+
+
 class Reader:
     def __init__(self, origin):
         self.session = requests.Session()
@@ -35,6 +39,19 @@ class Reader:
         self.blocked = False
 
     def get(self, url, robots=False, redirects=0):
+        # Re-open a broken connection without retrying a denial, a rate limit,
+        # or an invalid document. Every attempt still goes through the crawl delay.
+        for attempt in range(3):
+            try:
+                return self._read(url, robots, redirects)
+            except (requests.ConnectionError, requests.Timeout,
+                    requests.exceptions.ChunkedEncodingError, TemporarySourceError):
+                self.session.close()
+                if attempt == 2:
+                    raise
+                time.sleep(2 ** (attempt + 1))
+
+    def _read(self, url, robots, redirects):
         parts = urlsplit(url)
         if parts.scheme != "https" or parts.netloc != self.host:
             raise ValueError("not a configured department URL")
@@ -54,7 +71,7 @@ class Reader:
                         or target == url):
                     raise ValueError("unsafe profile redirect")
                 res.close()
-                return self.get(target, redirects=redirects + 1)
+                return self._read(target, False, redirects + 1)
             if (self.host == "profiles.stanford.edu" and not robots and redirects < 3
                     and res.status_code in (301, 302, 303, 307, 308)):
                 target = urljoin(url, res.headers.get("Location", ""))
@@ -64,9 +81,11 @@ class Reader:
                         or dest.path.strip("/") in (".", "..", "search", "proxy")):
                     raise ValueError("invalid profile redirect")
                 res.close()
-                return self.get(target, redirects=redirects + 1)
+                return self._read(target, False, redirects + 1)
             if res.status_code in (403, 429):
                 self.blocked = True
+            if res.status_code in (502, 503, 504) and "Retry-After" not in res.headers:
+                raise TemporarySourceError(f"HTTP {res.status_code}")
             if res.status_code != 200:
                 raise ValueError(f"HTTP {res.status_code}")
             mime = res.headers.get("Content-Type", "").split(";")[0].strip().lower()

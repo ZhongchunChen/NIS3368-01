@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+import requests
 from cs30.net import soup
 from biology.__main__ import Reader
 from biology.records import statement,same_person
@@ -8,6 +9,28 @@ from biology.directory_index import extract
 
 
 class AdapterTests(unittest.TestCase):
+    @patch("biology.__main__.time.sleep")
+    def test_reconnect_bounded_without_bypassing_denials(self, sleep):
+        with patch("requests.Session.get") as get:
+            response = get.return_value.__enter__.return_value
+            response.status_code = 404
+            get.side_effect = [requests.exceptions.SSLError("EOF"), get.return_value]
+            reader = Reader("https://example.edu")
+            self.assertEqual(get.call_count, 2)
+            get.reset_mock(side_effect=True)
+            response.status_code = 502
+            response.headers = {}
+            with self.assertRaisesRegex(ValueError, "502"):
+                reader.get("https://example.edu/directory")
+            self.assertEqual(get.call_count, 3)
+            get.reset_mock()
+            response.status_code = 429
+            with self.assertRaisesRegex(ValueError, "429"):
+                reader.get("https://example.edu/directory")
+            with self.assertRaisesRegex(ValueError, "site policy"):
+                reader.get("https://example.edu/directory")
+            self.assertEqual(get.call_count, 1)
+
     def test_nickname(self):
         self.assertTrue(same_person("A Person","A (B) Person"))
         self.assertFalse(same_person("A Person","A (B) Other"))
