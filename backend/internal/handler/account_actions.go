@@ -16,8 +16,11 @@ import (
 )
 
 func (h *AuthHandler) ResetRequest(c *gin.Context) {
-	var input struct{ Email string }
+	var input struct{ Email, Captcha string }
 	if !middleware.DecodeStrictJSON(c, h.maxJSONBodyBytes, &input) {
+		return
+	}
+	if !h.checkCaptcha(c, input.Captcha) {
 		return
 	}
 	start := time.Now()
@@ -26,27 +29,37 @@ func (h *AuthHandler) ResetRequest(c *gin.Context) {
 	time.Sleep(200*time.Millisecond - time.Since(start))
 	response.OK(c, gin.H{"accepted": true})
 }
-func (h *AuthHandler) Resend(c *gin.Context) {
-	var input struct{}
-	if !middleware.DecodeStrictJSON(c, h.maxJSONBodyBytes, &input) {
-		return
-	}
-	u, _ := middleware.GetAuthUser(c)
-	actionResponse(c, h.auth.RequestAction(c.Request.Context(), u.PublicID, "", mailer.Verify))
-}
 func (h *AuthHandler) Confirm(purpose string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct{ Token, NewPassword string }
 		if !middleware.DecodeStrictJSON(c, h.maxJSONBodyBytes, &req) {
 			return
 		}
-		actionResponse(c, h.auth.ConfirmAction(c.Request.Context(), req.Token, req.NewPassword, purpose))
+		u, _ := middleware.GetAuthUser(c)
+		err := h.auth.ConfirmAction(c.Request.Context(), req.Token, req.NewPassword, purpose, u)
+		if (purpose == mailer.ChangeEmail || purpose == mailer.SessionReset) && errors.Is(err, mailer.ErrInvalid) {
+			response.BadRequest(c, response.CodeInvalidField, "链接已失效，或当前登录会话与发起申请时不一致。")
+			return
+		}
+		actionResponse(c, err)
 	}
+}
+func (h *AuthHandler) SessionReset(c *gin.Context) {
+	var req struct{}
+	if !middleware.DecodeStrictJSON(c, h.maxJSONBodyBytes, &req) {
+		return
+	}
+	u, _ := middleware.GetAuthUser(c)
+	actionResponse(c, h.auth.RequestSessionReset(c.Request.Context(), u))
 }
 func actionResponse(c *gin.Context, err error) {
 	switch {
 	case err == nil:
 		response.OK(c, gin.H{"ok": true})
+	case errors.Is(err, repository.ErrDuplicateEmail):
+		response.Conflict(c, "该邮箱已被使用。")
+	case errors.Is(err, repository.ErrEmailChangeLimit):
+		response.TooManyRequests(c, "距上次换绑未满 30 天，请稍后再试。")
 	case errors.Is(err, mailer.ErrLimit):
 		response.TooManyRequests(c, "发送次数已达上限，请稍后再试。")
 	case errors.Is(err, mailer.ErrInvalid) || errors.Is(err, gorm.ErrRecordNotFound):
@@ -145,7 +158,7 @@ func (h *AuthHandler) ChangeEmail(c *gin.Context) {
 	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, repository.ErrNotFound):
 		response.Unauthorized(c, "登录已失效。")
 	case errors.Is(err, repository.ErrEmailChangeLimit):
-		response.TooManyRequests(c, "30 天内最多换绑 3 次。")
+		response.TooManyRequests(c, "距上次换绑未满 30 天，请稍后再试。")
 	case errors.Is(err, service.ErrInvalidCredentials):
 		response.Forbidden(c, response.CodeForbidden, "当前密码不正确。")
 	case errors.Is(err, service.ErrInvalidParameter):

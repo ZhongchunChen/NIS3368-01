@@ -14,6 +14,7 @@ import (
 // AuthHandler serves account registration, login, logout, profile, quota,
 // password change, and soft-deletion.
 type AuthHandler struct {
+	captcha          captchaVerifier
 	auth             *service.AuthService
 	quotas           *service.QuotaService
 	maxJSONBodyBytes int64
@@ -21,7 +22,7 @@ type AuthHandler struct {
 
 func NewAuthHandler(auth *service.AuthService, maxJSONBodyBytes int64) *AuthHandler {
 	return &AuthHandler{
-		auth:             auth,
+		auth: auth, captcha: newCaptcha(),
 		maxJSONBodyBytes: maxJSONBodyBytes,
 	}
 }
@@ -33,12 +34,14 @@ func (h *AuthHandler) WithQuotaService(quotas *service.QuotaService) *AuthHandle
 }
 
 type registerRequest struct {
+	Captcha  string  `json:"captcha"`
 	Email    *string `json:"email"`
 	Password *string `json:"password"`
 	Nickname *string `json:"nickname"`
 }
 
 type loginRequest struct {
+	Captcha  string  `json:"captcha"`
 	Email    *string `json:"email"`
 	Password *string `json:"password"`
 }
@@ -59,7 +62,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 	if req.Email == nil || req.Password == nil {
-		response.BadRequest(c, response.CodeInvalidField, "email and password are required")
+		response.BadRequest(c, response.CodeInvalidField, "请填写邮箱和密码。")
 		return
 	}
 
@@ -72,7 +75,10 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		}
 	}
 
-	res, err := h.auth.Register(c.Request.Context(), service.RegisterInput{
+	if !h.checkCaptcha(c, req.Captcha) {
+		return
+	}
+	err := h.auth.Register(c.Request.Context(), service.RegisterInput{
 		Email:    *req.Email,
 		Password: *req.Password,
 		Nickname: nickname,
@@ -82,7 +88,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		handleAuthError(c, err)
 		return
 	}
-	response.Created(c, res)
+	response.OK(c, gin.H{"pending": true})
 }
 
 // Login serves POST /api/v1/auth/login.
@@ -96,10 +102,13 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 	if req.Email == nil || req.Password == nil {
-		response.BadRequest(c, response.CodeInvalidField, "email and password are required")
+		response.BadRequest(c, response.CodeInvalidField, "请填写邮箱和密码。")
 		return
 	}
 
+	if !h.checkCaptcha(c, req.Captcha) {
+		return
+	}
 	res, err := h.auth.Login(c.Request.Context(), service.LoginInput{
 		Email:    *req.Email,
 		Password: *req.Password,
@@ -119,7 +128,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	}
 	caller, ok := middleware.GetAuthUser(c)
 	if !ok {
-		response.Unauthorized(c, "authentication required")
+		response.Unauthorized(c, "请先登录。")
 		return
 	}
 	if err := h.auth.Logout(c.Request.Context(), caller); err != nil {
@@ -136,7 +145,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	}
 	caller, ok := middleware.GetAuthUser(c)
 	if !ok {
-		response.Unauthorized(c, "authentication required")
+		response.Unauthorized(c, "请先登录。")
 		return
 	}
 
@@ -145,7 +154,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 	if req.CurrentPassword == nil || req.NewPassword == nil {
-		response.BadRequest(c, response.CodeInvalidField, "currentPassword and newPassword are required")
+		response.BadRequest(c, response.CodeInvalidField, "请填写当前密码和新密码。")
 		return
 	}
 
@@ -163,7 +172,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	}
 	caller, ok := middleware.GetAuthUser(c)
 	if !ok {
-		response.Unauthorized(c, "authentication required")
+		response.Unauthorized(c, "请先登录。")
 		return
 	}
 	profile, err := h.auth.GetProfile(c.Request.Context(), caller.PublicID)
@@ -181,11 +190,11 @@ func (h *AuthHandler) MeQuota(c *gin.Context) {
 	}
 	caller, ok := middleware.GetAuthUser(c)
 	if !ok {
-		response.Unauthorized(c, "authentication required")
+		response.Unauthorized(c, "请先登录。")
 		return
 	}
 	if h.quotas == nil {
-		response.ServiceUnavailable(c, "quota service unavailable")
+		response.ServiceUnavailable(c, "暂时无法查询配额。")
 		return
 	}
 	profile, err := h.auth.GetProfile(c.Request.Context(), caller.PublicID)
@@ -195,7 +204,7 @@ func (h *AuthHandler) MeQuota(c *gin.Context) {
 	}
 	status, err := h.quotas.Status(c.Request.Context(), caller.PublicID, profile.AIQuotaTier)
 	if err != nil {
-		response.ServiceUnavailable(c, "quota service unavailable")
+		response.ServiceUnavailable(c, "暂时无法查询配额。")
 		return
 	}
 	response.OK(c, status)
@@ -208,7 +217,7 @@ func (h *AuthHandler) DeleteMe(c *gin.Context) {
 	}
 	caller, ok := middleware.GetAuthUser(c)
 	if !ok {
-		response.Unauthorized(c, "authentication required")
+		response.Unauthorized(c, "请先登录。")
 		return
 	}
 	if err := h.auth.DeleteAccount(c.Request.Context(), caller); err != nil {
@@ -220,23 +229,29 @@ func (h *AuthHandler) DeleteMe(c *gin.Context) {
 
 func handleAuthError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, service.ErrPendingVerification):
+		response.Forbidden(c, response.CodeForbidden, "请先查收验证邮件，确认邮箱后再登录。")
+	case errors.Is(err, mailer.ErrDisabled):
+		response.ServiceUnavailable(c, "邮件服务未配置，暂时无法发送验证邮件。")
 	case errors.Is(err, mailer.ErrLimit):
 		response.TooManyRequests(c, "发送次数已达上限。")
 	case errors.Is(err, service.ErrInvalidEmail):
-		response.BadRequest(c, response.CodeInvalidField, "invalid email address")
+		response.BadRequest(c, response.CodeInvalidField, "请输入有效的邮箱地址。")
 	case errors.Is(err, service.ErrWeakPassword):
-		response.BadRequest(c, response.CodeInvalidField, "password must be between 8 and 72 characters")
+		response.BadRequest(c, response.CodeInvalidField, "密码需为 8–30 个字符，数字、字母、特殊符号至少包含两类。")
 	case errors.Is(err, service.ErrInvalidParameter):
-		response.BadRequest(c, response.CodeInvalidParam, "invalid parameter")
+		response.BadRequest(c, response.CodeInvalidParam, "请检查填写的内容。")
 	case errors.Is(err, service.ErrEmailAlreadyExists):
-		response.Conflict(c, "email is already registered")
-	case errors.Is(err, service.ErrInvalidCredentials), errors.Is(err, service.ErrInvalidToken), errors.Is(err, service.ErrTokenRevoked):
-		response.Unauthorized(c, "invalid email, password, or token")
+		response.Conflict(c, "该邮箱已注册，请直接登录。")
+	case errors.Is(err, service.ErrInvalidCredentials):
+		response.Unauthorized(c, "邮箱或密码不正确。")
+	case errors.Is(err, service.ErrInvalidToken), errors.Is(err, service.ErrTokenRevoked):
+		response.Unauthorized(c, "登录已失效，请重新登录。")
 	case errors.Is(err, service.ErrAccountBlocked):
-		response.Forbidden(c, response.CodeForbidden, "account is frozen or blocked")
+		response.Forbidden(c, response.CodeForbidden, "账户已被冻结或停用。")
 	case errors.Is(err, service.ErrUserNotFound):
-		response.NotFound(c, response.CodeNotFound, "user not found")
+		response.NotFound(c, response.CodeNotFound, "找不到该用户。")
 	default:
-		response.InternalError(c, "internal server error")
+		response.InternalError(c, "服务暂时不可用，请稍后再试。")
 	}
 }

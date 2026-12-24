@@ -18,21 +18,22 @@ import (
 )
 
 const (
-	minPasswordBytes      = 8
-	maxPasswordBytes      = 72 // bcrypt maximum input length
+	maxPasswordBytes = 30 * 4 // UTF-8 input bound
+
 	maxEmailLen           = 128
 	maxIPLen              = 45
 	userAuthStateCacheTTL = 5 * time.Minute
 )
 
 var (
-	ErrEmailAlreadyExists = errors.New("email is already registered")
-	ErrInvalidCredentials = errors.New("invalid email or password")
-	ErrAccountBlocked     = errors.New("account is frozen or blocked")
-	ErrTokenRevoked       = errors.New("token has been revoked")
-	ErrUserNotFound       = errors.New("user not found")
-	ErrInvalidEmail       = errors.New("invalid email address")
-	ErrWeakPassword       = errors.New("password must be between 8 and 72 bytes")
+	ErrEmailAlreadyExists  = errors.New("email is already registered")
+	ErrPendingVerification = errors.New("email confirmation required")
+	ErrInvalidCredentials  = errors.New("invalid email or password")
+	ErrAccountBlocked      = errors.New("account is frozen or blocked")
+	ErrTokenRevoked        = errors.New("token has been revoked")
+	ErrUserNotFound        = errors.New("user not found")
+	ErrInvalidEmail        = errors.New("invalid email address")
+	ErrWeakPassword        = errors.New("invalid password complexity or length")
 )
 
 // dummyBcryptHash is compared when an email does not exist to keep login timing uniform.
@@ -40,7 +41,8 @@ var dummyBcryptHash = []byte("$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68L
 
 // UserStore defines the persistence contract needed by AuthService.
 type UserStore interface {
-	CreateUser(ctx context.Context, user *model.User) error
+	StageRegistration(ctx context.Context, email, hash, nickname string) error
+	ConfirmRegistration(ctx context.Context, token, publicID string) error
 	GetActiveUserByEmail(ctx context.Context, email string) (*model.User, error)
 	GetActiveUserByPublicID(ctx context.Context, publicID string) (*model.User, error)
 	UpdateLastLogin(ctx context.Context, publicID string, loginAt time.Time, loginIP string) error
@@ -60,11 +62,12 @@ type AuthStateStore interface {
 // AuthenticatedUser represents a verified caller extracted from a valid JWT
 // and cross-checked against Redis blacklist + current (status, token_version).
 type AuthenticatedUser struct {
-	PublicID     string
-	JTI          string
-	Role         uint8
-	TokenVersion uint32
-	ExpiresAt    time.Time
+	EmailVerified bool
+	PublicID      string
+	JTI           string
+	Role          uint8
+	TokenVersion  uint32
+	ExpiresAt     time.Time
 }
 
 type RegisterInput struct {
@@ -88,6 +91,7 @@ type UserProfileDTO struct {
 	Nickname        string     `json:"nickname"`
 	AvatarURL       string     `json:"avatarUrl"`
 	EmailVerifiedAt *time.Time `json:"emailVerifiedAt"`
+	CampusSchool    string     `json:"campusSchool,omitempty"`
 	IsEduVerified   bool       `json:"isEduVerified"`
 	Role            uint8      `json:"role"`
 	Status          uint8      `json:"status"`
@@ -96,7 +100,7 @@ type UserProfileDTO struct {
 	CreatedAt       string     `json:"createdAt"`
 }
 
-// AuthResultDTO is returned on successful registration or login.
+// AuthResultDTO is returned only on successful login.
 type AuthResultDTO struct {
 	AccessToken string         `json:"accessToken"`
 	TokenType   string         `json:"tokenType"`
@@ -131,76 +135,35 @@ func NewAuthService(users UserStore, state AuthStateStore, jwt *JWTManager, loc 
 	}
 }
 
-// Register creates a new active student account with UUIDv4 public_id and bcrypt hash.
-func (s *AuthService) Register(ctx context.Context, input RegisterInput) (AuthResultDTO, error) {
+// Register queues a confirmation without creating an account or a session.
+func (s *AuthService) Register(ctx context.Context, input RegisterInput) error {
 	email, err := normalizeAndValidateEmail(input.Email)
 	if err != nil {
-		return AuthResultDTO{}, err
+		return err
 	}
-	if len(input.Password) < minPasswordBytes || len(input.Password) > maxPasswordBytes {
-		return AuthResultDTO{}, ErrWeakPassword
+	if !validPassword(input.Password) {
+		return ErrWeakPassword
 	}
-
-	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), s.bcryptCost)
+	hash, err := hashPassword(input.Password, s.bcryptCost)
 	if err != nil {
-		return AuthResultDTO{}, fmt.Errorf("hash password: %w", err)
+		return err
 	}
-	publicID, err := newUUIDv4()
+	err = s.users.StageRegistration(ctx, email, string(hash), model.CleanText(input.Nickname, 64))
+	if errors.Is(err, repository.ErrDuplicateEmail) {
+		return ErrEmailAlreadyExists
+	}
+	return err
+}
+
+func (s *AuthService) ConfirmRegistration(ctx context.Context, token string) error {
+	if len(token) != 64 {
+		return mailer.ErrInvalid
+	}
+	id, err := newUUIDv4()
 	if err != nil {
-		return AuthResultDTO{}, fmt.Errorf("generate public_id: %w", err)
+		return err
 	}
-
-	now := time.Now().In(s.loc)
-	loginIP := truncateIP(input.ClientIP)
-	user := &model.User{
-		PublicID:      publicID,
-		Email:         email,
-		PasswordHash:  string(hash),
-		Nickname:      model.CleanText(input.Nickname, 64),
-		AvatarURL:     "",
-		IsEduVerified: false,
-		Role:          model.UserRoleStudent,
-		Status:        model.UserStatusActive,
-		AIQuotaTier:   model.AIQuotaTierBasic,
-		TokenVersion:  1,
-		LastLoginAt:   &now,
-		LastLoginIP:   loginIP,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-	}
-
-	if err := s.users.CreateUser(ctx, user); err != nil {
-		if errors.Is(err, repository.ErrDuplicateEmail) {
-			return AuthResultDTO{}, ErrEmailAlreadyExists
-		}
-		return AuthResultDTO{}, err
-	}
-
-	if s.state != nil {
-		_ = s.state.SetUserAuthState(ctx, user.PublicID, repository.CachedUserAuthState{
-			Status:       user.Status,
-			TokenVersion: user.TokenVersion,
-			Role:         user.Role,
-		}, userAuthStateCacheTTL)
-	}
-
-	token, _, err := s.jwt.Sign(user, now)
-	if err != nil {
-		return AuthResultDTO{}, err
-	}
-
-	s.log.Info("audit",
-		zap.String("action", "auth.register"),
-		zap.String("actor_public_id", user.PublicID),
-		zap.Uint8("role", user.Role),
-	)
-
-	return AuthResultDTO{
-		AccessToken: token,
-		TokenType:   "Bearer",
-		ExpiresIn:   int64(s.jwt.AccessTTL().Seconds()),
-		User:        toUserProfileDTO(user, s.loc),
-	}, nil
+	return s.users.ConfirmRegistration(ctx, token, id)
 }
 
 // Login verifies email/password, rejects blocked or soft-deleted users, updates
@@ -223,7 +186,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (AuthResultDT
 		return AuthResultDTO{}, err
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(input.Password)); err != nil {
+	if err := comparePassword(user.PasswordHash, input.Password); err != nil {
 		return AuthResultDTO{}, ErrInvalidCredentials
 	}
 
@@ -231,6 +194,14 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (AuthResultDT
 		return AuthResultDTO{}, ErrAccountBlocked
 	}
 
+	// Legacy accounts may predate confirmation-before-creation.
+	if user.EmailVerifiedAt == nil {
+		err := s.RequestAction(ctx, user.PublicID, "", mailer.Verify)
+		if err != nil && !errors.Is(err, mailer.ErrLimit) {
+			return AuthResultDTO{}, err
+		}
+		return AuthResultDTO{}, ErrPendingVerification
+	}
 	now := time.Now().In(s.loc)
 	loginIP := truncateIP(input.ClientIP)
 	if err := s.users.UpdateLastLogin(ctx, user.PublicID, now, loginIP); err != nil {
@@ -241,9 +212,10 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (AuthResultDT
 
 	if s.state != nil {
 		_ = s.state.SetUserAuthState(ctx, user.PublicID, repository.CachedUserAuthState{
-			Status:       user.Status,
-			TokenVersion: user.TokenVersion,
-			Role:         user.Role,
+			EmailVerified: user.EmailVerifiedAt != nil,
+			Status:        user.Status,
+			TokenVersion:  user.TokenVersion,
+			Role:          user.Role,
 		}, userAuthStateCacheTTL)
 	}
 
@@ -307,9 +279,10 @@ func (s *AuthService) AuthenticateToken(ctx context.Context, rawToken string) (A
 			return AuthenticatedUser{}, err
 		}
 		authState = repository.CachedUserAuthState{
-			Status:       user.Status,
-			TokenVersion: user.TokenVersion,
-			Role:         user.Role,
+			EmailVerified: user.EmailVerifiedAt != nil,
+			Status:        user.Status,
+			TokenVersion:  user.TokenVersion,
+			Role:          user.Role,
 		}
 		if s.state != nil {
 			_ = s.state.SetUserAuthState(ctx, claims.Sub, authState, userAuthStateCacheTTL)
@@ -327,11 +300,12 @@ func (s *AuthService) AuthenticateToken(ctx context.Context, rawToken string) (A
 	}
 
 	return AuthenticatedUser{
-		PublicID:     claims.Sub,
-		JTI:          claims.JTI,
-		Role:         authState.Role,
-		TokenVersion: authState.TokenVersion,
-		ExpiresAt:    time.Unix(claims.ExpiresAt, 0).In(s.loc),
+		PublicID:      claims.Sub,
+		JTI:           claims.JTI,
+		EmailVerified: authState.EmailVerified,
+		Role:          authState.Role,
+		TokenVersion:  authState.TokenVersion,
+		ExpiresAt:     time.Unix(claims.ExpiresAt, 0).In(s.loc),
 	}, nil
 }
 
@@ -368,7 +342,7 @@ func (s *AuthService) GetProfile(ctx context.Context, publicID string) (UserProf
 // increments token_version, and invalidates Redis user state so all prior JWTs
 // fail immediately.
 func (s *AuthService) ChangePassword(ctx context.Context, publicID, currentPassword, newPassword string) error {
-	if len(newPassword) < minPasswordBytes || len(newPassword) > maxPasswordBytes {
+	if !validPassword(newPassword) {
 		return ErrWeakPassword
 	}
 	if currentPassword == "" || len(currentPassword) > maxPasswordBytes {
@@ -383,11 +357,11 @@ func (s *AuthService) ChangePassword(ctx context.Context, publicID, currentPassw
 		return err
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(currentPassword)); err != nil {
+	if err := comparePassword(user.PasswordHash, currentPassword); err != nil {
 		return ErrInvalidCredentials
 	}
 
-	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), s.bcryptCost)
+	newHash, err := hashPassword(newPassword, s.bcryptCost)
 	if err != nil {
 		return fmt.Errorf("hash new password: %w", err)
 	}
@@ -495,7 +469,8 @@ func toUserProfileDTO(u *model.User, loc *time.Location) UserProfileDTO {
 		Nickname:        u.Nickname,
 		AvatarURL:       u.AvatarURL,
 		EmailVerifiedAt: u.EmailVerifiedAt,
-		IsEduVerified:   u.IsEduVerified,
+		CampusSchool:    u.CampusSchool,
+		IsEduVerified:   u.EmailVerifiedAt != nil && u.IsEduVerified,
 		Role:            u.Role,
 		Status:          u.Status,
 		AIQuotaTier:     u.AIQuotaTier,
@@ -522,18 +497,39 @@ func (s *AuthService) RequestAction(ctx context.Context, id, email, purpose stri
 	}
 	return store.RequestAction(ctx, id, email, purpose)
 }
-func (s *AuthService) ConfirmAction(ctx context.Context, token, password, purpose string) error {
+func sessionBinding(u AuthenticatedUser) string { return "session:" + u.PublicID + ":" + u.JTI + ":" }
+
+func (s *AuthService) RequestSessionReset(ctx context.Context, u AuthenticatedUser) error {
+	store, ok := s.users.(interface {
+		RequestSessionReset(context.Context, string, uint32, string) error
+	})
+	if !ok || u.JTI == "" {
+		return ErrInvalidToken
+	}
+	return store.RequestSessionReset(ctx, u.PublicID, u.TokenVersion, sessionBinding(u))
+}
+
+func (s *AuthService) ConfirmAction(ctx context.Context, token, password, purpose string, caller AuthenticatedUser) error {
 	store, ok := s.users.(actionStore)
 	if !ok || len(token) != 64 {
 		return mailer.ErrInvalid
 	}
+	if purpose == mailer.ChangeEmail || purpose == mailer.SessionReset {
+		if caller.JTI == "" || caller.PublicID == "" {
+			return ErrInvalidToken
+		}
+		token = sessionBinding(caller) + token
+		if purpose == mailer.SessionReset {
+			purpose = mailer.Reset
+		}
+	}
 	var hash []byte
 	if purpose == mailer.Reset {
-		if len(password) < minPasswordBytes || len(password) > maxPasswordBytes {
+		if !validPassword(password) {
 			return ErrWeakPassword
 		}
 		var err error
-		hash, err = bcrypt.GenerateFromPassword([]byte(password), s.bcryptCost)
+		hash, err = hashPassword(password, s.bcryptCost)
 		if err != nil {
 			return err
 		}
@@ -542,9 +538,10 @@ func (s *AuthService) ConfirmAction(ctx context.Context, token, password, purpos
 	if err != nil {
 		return err
 	}
-	if purpose == mailer.Reset && s.state != nil {
+	if s.state != nil {
 		if err := s.state.SetUserAuthState(context.WithoutCancel(ctx), id, state, userAuthStateCacheTTL); err != nil {
-			s.log.Error("password reset committed; revocation cache unavailable")
+			_ = s.state.DeleteUserAuthState(context.WithoutCancel(ctx), id)
+			s.log.Error("account action committed; auth cache unavailable")
 		}
 	}
 	return nil
@@ -552,7 +549,7 @@ func (s *AuthService) ConfirmAction(ctx context.Context, token, password, purpos
 
 type profileStore interface {
 	SetNickname(context.Context, string, uint32, string) error
-	ChangeEmail(context.Context, string, uint32, string) (repository.CachedUserAuthState, error)
+	ChangeEmail(context.Context, string, uint32, string, string) error
 }
 
 func (s *AuthService) SetNickname(ctx context.Context, caller AuthenticatedUser, nickname string) error {
@@ -579,25 +576,18 @@ func (s *AuthService) ChangeEmail(ctx context.Context, caller AuthenticatedUser,
 	if u.TokenVersion != caller.TokenVersion {
 		return ErrTokenRevoked
 	}
-	if len(password) > maxPasswordBytes || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+	if len(password) > maxPasswordBytes || comparePassword(u.PasswordHash, password) != nil {
 		return ErrInvalidCredentials
 	}
 	if strings.EqualFold(email, u.Email) {
 		return ErrInvalidParameter
 	}
-	state, err := store.ChangeEmail(ctx, caller.PublicID, caller.TokenVersion, email)
+	if caller.JTI == "" {
+		return ErrInvalidToken
+	}
+	err = store.ChangeEmail(ctx, caller.PublicID, caller.TokenVersion, email, sessionBinding(caller))
 	if errors.Is(err, repository.ErrDuplicateEmail) {
 		return ErrEmailAlreadyExists
 	}
-	if err != nil {
-		return err
-	}
-	if s.state != nil {
-		ctx = context.WithoutCancel(ctx)
-		if err := s.state.SetUserAuthState(ctx, caller.PublicID, state, userAuthStateCacheTTL); err != nil {
-			_ = s.state.DeleteUserAuthState(ctx, caller.PublicID)
-			s.log.Error("email change committed; revocation cache unavailable")
-		}
-	}
-	return nil
+	return err
 }

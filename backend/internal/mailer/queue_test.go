@@ -52,7 +52,8 @@ func TestActionLifecycle(t *testing.T) {
 	w := mailer.Worker{DB: db, Queue: q, Provider: mailer.SMTP{Addr: private.Required("TEST_MAILPIT"), Local: true}, Notify: "notify@example.test", Support: "support@example.test", Domain: "example.test", Origin: "https://app.test"}
 	check(w.Sweep(ctx))
 	u := &model.User{PublicID: mailer.Random(16), Email: mailer.Random(8) + "@campus.test", PasswordHash: "unused"}
-	check(users.CreateUser(ctx, u))
+	check(app.Create(u).Error)
+	check(users.RequestAction(ctx, u.PublicID, "", mailer.Verify))
 	pending := func() string {
 		var j mailer.Job
 		check(db.Raw("SELECT * FROM mail_outbox WHERE user_id=? AND status='pending'", u.ID).Scan(&j).Error)
@@ -147,7 +148,8 @@ func TestResendExpiryAndDeletion(t *testing.T) {
 		}
 	}
 	u := &model.User{PublicID: mailer.Random(16), Email: mailer.Random(8) + "@sub.campus.test", PasswordHash: "unused"}
-	check(repo.CreateUser(ctx, u))
+	check(db.Create(u).Error)
+	check(repo.RequestAction(ctx, u.PublicID, "", mailer.Verify))
 	current := func() string {
 		var j mailer.Job
 		check(db.Raw("SELECT * FROM mail_outbox WHERE user_id=? AND status='pending'", u.ID).Scan(&j).Error)
@@ -192,11 +194,15 @@ func TestSMTPRefusal(t *testing.T) {
 	}
 	t.Setenv("MAIL_KEYS", "v1:"+base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	q, _ := mailer.Load()
-	repo := repository.NewUserRepository(private.DB("TEST_APP_DSN"))
+	app := private.DB("TEST_APP_DSN")
+	repo := repository.NewUserRepository(app)
 	repo.Queue = q
 	w := mailer.Worker{Queue: q, DB: private.DB("MAIL_DSN"), Provider: refused{}, Domain: "example.test"}
 	u := &model.User{PublicID: mailer.Random(16), Email: mailer.Random(8) + "@example.test", PasswordHash: "unused"}
-	if err := repo.CreateUser(t.Context(), u); err != nil {
+	if err := app.Create(u).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RequestAction(t.Context(), u.PublicID, "", mailer.Verify); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.RunOne(t.Context()); err != nil {

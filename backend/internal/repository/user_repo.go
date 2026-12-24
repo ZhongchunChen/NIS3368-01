@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -29,28 +28,14 @@ func NewUserRepository(db *gorm.DB) *UserRepository {
 	return &UserRepository{db: db}
 }
 
-func (r *UserRepository) CreateUser(ctx context.Context, user *model.User) error {
-	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(user).Error; err != nil {
-			return err
-		}
-		if r.Queue != nil {
-			return r.Queue.Issue(tx, user.ID, user.Email, mailer.Verify)
-		}
-		return nil
-	}); err != nil {
-		var mysqlErr *mysqldriver.MySQLError
-		if errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlErrDuplicateEntry {
-			return ErrDuplicateEmail
-		}
-		return fmt.Errorf("create user: %w", err)
-	}
-	return nil
-}
+const userWithSchool = `users.*, (SELECT school FROM campus_domains
+ WHERE users.email_verified_at IS NOT NULL AND users.is_edu_verified=1
+ AND BINARY domain=LOWER(SUBSTRING_INDEX(users.email,'@',-1))) AS campus_school`
 
 func (r *UserRepository) GetActiveUserByEmail(ctx context.Context, email string) (*model.User, error) {
 	var user model.User
 	err := r.db.WithContext(ctx).
+		Select(userWithSchool).
 		Where("email = ?", email).
 		Take(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -65,6 +50,7 @@ func (r *UserRepository) GetActiveUserByEmail(ctx context.Context, email string)
 func (r *UserRepository) GetActiveUserByPublicID(ctx context.Context, publicID string) (*model.User, error) {
 	var user model.User
 	err := r.db.WithContext(ctx).
+		Select(userWithSchool).
 		Where("public_id = ?", publicID).
 		Take(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -103,8 +89,8 @@ func (r *UserRepository) UpdatePasswordAndBumpVersion(ctx context.Context, publi
 			return fmt.Errorf("load user for password update: %w", err)
 		}
 
-		if r.Queue != nil {
-			if err := mailer.Cancel(tx, user.ID, mailer.Reset); err != nil {
+		for _, purpose := range []string{mailer.ChangeEmail, mailer.Reset} {
+			if err := mailer.Cancel(tx, user.ID, purpose); err != nil {
 				return err
 			}
 		}
@@ -119,9 +105,10 @@ func (r *UserRepository) UpdatePasswordAndBumpVersion(ctx context.Context, publi
 		}
 
 		state = CachedUserAuthState{
-			Status:       user.Status,
-			TokenVersion: user.TokenVersion + 1,
-			Role:         user.Role,
+			EmailVerified: user.EmailVerifiedAt != nil,
+			Status:        user.Status,
+			TokenVersion:  user.TokenVersion + 1,
+			Role:          user.Role,
 		}
 		return nil
 	})
@@ -188,39 +175,38 @@ func (r *UserRepository) SetNickname(ctx context.Context, id string, version uin
 	})
 }
 
-func (r *UserRepository) ChangeEmail(ctx context.Context, id string, version uint32, email string) (CachedUserAuthState, error) {
-	var state CachedUserAuthState
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func checkEmailChanges(tx *gorm.DB, uid uint64) error {
+	var count int
+	if err := tx.Raw("SELECT COUNT(*) FROM email_changes WHERE user_id=? AND changed_at>NOW()-INTERVAL 30 DAY", uid).Row().Scan(&count); err != nil {
+		return err
+	}
+	if count >= 1 {
+		return ErrEmailChangeLimit
+	}
+	return nil
+}
+
+// The password was checked against this token version. Keep the current
+// address and all its privileges until the new mailbox confirms ownership.
+func (r *UserRepository) ChangeEmail(ctx context.Context, id string, version uint32, email, binding string) error {
+	if r.Queue == nil {
+		return mailer.ErrDisabled
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var u model.User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id=? AND status=1 AND token_version=?", id, version).Take(&u).Error; err != nil {
 			return err
 		}
-		var count int
-		if err := tx.Raw("SELECT COUNT(*) FROM email_changes WHERE user_id=? AND changed_at>NOW()-INTERVAL 30 DAY", u.ID).Row().Scan(&count); err != nil {
+		if err := checkEmailChanges(tx, u.ID); err != nil {
 			return err
 		}
-		if count >= 3 {
-			return ErrEmailChangeLimit
+		var taken bool
+		if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM users WHERE email=?)", email).Row().Scan(&taken); err != nil {
+			return err
 		}
-		err := tx.Model(&u).Updates(map[string]any{
-			"email":             email,
-			"email_verified_at": nil,
-			"is_edu_verified":   false,
-			"ai_quota_tier":     model.AIQuotaTierBasic,
-			"token_version":     version + 1,
-		}).Error
-		var duplicate *mysqldriver.MySQLError
-		if errors.As(err, &duplicate) && duplicate.Number == mysqlErrDuplicateEntry {
+		if taken {
 			return ErrDuplicateEmail
 		}
-		if err != nil {
-			return err
-		}
-		if err := mailer.Cancel(tx, u.ID, ""); err != nil {
-			return err
-		}
-		state = CachedUserAuthState{Status: u.Status, Role: u.Role, TokenVersion: version + 1}
-		return tx.Exec("INSERT INTO email_changes(user_id) VALUES(?)", u.ID).Error
+		return r.Queue.Issue(tx, u.ID, email, mailer.ChangeEmail, binding)
 	})
-	return state, err
 }

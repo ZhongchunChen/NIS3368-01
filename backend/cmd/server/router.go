@@ -112,29 +112,34 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 	if deps.AuthHandler != nil {
 		authRateLimit := middleware.RateLimit(deps.RateLimiter, "auth", cfg.RateLimit.AuthPerMin, time.Minute)
 		authGroup := apiV1.Group("/auth")
+		authGroup.GET("/recaptcha", deps.AuthHandler.CaptchaConfig)
+		authGroup.POST("/register/confirm", sameOrigin, authRateLimit, deps.AuthHandler.ConfirmRegistration)
 		authGroup.POST("/register", sameOrigin, authRateLimit, deps.AuthHandler.Register)
 		authGroup.POST("/password-reset/request", sameOrigin, authRateLimit, deps.AuthHandler.ResetRequest)
 		authGroup.POST("/password-reset/confirm", sameOrigin, authRateLimit, deps.AuthHandler.Confirm(mailer.Reset))
 		authGroup.POST("/email-verification/confirm", sameOrigin, authRateLimit, deps.AuthHandler.Confirm(mailer.Verify))
+
 		authGroup.POST("/login", sameOrigin, authRateLimit, deps.AuthHandler.Login)
 
 		if deps.Authenticator != nil {
 			requireAuth := middleware.Authenticate(deps.Authenticator)
+			authGroup.POST("/email-change/confirm", sameOrigin, requireAuth, authRateLimit, deps.AuthHandler.Confirm(mailer.ChangeEmail))
+			authGroup.POST("/session-reset/request", sameOrigin, requireAuth, middleware.RequireVerifiedEmail, authRateLimit, deps.AuthHandler.SessionReset)
+			authGroup.POST("/session-reset/confirm", sameOrigin, requireAuth, middleware.RequireVerifiedEmail, authRateLimit, deps.AuthHandler.Confirm(mailer.SessionReset))
 			authGroup.POST("/logout", sameOrigin, requireAuth, deps.AuthHandler.Logout)
 			authGroup.POST("/change-password", sameOrigin, requireAuth, deps.AuthHandler.ChangePassword)
 
 			usersGroup := apiV1.Group("/users", requireAuth)
-			usersGroup.POST("/me/email-verification", sameOrigin, authRateLimit, deps.AuthHandler.Resend)
 			usersGroup.POST("/me/email", sameOrigin, authRateLimit, deps.AuthHandler.ChangeEmail)
-			usersGroup.POST("/me/nickname", sameOrigin, authRateLimit, deps.AuthHandler.Nickname)
+			usersGroup.POST("/me/nickname", middleware.RequireVerifiedEmail, sameOrigin, authRateLimit, deps.AuthHandler.Nickname)
 			if f := deps.Feedback; f != nil {
-				feedback := apiV1.Group("/feedback", requireAuth)
+				feedback := apiV1.Group("/feedback", requireAuth, middleware.RequireVerifiedEmail)
 				feedback.POST("", sameOrigin, middleware.RateLimit(deps.RateLimiter, "feedback", 5, time.Hour), f.Create)
 				feedback.GET("", f.Read)
 				feedback.GET("/:id", f.Read)
 			}
 			usersGroup.GET("/me", deps.AuthHandler.Me)
-			usersGroup.GET("/me/quota", deps.AuthHandler.MeQuota)
+			usersGroup.GET("/me/quota", middleware.RequireVerifiedEmail, deps.AuthHandler.MeQuota)
 			usersGroup.DELETE("/me", sameOrigin, deps.AuthHandler.DeleteMe)
 		}
 	}

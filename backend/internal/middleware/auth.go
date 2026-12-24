@@ -21,8 +21,16 @@ type TokenAuthenticator interface {
 // Authenticate validates Authorization: Bearer <token>, checks Redis jti blacklist
 // and current (status, token_version), and stores AuthenticatedUser in context.
 func Authenticate(authenticator TokenAuthenticator) gin.HandlerFunc {
+	return authenticate(authenticator, false)
+}
+
+func authenticate(authenticator TokenAuthenticator, optional bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		rawHeader := strings.TrimSpace(c.GetHeader("Authorization"))
+		if optional && (authenticator == nil || rawHeader == "") {
+			c.Next()
+			return
+		}
 		if rawHeader == "" {
 			response.Unauthorized(c, "missing authorization token")
 			c.Abort()
@@ -50,24 +58,27 @@ func Authenticate(authenticator TokenAuthenticator) gin.HandlerFunc {
 			return
 		}
 
-		c.Set(authUserContextKey, user)
+		if !optional || user.EmailVerified {
+			c.Set(authUserContextKey, user)
+		}
 		c.Next()
 	}
 }
 
-// OptionalAuthenticate validates Authorization: Bearer <token> when the header is
-// present, storing AuthenticatedUser in context, while allowing requests without
-// an Authorization header to proceed anonymously (preserving docs/frontend/api.md
-// compatibility for browser routes that also enforce SameOrigin and IP rate limits).
+// OptionalAuthenticate validates supplied tokens but gives unverified users
+// the same IP quota and guest session as requests without a token.
 func OptionalAuthenticate(authenticator TokenAuthenticator) gin.HandlerFunc {
-	strict := Authenticate(authenticator)
-	return func(c *gin.Context) {
-		if authenticator == nil || strings.TrimSpace(c.GetHeader("Authorization")) == "" {
-			c.Next()
-			return
-		}
-		strict(c)
+	return authenticate(authenticator, true)
+}
+
+func RequireVerifiedEmail(c *gin.Context) {
+	u, ok := GetAuthUser(c)
+	if !ok || !u.EmailVerified {
+		response.Forbidden(c, response.CodeForbidden, "请先验证邮箱。")
+		c.Abort()
+		return
 	}
+	c.Next()
 }
 
 // GetAuthUser retrieves the authenticated caller from Gin context.

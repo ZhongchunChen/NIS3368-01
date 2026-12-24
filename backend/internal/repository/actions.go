@@ -2,8 +2,10 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-	"strings"
+
+	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
@@ -13,20 +15,22 @@ import (
 
 func (r *UserRepository) RequestAction(ctx context.Context, id, email, purpose string) error {
 	if r.Queue == nil {
-		return mailer.ErrInvalid
+		return mailer.ErrDisabled
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var u model.User
 		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("status=1")
 		if purpose == mailer.Verify {
 			query = query.Where("public_id=? AND email_verified_at IS NULL", id)
-		} else {
+		} else if purpose == mailer.Reset {
 			query = query.Where("email=? AND BINARY email=?", email, email)
+		} else {
+			return mailer.ErrInvalid
 		}
 		if err := query.Take(&u).Error; err != nil {
 			return err
 		}
-		return r.Queue.Issue(tx, u.ID, u.Email, purpose)
+		return r.Queue.Issue(tx, u.ID, u.Email, purpose, "")
 	})
 }
 
@@ -42,34 +46,64 @@ func (r *UserRepository) Confirm(ctx context.Context, token, purpose, hash strin
 			}
 			return err
 		}
-		res := tx.Exec(`UPDATE account_action_tokens SET consumed_at=NOW() WHERE token_digest=? AND user_id=? AND purpose=? AND BINARY email_snapshot=? AND consumed_at IS NULL AND expires_at>NOW()`, key, u.ID, purpose, u.Email)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
+		var target string
+		err := tx.Raw("SELECT email_snapshot FROM account_action_tokens WHERE token_digest=? AND user_id=? AND purpose=? AND consumed_at IS NULL AND expires_at>NOW() FOR UPDATE", key, u.ID, purpose).Row().Scan(&target)
+		if errors.Is(err, sql.ErrNoRows) {
 			return mailer.ErrInvalid
 		}
-		if err := mailer.Cancel(tx, u.ID, purpose); err != nil {
+		if err != nil {
 			return err
 		}
+		if purpose != mailer.ChangeEmail && target != u.Email {
+			return mailer.ErrInvalid
+		}
 		if purpose == mailer.Reset && hash != "" {
-			var err error
 			state, err = NewUserRepository(tx).UpdatePasswordAndBumpVersion(ctx, u.PublicID, hash)
 			return err
 		}
-		if purpose != mailer.Verify {
+		switch purpose {
+		case mailer.ChangeEmail:
+			if err := checkEmailChanges(tx, u.ID); err != nil {
+				return err
+			}
+			if err := tx.Exec("INSERT INTO email_changes(user_id) VALUES(?)", u.ID).Error; err != nil {
+				return err
+			}
+			// Invalidate links and pending mail addressed to the previous mailbox.
+			if err := mailer.Cancel(tx, u.ID, ""); err != nil {
+				return err
+			}
+		case mailer.Verify:
+			if err := mailer.Cancel(tx, u.ID, purpose); err != nil {
+				return err
+			}
+		default:
 			return mailer.ErrInvalid
 		}
-		domain := u.Email[strings.LastIndexByte(u.Email, '@')+1:]
-		var edu bool
-		if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM campus_domains WHERE BINARY domain=?)", domain).Row().Scan(&edu); err != nil {
+		edu, tier, err := campusTier(tx, target)
+		if err != nil {
 			return err
 		}
-		tier := model.AIQuotaTierBasic
-		if edu {
-			tier = model.AIQuotaTierEduVerified
+		err = tx.Exec("UPDATE users SET email=?, email_verified_at=NOW(), is_edu_verified=?, ai_quota_tier=? WHERE id=?", target, edu, tier, u.ID).Error
+		var duplicate *mysqldriver.MySQLError
+		if errors.As(err, &duplicate) && duplicate.Number == mysqlErrDuplicateEntry {
+			return ErrDuplicateEmail
 		}
-		return tx.Exec("UPDATE users SET email_verified_at=NOW(), is_edu_verified=?, ai_quota_tier=? WHERE id=?", edu, tier, u.ID).Error
+		state = CachedUserAuthState{Status: u.Status, Role: u.Role, TokenVersion: u.TokenVersion, EmailVerified: true}
+		return err
 	})
 	return u.PublicID, state, err
+}
+
+func (r *UserRepository) RequestSessionReset(ctx context.Context, id string, version uint32, binding string) error {
+	if r.Queue == nil {
+		return mailer.ErrDisabled
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var u model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id=? AND token_version=? AND status=1 AND email_verified_at IS NOT NULL", id, version).Take(&u).Error; err != nil {
+			return err
+		}
+		return r.Queue.Issue(tx, u.ID, u.Email, mailer.Reset, binding)
+	})
 }

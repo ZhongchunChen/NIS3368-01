@@ -18,10 +18,13 @@ import (
 	"gorm.io/gorm"
 )
 
+var ErrDisabled = errors.New("email delivery disabled")
 var ErrLimit = errors.New("mail limit reached")
 var ErrInvalid = errors.New("invalid or expired action")
 
+const ChangeEmail = "change_email"
 const Verify = "verify_email"
+const SessionReset = "session_reset" // API only. Shares expiry, limits and cancellation with Reset.
 const Reset = "password_reset"
 
 func Random(n int) string         { b := make([]byte, n); rand.Read(b); return hex.EncodeToString(b) }
@@ -120,7 +123,7 @@ func (q *Queue) Enqueue(tx *gorm.DB, uid uint64, to, kind, text, ticket, key str
 }
 
 // Caller owns the users row lock (or just inserted it).
-func (q *Queue) Issue(tx *gorm.DB, uid uint64, email, purpose string) error {
+func (q *Queue) Issue(tx *gorm.DB, uid uint64, email, purpose, binding string) error {
 	var count int
 	var cooling bool
 	if err := tx.Raw(`SELECT COUNT(*),COALESCE(MAX(created_at>NOW()-INTERVAL 60 SECOND),0)
@@ -134,7 +137,11 @@ func (q *Queue) Issue(tx *gorm.DB, uid uint64, email, purpose string) error {
 		return err
 	}
 	token := Random(32)
-	key := Digest(token)
+	// Only the digest includes the session binding. Never deliver the session ID.
+	key := Digest(binding + token)
+	if purpose == Reset && binding != "" {
+		token = "session:" + token
+	}
 	ttl := 30
 	if purpose == Reset {
 		ttl = 15

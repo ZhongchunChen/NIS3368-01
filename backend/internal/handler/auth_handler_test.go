@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,9 +22,20 @@ import (
 )
 
 type stubUserStore struct {
-	users map[string]*model.User
+	pending *model.User
+	users   map[string]*model.User
 }
 
+func (f *stubUserStore) StageRegistration(ctx context.Context, email, hash, name string) error {
+	f.pending = &model.User{Email: email, PasswordHash: hash, Nickname: name, TokenVersion: 1, Role: 1, Status: 1, AIQuotaTier: 1}
+	return nil
+}
+func (f *stubUserStore) ConfirmRegistration(ctx context.Context, key, id string) error {
+	now := time.Now()
+	f.pending.EmailVerifiedAt = &now
+	f.pending.PublicID = id
+	return f.CreateUser(ctx, f.pending)
+}
 func (s *stubUserStore) CreateUser(ctx context.Context, user *model.User) error {
 	if _, ok := s.users[user.Email]; ok {
 		return repository.ErrDuplicateEmail
@@ -92,17 +104,13 @@ func (s *stubUserStore) SetNickname(_ context.Context, id string, version uint32
 	return gorm.ErrRecordNotFound
 }
 
-func (s *stubUserStore) ChangeEmail(_ context.Context, id string, version uint32, email string) (repository.CachedUserAuthState, error) {
-	for old, u := range s.users {
+func (s *stubUserStore) ChangeEmail(_ context.Context, id string, version uint32, email, binding string) error {
+	for _, u := range s.users {
 		if u.PublicID == id && u.TokenVersion == version {
-			delete(s.users, old)
-			u.Email = email
-			u.TokenVersion++
-			s.users[email] = u
-			return repository.CachedUserAuthState{Status: u.Status, Role: u.Role, TokenVersion: u.TokenVersion}, nil
+			return nil
 		}
 	}
-	return repository.CachedUserAuthState{}, gorm.ErrRecordNotFound
+	return gorm.ErrRecordNotFound
 }
 
 type stubAuthStateStore struct {
@@ -145,6 +153,12 @@ func TestAuthHandler_RegisterLoginLogoutAndRBAC(t *testing.T) {
 	jwtMgr, _ := service.NewJWTManager("handler-test-secret", "jiaoliu-test", time.Hour)
 	authSvc := service.NewAuthService(store, state, jwtMgr, loc, nil)
 	authH := NewAuthHandler(authSvc, 16*1024)
+	authH.captcha = captchaVerifier{"public", "secret", &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+		if req.FormValue("secret") != "secret" {
+			t.Fatal("missing secret")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"success":true,"hostname":"example.com"}`))}, nil
+	})}}
 
 	r := gin.New()
 	r.Use(middleware.RequestID())
@@ -155,12 +169,15 @@ func TestAuthHandler_RegisterLoginLogoutAndRBAC(t *testing.T) {
 	r.POST("/api/v1/auth/logout", requireAuth, authH.Logout)
 	r.POST("/api/v1/auth/change-password", requireAuth, authH.ChangePassword)
 	r.GET("/api/v1/users/me", requireAuth, authH.Me)
-	r.POST("/api/v1/users/me/nickname", requireAuth, authH.Nickname)
+	r.POST("/api/v1/users/me/nickname", requireAuth, middleware.RequireVerifiedEmail, authH.Nickname)
 	r.POST("/api/v1/users/me/email", requireAuth, authH.ChangeEmail)
 	r.DELETE("/api/v1/users/me", requireAuth, authH.DeleteMe)
 
 	doReq := func(method, path, body, token string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
+		if path == "/api/v1/auth/register" || path == "/api/v1/auth/login" {
+			body = strings.Replace(body, "{", `{"captcha":"valid",`, 1)
+		}
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
@@ -173,19 +190,27 @@ func TestAuthHandler_RegisterLoginLogoutAndRBAC(t *testing.T) {
 	}
 
 	// Register user A & user B
-	recA := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"a@example.test","password":"StrongPassword1!","nickname":"User A"}`, "")
-	if recA.Code != http.StatusCreated {
-		t.Fatalf("register A status = %d, want 201", recA.Code)
+	recA := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"a@example.test","password":"StrongPassword1!"}`, "")
+	if recA.Code != http.StatusOK || len(store.users) != 0 || strings.Contains(recA.Body.String(), "accessToken") {
+		t.Fatalf("register A status = %d, want pending", recA.Code)
 	}
 	if strings.Contains(recA.Body.String(), `"password_hash"`) || strings.Contains(recA.Body.String(), `"id":`) {
 		t.Fatalf("internal fields leaked in register response: %s", recA.Body.String())
 	}
+	if err := authSvc.ConfirmRegistration(context.Background(), strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	recA = doReq(http.MethodPost, "/api/v1/auth/login", `{"email":"a@example.test","password":"StrongPassword1!"}`, "")
 	var authA struct {
 		Data service.AuthResultDTO `json:"data"`
 	}
 	_ = json.Unmarshal(recA.Body.Bytes(), &authA)
 
 	recB := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"b@example.test","password":"StrongPassword1!","nickname":"User B"}`, "")
+	if err := authSvc.ConfirmRegistration(context.Background(), strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	recB = doReq(http.MethodPost, "/api/v1/auth/login", `{"email":"b@example.test","password":"StrongPassword1!"}`, "")
 	var authB struct {
 		Data service.AuthResultDTO `json:"data"`
 	}
@@ -247,8 +272,8 @@ func TestAuthHandler_RegisterLoginLogoutAndRBAC(t *testing.T) {
 	if got := doReq(http.MethodPost, "/api/v1/users/me/email", `{"email":"next@example.test","currentPassword":"StrongPassword1!"}`, authA.Data.AccessToken).Code; got != http.StatusOK {
 		t.Fatalf("change email status = %d", got)
 	}
-	if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusUnauthorized {
-		t.Fatal("old token still accepted after email change")
+	if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusOK {
+		t.Fatal("requesting email change revoked active session")
 	}
 
 	// Change password invalidates token B immediately
@@ -257,5 +282,45 @@ func TestAuthHandler_RegisterLoginLogoutAndRBAC(t *testing.T) {
 	}
 	if got := doReq(http.MethodGet, "/api/v1/users/me", "", authB.Data.AccessToken).Code; got != http.StatusUnauthorized {
 		t.Errorf("post-change-password /users/me status = %d, want 401", got)
+	}
+}
+
+type testTransport func(*http.Request) (*http.Response, error)
+
+func (f testTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCaptchaEnforcement(t *testing.T) {
+	h := NewAuthHandler(nil, 16384)
+	h.captcha = captchaVerifier{site: "visible", secret: "private", client: &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+		reply := `{"success":false}`
+		if req.FormValue("response") == "wrong-host" {
+			reply = `{"success":true,"hostname":"other.test"}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply))}, nil
+	})}}
+	r := gin.New()
+	r.POST("/login", h.Login)
+	r.POST("/register", h.Register)
+	r.POST("/forgot", h.ResetRequest)
+	r.GET("/config", h.CaptchaConfig)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest("GET", "/config", nil))
+	if strings.Contains(rec.Body.String(), "private") || !strings.Contains(rec.Body.String(), "visible") {
+		t.Fatal("unexpected public config")
+	}
+	for _, path := range []string{"/register", "/login", "/forgot"} {
+		for token, want := range map[string]int{"": 400, "failed": 403, "wrong-host": 403} {
+			rec := httptest.NewRecorder()
+			body := fmt.Sprintf(`{"email":"a@example.test","password":"testpass","captcha":%q}`, token)
+			if path == "/forgot" {
+				body = strings.Replace(body, `"password":"testpass",`, "", 1)
+			}
+			req := httptest.NewRequest("POST", path, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			r.ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Errorf("%s %s got %d", path, token, rec.Code)
+			}
+		}
 	}
 }

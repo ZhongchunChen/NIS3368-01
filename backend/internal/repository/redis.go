@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -28,9 +29,10 @@ const (
 // Status == 0 represents a soft-deleted tombstone so stale cache fills can never revive
 // a deleted account's prior token_version.
 type CachedUserAuthState struct {
-	Status       uint8  `json:"status"`
-	TokenVersion uint32 `json:"token_version"`
-	Role         uint8  `json:"role"`
+	EmailVerified bool   `json:"email_verified"`
+	Status        uint8  `json:"status"`
+	TokenVersion  uint32 `json:"token_version"`
+	Role          uint8  `json:"role"`
 }
 
 // monotonicUserStateScript atomically writes user auth state only when no newer
@@ -46,7 +48,8 @@ local cur = redis.call("GET", key)
 if cur then
   local ok, decoded = pcall(cjson.decode, cur)
   if ok and decoded and decoded.token_version then
-    if tonumber(decoded.token_version) > incomingVer then
+    if tonumber(decoded.token_version) > incomingVer or
+       (tonumber(decoded.token_version) == incomingVer and decoded.email_verified and not cjson.decode(payload).email_verified) then
       return 0
     end
   end
@@ -160,7 +163,7 @@ func (s *RedisAuthStateStore) GetUserAuthState(ctx context.Context, publicID str
 		return CachedUserAuthState{}, false, err
 	}
 	raw, ok := values[0].(string)
-	if !ok || values[1] != nil {
+	if !ok || values[1] != nil || !strings.Contains(raw, `"email_verified":`) {
 		return CachedUserAuthState{}, false, nil
 	}
 	var state CachedUserAuthState

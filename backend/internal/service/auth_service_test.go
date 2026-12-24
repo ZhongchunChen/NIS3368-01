@@ -20,6 +20,7 @@ import (
 )
 
 type fakeUserStore struct {
+	pending    *model.User
 	byEmail    map[string]*model.User
 	byPublicID map[string]*model.User
 	nextID     uint64
@@ -33,6 +34,16 @@ func newFakeUserStore() *fakeUserStore {
 	}
 }
 
+func (f *fakeUserStore) StageRegistration(ctx context.Context, email, hash, name string) error {
+	f.pending = &model.User{Email: email, PasswordHash: hash, Nickname: name, TokenVersion: 1, Role: 1, Status: 1, AIQuotaTier: 1}
+	return nil
+}
+func (f *fakeUserStore) ConfirmRegistration(ctx context.Context, key, id string) error {
+	now := time.Now()
+	f.pending.EmailVerifiedAt = &now
+	f.pending.PublicID = id
+	return f.CreateUser(ctx, f.pending)
+}
 func (f *fakeUserStore) CreateUser(ctx context.Context, user *model.User) error {
 	if _, exists := f.byEmail[user.Email]; exists {
 		return repository.ErrDuplicateEmail
@@ -207,7 +218,7 @@ func TestAuthService_LifecycleRevocationAndAuditLogs(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Register
-	reg, err := svc.Register(ctx, RegisterInput{
+	reg, err := registerAndLogin(svc, ctx, RegisterInput{
 		Email:    "  Alice@Example.Test ",
 		Password: "StrongPassword123!",
 		Nickname: "Alice",
@@ -286,7 +297,7 @@ func TestAuthService_LifecycleRevocationAndAuditLogs(t *testing.T) {
 	if _, err := svc.AuthenticateToken(ctx, loginRes3.AccessToken); err == nil {
 		t.Errorf("expected deleted account token to be rejected")
 	}
-	if _, err := svc.Register(ctx, RegisterInput{Email: "alice@example.test", Password: "ReRegisteredPassword1!"}); err != nil {
+	if err := svc.Register(ctx, RegisterInput{Email: "alice@example.test", Password: "ReRegisteredPassword1!"}); err != nil {
 		t.Errorf("expected re-registration of same email after soft-delete to succeed, got %v", err)
 	}
 
@@ -311,7 +322,7 @@ func TestAuthService_StaleCacheFillCannotOverwriteRevocation(t *testing.T) {
 	svc.bcryptCost = bcrypt.MinCost
 	ctx := context.Background()
 
-	reg, err := svc.Register(ctx, RegisterInput{Email: "race@example.test", Password: "InitialPassword1!"})
+	reg, err := registerAndLogin(svc, ctx, RegisterInput{Email: "race@example.test", Password: "InitialPassword1!"})
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -362,4 +373,14 @@ func simulateStatusChange(ctx context.Context, store *fakeUserStore, cache *fake
 		return err
 	}
 	return cache.SetUserAuthState(ctx, id, next, time.Minute)
+}
+
+func registerAndLogin(s *AuthService, ctx context.Context, in RegisterInput) (AuthResultDTO, error) {
+	if err := s.Register(ctx, in); err != nil {
+		return AuthResultDTO{}, err
+	}
+	if err := s.ConfirmRegistration(ctx, strings.Repeat("a", 64)); err != nil {
+		return AuthResultDTO{}, err
+	}
+	return s.Login(ctx, LoginInput{Email: in.Email, Password: in.Password, ClientIP: in.ClientIP})
 }
