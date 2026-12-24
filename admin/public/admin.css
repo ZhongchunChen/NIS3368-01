@@ -36,3 +36,12 @@ dialog .stack {margin:10px 0;width:100%}
 .note {background:#fff4d6;padding:12px}
 #notice:not(:empty) {position:fixed;bottom:12px;left:4%;right:4%;background:#17303b;color:white;padding:12px;border-radius:8px}
 @media(max-width:640px){.thread {display:block}nav button{padding:10px}header{padding-block:10px}form input{width:100%}}
+.sections {border-bottom:1px solid var(--line);margin-bottom:20px}
+.sections button {background:transparent;border:none;border-radius:0;padding:8px 12px}
+.sections [aria-current] {box-shadow:inset 0 -3px var(--accent)}
+.grid button.panel {text-align:left}
+details {margin-block:20px}
+summary {cursor:pointer;color:var(--accent);font-weight:600}
+[role=alert]:not(:empty) {color:#9f2730}
+dialog textarea:disabled {color:#53676c;background:#edf1f3}
+.panel.alert {background:#fff6eb;border-color:#d9ad72;color:#753c0c}

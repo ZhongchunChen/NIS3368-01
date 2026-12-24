@@ -6,14 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
-	"gorm.io/gorm"
 )
 
 func decode(r *http.Request, dst any) bool {
@@ -27,9 +30,41 @@ func respond(w http.ResponseWriter, value any) {
 }
 func fail(w http.ResponseWriter, status int) { http.Error(w, http.StatusText(status), status) }
 
+type resultWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *resultWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+func (w *resultWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+var edgeID = regexp.MustCompile("^[a-f0-9]{32}$")
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	result := &resultWriter{w, http.StatusOK}
+	s.serve(result, r)
+	if r.URL.Path != "/healthz" {
+		elapsed := time.Since(started)
+		s.Traffic.Record(result.status, elapsed)
+		// Never log arbitrary paths or query strings (ticket IDs, search inputs).
+		route := strings.TrimPrefix(r.URL.Path, "/ops/v1/")
+		if route != "session" && !allowed("owner", route) {
+			route = "unknown"
+		}
+		slog.Info("http request completed", "request_id", w.Header().Get("X-Request-ID"), "route", route, "method", r.Method, "status", result.status, "latency_ms", elapsed.Milliseconds())
+	}
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	id := mailer.Random(16)
+	id := r.Header.Get("X-Request-ID")
+	if !edgeID.MatchString(id) {
+		id = mailer.Random(16)
+	}
 	w.Header().Set("X-Request-ID", id)
 	origin, _ := url.Parse(s.Origin)
 	if r.Host != origin.Host || r.Header.Get("Authorization") != "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
@@ -117,7 +152,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400)
 		return
 	}
-	high := path == "status" || path == "suppressions" || path == "accounts" || path == "rankings"
+	high := path == "status" || path == "suppressions" || path == "accounts" || path == "rankings" || path == "advisors"
 	if high && (strings.TrimSpace(in.Reason) == "" || !s.limit(r.Context(), "factor:"+v.Name, 10)) {
 		fail(w, 403)
 		return
@@ -142,6 +177,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		audit(db, v.Name, in.Target, path, "", id, "failed", "", "")
+		if errors.Is(err, staleReview) {
+			s.Catalog.Invalidate()
+		}
 		if errors.Is(err, denied) {
 			fail(w, 403)
 		} else if errors.Is(err, mailer.ErrLimit) {

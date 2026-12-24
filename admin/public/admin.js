@@ -2,11 +2,14 @@
 const main = document.querySelector("main"), nav = document.querySelector("nav");
 const identity = document.querySelector("#identity"), dialog = document.querySelector("dialog");
 const notice = document.querySelector("#notice");
-const titles = {overview:"概览", users:"用户", tickets:"反馈与勘误", review:"待核邮件", corrections:"修订线索",
-  "mail-jobs":"邮件投递", suppressions:"抑制名单", rankings:"学科排名", audit:"审计", accounts:"管理员"};
+const titles = {overview:"概览",runtime:"运行看板", users:"用户", tickets:"反馈与勘误", review:"待核邮件", maintenance:"数据维护",
+  "mail-jobs":"邮件投递", suppressions:"抑制名单", audit:"审计", accounts:"管理员"};
 const pages = {support:["overview","users","tickets","review"], accounts:["overview","users"],
-  ops:["overview","mail-jobs","suppressions","rankings"], data:["overview","corrections","rankings"], audit:["audit"], owner:Object.keys(titles)};
-const labels = {id:"编号",name:"账号",role:"角色",enabled:"启用",public_id:"用户 ID",email:"邮箱",status:"状态",
+  ops:["overview","runtime","mail-jobs","suppressions","maintenance"], data:["overview","maintenance"], audit:["audit"], owner:Object.keys(titles)};
+const labels = {service:"服务",requests:"请求数",client_errors:"4xx",server_errors:"5xx",mean_ms:"平均延迟 / ms",p95:"P95",
+  hour_start:"小时",day_key:"日期",semantic:"语义匹配",keywords:"关键词降级",fallback_percent:"降级率 (%)",age_seconds:"距今 (秒)",
+  phase:"阶段",scheduled:"方式",batch:"批次",appointment_id:"任职 ID",missing:"缺失字段",field_name:"字段",revision:"版本",decision:"决定",evidence_url:"依据链接",
+  base_value:"采集基线",manual_value:"人工值",source_version:"来源版本",ticket_id:"关联反馈",id:"编号",name:"账号",role:"角色",enabled:"启用",public_id:"用户 ID",email:"邮箱",status:"状态",
   email_verified_at:"邮箱验证时间",is_edu_verified:"校园认证",ai_quota_tier:"配额等级",created_at:"创建时间",updated_at:"更新时间",
   category:"分类",subject:"主题",assignee:"负责人",advisor_appointment_id:"导师任职",correction:"待修订",body:"正文",
   template_type:"模板",masked:"收件地址",attempts:"尝试次数",failure:"投递结果",expires_at:"过期时间",next_attempt_at:"计划时间",
@@ -62,8 +65,8 @@ function enter(data) {
   return selectPage(pages[data.Role][0]);
 }
 function selectPage(next) {
-  page=next; offset=0; filters={};
-  for(const button of nav.children) button.toggleAttribute("aria-current",button.dataset.page===page);
+  page=next==="maintenance"?maintenance.sections(session.Role)[0]:next; offset=0; filters={};
+  for(const button of nav.children) button.toggleAttribute("aria-current",button.dataset.page===(Object.hasOwn(maintenance.names,page)?"maintenance":page));
   return load();
 }
 function buttons(list,target) {
@@ -76,6 +79,8 @@ function controls(row) {
     case "review": return buttons(["dismiss"],row.id);
     case "suppressions": return buttons(["release"],row.email_hash);
     case "mail-jobs": return row.status==="pending" && row.attempts>0 ? buttons(["retry"],row.id) : "";
+    case "advisors": return row.appointment_id?`<button data-inspect="${esc(row.appointment_id)}">核对与修订</button>`:"";
+    case "corrections": return row.advisor_appointment_id?`<button data-inspect="${esc(row.advisor_appointment_id)}" data-ticket="${esc(row.id)}">核对与修订</button>`:"";
     case "rankings": return row.status==="staged" && row.release_id ? buttons(["publish","reject"],row.release_id) : "";
     case "accounts": return row.name!==session.Name && Number(row.enabled) ? buttons(["role","disable"],row.name) : "";
     default: return "";
@@ -84,14 +89,14 @@ function controls(row) {
 function cell(k,value) {
   if(k==="status") return esc(statusNames[value] || value);
   if(["enabled","correction","is_edu_verified"].includes(k)) return Number(value)?"是":"否";
-  if(typeof value==="string" && /^\d{4}-\d\d-\d\dT/.test(value) && (k.endsWith("_at")||k==="day")) return esc(value.slice(0,19).replace("T"," "));
+  if(typeof value==="string" && /^\d{4}-\d\d-\d\dT/.test(value) && (k.endsWith("_at")||["day","hour_start","day_key"].includes(k))) return esc(value.slice(0,19).replace("T"," "));
   return esc(value);
 }
 function table(rows) {
   if(!rows.length) return "<p>暂无记录</p>";
   const keys=Object.keys(rows[0]).filter(k=>k!=="email_hash");
   const edit=rows.some(controls);
-  return `<div class="scroll"><table><thead><tr>${keys.map(k=>`<th>${esc(labels[k]||k)}</th>`).join("")}${edit?"<th>操作</th>":""}</tr></thead>
+  return `<div class="scroll"><table><thead><tr>${keys.map(k=>`<th>${esc(k==="name"&&page==="advisors"?"姓名":labels[k]||k)}</th>`).join("")}${edit?"<th>操作</th>":""}</tr></thead>
     <tbody>${rows.map(row=>`<tr>${keys.map(k=>`<td>${cell(k,row[k])}</td>`).join("")}${edit?`<td>${controls(row)}</td>`:""}</tr>`).join("")}</tbody></table></div>`;
 }
 function overview(data) {
@@ -114,6 +119,7 @@ function overview(data) {
     <details><summary>今日观测记录</summary>${table(data.metrics)}</details>`;
 }
 function search() {
+  if(page==="advisors")return maintenance.search();
   const fields={users:["query"],audit:["actor","target","result","request_id","from","to"],tickets:["category","status"]}[page];
   if(!fields) return "";
   const names={query:"完整邮箱或用户 ID",from:"开始日期",to:"结束日期",...labels};
@@ -121,11 +127,16 @@ function search() {
 }
 async function load() {
   version++;
-  main.innerHTML=`<h1>${titles[page]}</h1>${search()}`;
+  const managed=Object.hasOwn(maintenance.names,page);
+  main.innerHTML=`<h1>${managed?titles.maintenance:titles[page]}</h1>${managed?maintenance.tabs():""}${search()}`;
   if(page==="users"&&!filters.query) return;
   const params=new URLSearchParams({...filters,page:offset});
   const data=page==="users"?await api("users",filters):await api((page==="review"?"tickets?review=1&":page+"?")+params);
-  if(page==="rankings") {
+  if(page==="runtime") {
+    main.insertAdjacentHTML("beforeend",runtimePanel(data));
+  } else if(page==="advisors"||page==="quality") {
+    main.insertAdjacentHTML("beforeend",page==="advisors"?maintenance.listing(data):maintenance.quality(data));
+  } else if(page==="rankings") {
     main.insertAdjacentHTML("beforeend",`<div class="tools">${buttons(["trigger-ranking"],"rankings")}</div>
       <h2>排名版本（已发布 / 待审）</h2>${table(data.releases||[])}
       <h2>手动更新任务队列</h2>${table(data.jobs||[])}`);
@@ -136,7 +147,8 @@ async function load() {
     const link=document.createElement("a");link.download="corrections.json";link.textContent="导出本页 JSON";
     link.href="data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(data,null,2));main.append(link);
   }
-  main.insertAdjacentHTML("beforeend",`<div class="tools">${offset?'<button data-step="-1">上一页</button>':""}<button data-step="0">刷新</button>${data.length===50?'<button data-step="1">下一页</button>':""}</div>`);
+  const more = page==="advisors"?data.total>(offset+1)*50:page==="rankings"?[data.releases,data.jobs].some(list=>list?.length===50):data.length===50;
+  main.insertAdjacentHTML("beforeend",`<div class="tools">${offset?'<button data-step="-1">上一页</button>':""}<button data-step="0">刷新</button>${more?'<button data-step="1">下一页</button>':""}</div>`);
 }
 function popup(html) {
   dialog.innerHTML='<div class="tools"><button data-cancel>返回</button></div>'+html;
@@ -203,6 +215,8 @@ document.addEventListener("click",async event=>{
     if("logout" in d) {await api("session",{},"DELETE");clear();}
     if("cancel" in d) dialog.close();
     if(d.page) await selectPage(d.page);
+    if(d.inspect) await maintenance.inspect(d.inspect,d.ticket);
+    if(d.filter) {page="advisors";offset=0;filters={state:d.filter};await load();}
     if(d.step) {offset+=Number(d.step);await load();}
     if(d.action) await actionForm(d.action,d.target);
   } catch(error) {report(error);}
@@ -227,4 +241,4 @@ document.addEventListener("submit",async event=>{
 });
 dialog.addEventListener("close",()=>dialog.replaceChildren());
 window.addEventListener("pagehide",clear);
-api("session").then(enter).catch(clear);
+window.addEventListener("DOMContentLoaded",()=>api("session").then(enter).catch(clear));

@@ -3,19 +3,21 @@ package ops
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"gorm.io/gorm"
+
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
-	"gorm.io/gorm"
 )
 
 type change struct {
-	Target, Action, Reason, Body, Code, Value string
-	Provider, Discipline, Mode                string
-	Year                                      int
+	Field, Source, SourceVersion, Evidence, Ticket string
+	Revision                                       uint32
+	Target, Action, Reason, Body, Code, Value      string
+	Provider, Discipline, Mode                     string
+	Year                                           int
 }
 
 var releaseIDOK = regexp.MustCompile("^[0-9a-f]{64}$")
@@ -31,6 +33,8 @@ func changed(r *gorm.DB) error {
 }
 func (s *Server) apply(tx *gorm.DB, v session, path string, in change, out map[string]any) (string, string, error) {
 	switch path {
+	case "advisors":
+		return s.reviseAdvisor(tx, v, in)
 	case "accounts":
 		if in.Target == v.Name {
 			return "", "", denied
@@ -78,7 +82,7 @@ func validateRankingTrigger(in change) error {
 	if !discipline.ValidRankingProvider(in.Provider) {
 		return denied
 	}
-	if !slices.Contains([]string{"cs", "math", discipline.Micro, discipline.Bio}, in.Discipline) {
+	if _, ok := discipline.Lookup(in.Discipline); !ok {
 		return denied
 	}
 	if in.Provider == "csrankings" && in.Discipline != "cs" {

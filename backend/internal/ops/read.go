@@ -5,8 +5,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"gorm.io/gorm"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 )
 
 type data = map[string]any
@@ -22,6 +23,12 @@ func (s *Server) read(db *gorm.DB, v session, path string, r *http.Request) (any
 	page, _ := strconv.Atoi(p.Get("page"))
 	offset := min(max(page, 0), 10000) * 50
 	switch path {
+	case "runtime":
+		return s.runtime(db, r)
+	case "quality":
+		return s.quality(db, r)
+	case "advisors":
+		return s.readAdvisors(db, r, offset)
 	case "overview":
 		return s.overview(db, v, r)
 	case "accounts":

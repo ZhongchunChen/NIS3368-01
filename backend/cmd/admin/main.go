@@ -2,12 +2,15 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -16,9 +19,11 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/ops"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/private"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/telemetry"
 )
 
 func main() {
+	telemetry.ConfigureLogs("admin")
 	key, err := mailer.Cipher(private.Required("ADMIN_KEY"))
 	if err != nil {
 		log.Fatal(err)
@@ -46,13 +51,29 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s.Catalog = &discipline.Store{DB: s.DB, Enabled: []string{"cs", "math", "microelectronics", "bio"}}
+	s.Catalog = &discipline.Store{DB: s.DB, Enabled: discipline.IDs(), Raw: true}
 	addr := os.Getenv("ADMIN_LISTEN")
 	if addr == "" {
 		addr = ":8080"
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	s.Traffic = &telemetry.Counter{}
+	go s.Traffic.Run(ctx, s.DB, "admin")
 	srv := http.Server{Addr: addr, Handler: &s, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Fatal(srv.ListenAndServe())
+	stopped := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdown)
+		s.Traffic.Flush(shutdown, s.DB, "admin")
+		close(stopped)
+	}()
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+	<-stopped
 }
 
 // Never log raw database errors, which can include submitted values.
