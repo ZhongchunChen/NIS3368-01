@@ -43,19 +43,31 @@ class RankingCollectorsTest(unittest.TestCase):
         self.assertEqual(bundle["rows"][2]["rank_display"], "3")
 
     def test_gras_collector_handles_bands_and_ee_scope(self):
-        payload = json.dumps({
-            "data": {
-                "rankings": [
-                    {"univNameEn": "Massachusetts Institute of Technology", "ranking": "1", "score": "100.0"},
-                    {"univNameEn": "Yale University", "ranking": "51-75", "score": ""},
-                ]
-            }
-        }).encode("utf-8")
-        bundle = providers.collect_gras("microelectronics", 2026, fetcher=lambda _url: payload)
+        path = "/rankings/gras/2025/AS0202"
+        asset = f"/_nuxt/static/12345{path}/payload.js"
+        payload = (
+            f'__NUXT_JSONP__("{path}", (function(a,b,c,d,e,$f){{return {{'
+            'filterUnivData:[a],univList:[{ranking:a,univNameEn:b,score:c,indData:{}},'
+            '{ranking:d,univNameEn:e,score:$f,indData:{}}],deepUnivData:[]}}'
+            '("1","Massachusetts Institute of Technology","100.0","51-75","Yale University","")));'
+        )
+        pages = {
+            providers.GRAS_ORIGIN + path: f'<link rel="preload" href="{asset}">'.encode(),
+            providers.GRAS_ORIGIN + asset: payload.encode(),
+        }
+        bundle = providers.collect_gras("microelectronics", 2025, fetcher=pages.__getitem__)
+        self.assertEqual(len(bundle["rows"]), 2)
+        self.assertEqual(bundle["rows"][0]["score"], 100)
+        self.assertEqual(bundle["rows"][0]["source_url"], providers.GRAS_ORIGIN + path)
         self.assertEqual(bundle["subject_label"], "EE")
         self.assertEqual(bundle["rows"][1]["rank_min"], 51)
         self.assertEqual(bundle["rows"][1]["rank_max"], 75)
         self.assertEqual(bundle["rows"][1]["rank_display"], "51-75")
+
+    def test_gras_rejects_unrelated_page(self):
+        for discipline, code in (("cs", "AS0210"), ("math", "AS0101"), ("bio", "AS0301")):
+            with self.subTest(discipline=discipline), self.assertRaisesRegex(ValueError, code):
+                providers.collect_gras(discipline, 2025, fetcher=lambda _: b'<link href="/_nuxt/static/1/rankings/gras/2024/AS0210/payload.js">')
 
     def test_usnews_and_qs_require_csv_import_not_fragile_scraping(self):
         with self.assertRaises(ValueError):

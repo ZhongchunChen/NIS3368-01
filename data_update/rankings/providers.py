@@ -6,6 +6,7 @@ import io
 import json
 import math
 import os
+import re
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -19,7 +20,7 @@ CSRANKINGS_AUTHOR_CSV_URL = (
     "https://raw.githubusercontent.com/emeryberger/CSrankings/gh-pages/generated-author-info.csv"
 )
 OPENALEX_WORKS_API_URL = "https://api.openalex.org/works"
-GRAS_RANK_API_URL = "https://www.shanghairanking.com/api/pub/v1/gras/rank"
+GRAS_ORIGIN = "https://www.shanghairanking.com"
 
 # OpenAlex field/subfield/topic filters per Jiaoliu discipline.
 OPENALEX_FILTERS = {
@@ -323,6 +324,31 @@ def collect_openalex(
     )
 
 
+def _gras_rows(fetcher, path: str) -> list[dict]:
+    # The rendered table shows only the first page. Nuxt preloads the full list.
+    html = fetcher(GRAS_ORIGIN + path).decode("utf-8")
+    asset = re.search(r'href="(/_nuxt/static/\d+' + re.escape(path) + r'/payload\.js)"', html)
+    ir.check(asset is not None, f"GRAS payload link missing for {path}")
+    payload = fetcher(GRAS_ORIGIN + asset[1]).decode("utf-8").strip()
+
+    # Read the JSON argument table and field references without executing remote JS.
+    prefix = f'__NUXT_JSONP__("{path}", (function('
+    ir.check(payload.startswith(prefix) and payload.endswith(")));"), f"unexpected GRAS payload for {path}")
+    params, _, body = payload[len(prefix):-4].partition("){")
+    body, _, args = body.rpartition("}(")
+    values = dict(zip(params.split(","), json.loads("[" + args + "]"), strict=True))
+    _, _, tail = body.partition("univList:[")
+    records, end, _ = tail.partition("]")
+    ir.check(records and end, f"GRAS university list missing for {path}")
+    rows = []
+    for record in records.split("},{"):
+        fields = dict(re.findall(r"(?:^|[,{])(ranking|univNameEn|score):([\w$]+)(?=[,}])", record))
+        ir.check(all(fields.get(key) in values for key in ("ranking", "univNameEn")),
+                 f"unexpected GRAS university record for {path}")
+        rows.append({key: values.get(ref) for key, ref in fields.items()})
+    return rows
+
+
 def collect_gras(
     discipline_id: str,
     edition_year: int,
@@ -337,16 +363,14 @@ def collect_gras(
     if extra_aliases:
         aliases.update({ir.normalize_name(k): v for k, v in extra_aliases.items()})
 
-    url = f"{GRAS_RANK_API_URL}?{urllib.parse.urlencode({'year': edition_year, 'subj_code': subject_code})}"
-    payload = json.loads(fetcher(url).decode("utf-8"))
-    rankings = (payload.get("data") or {}).get("rankings") or payload.get("rankings") or []
-    ir.check(isinstance(rankings, list) and len(rankings) > 0, f"GRAS returned no rankings for {subject_code}")
+    path = f"/rankings/gras/{edition_year}/{subject_code}"
+    rankings = _gras_rows(fetcher, path)
 
     used_schools: dict[str, dict] = {}
     alias_rows: list[tuple[str, str, str]] = []
     rows: list[dict] = []
     seen: set[str] = set()
-    page_url = f"https://www.shanghairanking.com/rankings/gras/{edition_year}/{subject_code}"
+    page_url = GRAS_ORIGIN + path
     for item in rankings:
         name = (item.get("univNameEn") or item.get("name") or "").strip()
         rank_raw = str(item.get("ranking") or item.get("rank") or "").strip()

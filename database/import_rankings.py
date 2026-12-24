@@ -54,10 +54,10 @@ PROVIDERS = {
         "short_name": "GRAS",
         "mode": "collect",
         "disciplines": {
-            "cs": ("RS0210", "CS", "软科 GRAS Computer Science & Engineering，Top 50 后为区间名次"),
-            "math": ("RS0101", "Math", "软科 GRAS Mathematics，Top 50 后为区间名次"),
-            "microelectronics": ("RS0209", "EE", "软科 GRAS 宽口径 Electrical & Electronic Engineering，非独立微电子榜"),
-            "bio": ("RS0301", "Bio", "软科 GRAS Biological Sciences，Top 50 后为区间名次"),
+            "cs": ("AS0210", "CS", "软科 GRAS Computer Science & Engineering，Top 50 后为区间名次"),
+            "math": ("AS0101", "Math", "软科 GRAS Mathematics，Top 50 后为区间名次"),
+            "microelectronics": ("AS0202", "EE", "软科 GRAS 宽口径 Electrical & Electronic Engineering，非独立微电子榜"),
+            "bio": ("AS0301", "Bio", "软科 GRAS Biological Sciences，Top 50 后为区间名次"),
         },
     },
     "qs_subject": {
