@@ -702,12 +702,12 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 			t.Fatalf("/users/me/quota unexpected: status=%d body=%s", recQuota.Code, recQuota.Body.String())
 		}
 
-		// Horizontal & vertical escalation blocked (403)
-		if got := doReq(http.MethodGet, "/api/v1/users/"+authB.Data.User.PublicID, "", authA.Data.AccessToken).Code; got != http.StatusForbidden {
-			t.Errorf("horizontal escalation status = %d, want 403", got)
+		// Horizontal & vertical escalation blocked (404)
+		if got := doReq(http.MethodGet, "/api/v1/users/"+authB.Data.User.PublicID, "", authA.Data.AccessToken).Code; got != http.StatusNotFound {
+			t.Errorf("horizontal escalation status = %d, want 404", got)
 		}
-		if got := doReq(http.MethodPost, "/api/v1/admin/users/"+authB.Data.User.PublicID+"/status", `{"status":2}`, authA.Data.AccessToken).Code; got != http.StatusForbidden {
-			t.Errorf("vertical escalation status = %d, want 403", got)
+		if got := doReq(http.MethodPost, "/api/v1/admin/users/"+authB.Data.User.PublicID+"/status", `{"status":2}`, authA.Data.AccessToken).Code; got != http.StatusNotFound {
+			t.Errorf("vertical escalation status = %d, want 404", got)
 		}
 
 		// Logout blacklists jti in Redis -> subsequent call returns 401

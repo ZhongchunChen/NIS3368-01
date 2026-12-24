@@ -144,8 +144,6 @@ func TestAuthHandler_RegisterLoginLogoutAndRBAC(t *testing.T) {
 	r.POST("/api/v1/auth/change-password", requireAuth, authH.ChangePassword)
 	r.GET("/api/v1/users/me", requireAuth, authH.Me)
 	r.DELETE("/api/v1/users/me", requireAuth, authH.DeleteMe)
-	r.GET("/api/v1/users/:public_id", requireAuth, middleware.RequireSelfOrRole("public_id", model.UserRoleAdmin), authH.GetUser)
-	r.POST("/api/v1/admin/users/:public_id/status", requireAuth, middleware.RequireRole(model.UserRoleAdmin), authH.AdminUpdateUserStatus)
 
 	doReq := func(method, path, body, token string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -190,15 +188,15 @@ func TestAuthHandler_RegisterLoginLogoutAndRBAC(t *testing.T) {
 		t.Errorf("code = %q, want %q", env.Error.Code, response.CodeInvalidBody)
 	}
 
-	// /users/me succeeds for A; horizontal access to B returns 403; vertical access to admin returns 403
+	// /users/me succeeds for A; horizontal access to B returns 404; vertical access to admin returns 404
 	if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusOK {
 		t.Errorf("/users/me status = %d, want 200", got)
 	}
-	if got := doReq(http.MethodGet, "/api/v1/users/"+authB.Data.User.PublicID, "", authA.Data.AccessToken).Code; got != http.StatusForbidden {
-		t.Errorf("horizontal access status = %d, want 403", got)
+	if got := doReq(http.MethodGet, "/api/v1/users/"+authB.Data.User.PublicID, "", authA.Data.AccessToken).Code; got != http.StatusNotFound {
+		t.Errorf("horizontal access status = %d, want 404", got)
 	}
-	if got := doReq(http.MethodPost, "/api/v1/admin/users/"+authB.Data.User.PublicID+"/status", `{"status":2}`, authA.Data.AccessToken).Code; got != http.StatusForbidden {
-		t.Errorf("vertical escalation status = %d, want 403", got)
+	if got := doReq(http.MethodPost, "/api/v1/admin/users/"+authB.Data.User.PublicID+"/status", `{"status":2}`, authA.Data.AccessToken).Code; got != http.StatusNotFound {
+		t.Errorf("vertical escalation status = %d, want 404", got)
 	}
 
 	// Logout invalidates token A immediately

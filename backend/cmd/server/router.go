@@ -9,7 +9,6 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
-	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
 )
 
@@ -123,10 +122,6 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 			usersGroup.GET("/me", deps.AuthHandler.Me)
 			usersGroup.GET("/me/quota", deps.AuthHandler.MeQuota)
 			usersGroup.DELETE("/me", sameOrigin, deps.AuthHandler.DeleteMe)
-			usersGroup.GET("/:public_id", middleware.RequireSelfOrRole("public_id", model.UserRoleAdmin), deps.AuthHandler.GetUser)
-
-			adminGroup := apiV1.Group("/admin", requireAuth, middleware.RequireRole(model.UserRoleAdmin))
-			adminGroup.POST("/users/:public_id/status", sameOrigin, deps.AuthHandler.AdminUpdateUserStatus)
 		}
 	}
 

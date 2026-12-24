@@ -81,6 +81,7 @@ type MySQLConfig struct {
 }
 
 type RedisConfig struct {
+	TLS      bool
 	Addr     string
 	Password string
 	DB       int
@@ -171,6 +172,10 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	allowedOrigins := parseCSVLower(getStr("ALLOWED_ORIGINS", ""))
+	if origin := getStr("APP_PUBLIC_ORIGIN", ""); origin != "" {
+		allowedOrigins = []string{origin}
+		allowedHosts = []string{strings.TrimPrefix(strings.TrimPrefix(origin, "https://"), "http://")}
+	}
 	if len(allowedOrigins) == 0 && appEnv != "production" {
 		allowedOrigins = []string{
 			"http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
@@ -315,7 +320,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.New("RESULT_REDIS_PASSWORD requires RESULT_REDIS_ADDR")
 	}
 	cfg := Config{
-		ResultRedis:     RedisConfig{Addr: resultAddr, Password: resultPassword},
+		ResultRedis:     RedisConfig{TLS: getStr("REDIS_TLS", "") == "true", Addr: resultAddr, Password: resultPassword},
 		AppEnv:          appEnv,
 		DisableMatching: !matching,
 		V2Disciplines:   disciplines,
@@ -354,6 +359,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 			DSN: mysqlDSN,
 		},
 		Redis: RedisConfig{
+			TLS:      getStr("REDIS_TLS", "") == "true",
 			Addr:     redisAddr,
 			Password: getStr("REDIS_PASSWORD", ""),
 			DB:       redisDB,

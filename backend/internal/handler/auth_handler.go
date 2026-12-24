@@ -2,7 +2,6 @@ package handler
 
 import (
 	"errors"
-	"regexp"
 
 	"github.com/gin-gonic/gin"
 
@@ -11,10 +10,8 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
 )
 
-var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-
 // AuthHandler serves account registration, login, logout, profile, quota,
-// password change, soft-deletion, and admin status controls.
+// password change, and soft-deletion.
 type AuthHandler struct {
 	auth             *service.AuthService
 	quotas           *service.QuotaService
@@ -48,10 +45,6 @@ type loginRequest struct {
 type changePasswordRequest struct {
 	CurrentPassword *string `json:"currentPassword"`
 	NewPassword     *string `json:"newPassword"`
-}
-
-type adminUserStatusRequest struct {
-	Status *uint8 `json:"status"`
 }
 
 // Register serves POST /api/v1/auth/register.
@@ -207,24 +200,6 @@ func (h *AuthHandler) MeQuota(c *gin.Context) {
 	response.OK(c, status)
 }
 
-// GetUser serves GET /api/v1/users/:public_id (protected by RequireSelfOrRole).
-func (h *AuthHandler) GetUser(c *gin.Context) {
-	if !ValidateAllowedParams(c) {
-		return
-	}
-	targetID := c.Param("public_id")
-	if !uuidPattern.MatchString(targetID) {
-		response.BadRequest(c, response.CodeInvalidParam, "invalid user public_id")
-		return
-	}
-	profile, err := h.auth.GetProfile(c.Request.Context(), targetID)
-	if err != nil {
-		handleAuthError(c, err)
-		return
-	}
-	response.OK(c, profile)
-}
-
 // DeleteMe serves DELETE /api/v1/users/me (soft-deletes and rewrites email).
 func (h *AuthHandler) DeleteMe(c *gin.Context) {
 	if !ValidateAllowedParams(c) {
@@ -240,38 +215,6 @@ func (h *AuthHandler) DeleteMe(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"deleted": true})
-}
-
-// AdminUpdateUserStatus serves POST /api/v1/admin/users/:public_id/status.
-func (h *AuthHandler) AdminUpdateUserStatus(c *gin.Context) {
-	if !ValidateAllowedParams(c) {
-		return
-	}
-	caller, ok := middleware.GetAuthUser(c)
-	if !ok {
-		response.Unauthorized(c, "authentication required")
-		return
-	}
-	targetID := c.Param("public_id")
-	if !uuidPattern.MatchString(targetID) {
-		response.BadRequest(c, response.CodeInvalidParam, "invalid user public_id")
-		return
-	}
-
-	var req adminUserStatusRequest
-	if !middleware.DecodeStrictJSON(c, h.maxJSONBodyBytes, &req) {
-		return
-	}
-	if req.Status == nil {
-		response.BadRequest(c, response.CodeInvalidField, "status is required")
-		return
-	}
-
-	if err := h.auth.SetUserStatus(c.Request.Context(), caller.PublicID, targetID, *req.Status); err != nil {
-		handleAuthError(c, err)
-		return
-	}
-	response.OK(c, gin.H{"publicId": targetID, "status": *req.Status})
 }
 
 func handleAuthError(c *gin.Context, err error) {

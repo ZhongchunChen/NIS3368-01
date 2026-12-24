@@ -19,3 +19,36 @@ GRANT SELECT, INSERT, UPDATE ON jiaoliu.faculty_publications TO 'jl_import';
 GRANT SELECT, INSERT, UPDATE ON jiaoliu.publications TO 'jl_import';
 GRANT SELECT, INSERT, UPDATE ON jiaoliu.faculty_admission_notices TO 'jl_import';
 GRANT SELECT, INSERT, UPDATE ON jiaoliu.faculty_venue_counts TO 'jl_import';
+
+-- Apply mail_admin.sql first. Grant the two new roles to separate logins.
+CREATE ROLE IF NOT EXISTS 'jl_admin', 'jl_mail';
+GRANT SELECT ON jiaoliu.campus_domains TO 'jl_api','jl_admin';
+GRANT SELECT,INSERT,UPDATE ON jiaoliu.mail_budget TO 'jl_api','jl_admin';
+GRANT SELECT,INSERT,UPDATE ON jiaoliu.account_action_tokens TO 'jl_api';
+GRANT SELECT,DELETE ON jiaoliu.account_action_tokens TO 'jl_mail';
+GRANT SELECT,INSERT,UPDATE ON jiaoliu.feedback_tickets TO 'jl_api','jl_admin';
+GRANT SELECT,UPDATE ON jiaoliu.feedback_tickets TO 'jl_mail';
+GRANT SELECT,INSERT ON jiaoliu.feedback_messages TO 'jl_api','jl_admin';
+GRANT INSERT ON jiaoliu.feedback_messages TO 'jl_mail';
+GRANT SELECT,INSERT,UPDATE ON jiaoliu.mail_outbox TO 'jl_api','jl_admin';
+GRANT SELECT,UPDATE ON jiaoliu.mail_outbox TO 'jl_mail';
+GRANT SELECT,INSERT,UPDATE ON jiaoliu.mail_suppressions TO 'jl_mail';
+GRANT SELECT,UPDATE(released_at,released_by) ON jiaoliu.mail_suppressions TO 'jl_admin';
+GRANT SELECT,INSERT ON jiaoliu.inbound_receipts TO 'jl_mail';
+GRANT SELECT,UPDATE(disposition) ON jiaoliu.inbound_receipts TO 'jl_admin';
+GRANT SELECT,INSERT,UPDATE ON jiaoliu.ops_metrics TO 'jl_api','jl_mail';
+GRANT SELECT ON jiaoliu.ops_metrics TO 'jl_admin';
+GRANT SELECT(id,public_id,email,email_verified_at,is_edu_verified,ai_quota_tier,status,deleted_at,token_version,created_at),
+ UPDATE(status,token_version) ON jiaoliu.users TO 'jl_admin';
+GRANT SELECT(id,email,email_verified_at,status,deleted_at) ON jiaoliu.users TO 'jl_mail';
+GRANT SELECT,INSERT,UPDATE ON jl_management.admin_accounts TO 'jl_admin';
+GRANT SELECT,INSERT,DELETE ON jl_management.recovery_codes TO 'jl_admin';
+GRANT SELECT,INSERT ON jl_management.admin_audit TO 'jl_admin';
+GRANT SELECT ON jiaoliu.faculty_snapshots TO 'jl_admin';
+GRANT SELECT ON jiaoliu.schools TO 'jl_admin';
+GRANT SELECT ON jiaoliu.faculty TO 'jl_admin';
+GRANT SELECT ON jiaoliu.faculty_research_evidence TO 'jl_admin';
+GRANT SELECT ON jiaoliu.faculty_publications TO 'jl_admin';
+GRANT SELECT ON jiaoliu.publications TO 'jl_admin';
+GRANT SELECT ON jiaoliu.faculty_admission_notices TO 'jl_admin';
+GRANT SELECT ON jiaoliu.faculty_venue_counts TO 'jl_admin';

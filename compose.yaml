@@ -20,6 +20,7 @@ services:
       - ./database/math_schema.sql:/docker-entrypoint-initdb.d/02-math.sql:ro
       - ./database/micro_schema.sql:/docker-entrypoint-initdb.d/03-micro.sql:ro
       - ./database/bio_schema.sql:/docker-entrypoint-initdb.d/04-bio.sql:ro
+      - ./database/mail_admin.sql:/docker-entrypoint-initdb.d/05-mail-admin.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "mysql --protocol=tcp -h 127.0.0.1 -u \"$${MYSQL_USER}\" --password=\"$${MYSQL_PASSWORD}\" -e 'SELECT 1' >/dev/null 2>&1"]
       interval: 5s
@@ -36,10 +37,16 @@ services:
     environment:
       TZ: Asia/Shanghai
       REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis-password}
+      REVOCATION_PASSWORD: ${REVOCATION_PASSWORD:-}
     command:
       - sh
-      - -c
-      - exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction --requirepass "$${REDIS_PASSWORD}"
+      - -ec
+      - |
+        if [ -n "$${REVOCATION_PASSWORD}" ]; then
+          hash=$$(printf %s "$${REVOCATION_PASSWORD}" | sha256sum | cut -d" " -f1)
+          set -- --user jl_revoke on "#$$hash" "%W~jiaoliu:auth:invalidate:*" +set +ping
+        fi
+        exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction --requirepass "$${REDIS_PASSWORD}" "$$@"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -117,6 +124,9 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       V2_DISCIPLINES: ${V2_DISCIPLINES:-cs,math,microelectronics,bio}
       V2_MATCHING_ENABLED: ${V2_MATCHING_ENABLED:-true}
+      APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:-}
+      MYSQL_DSN: ${APP_MYSQL_DSN:-}
+      REDIS_TLS: ${REDIS_TLS:-false}
       BACKEND_HOST: 0.0.0.0
       BACKEND_PORT: 8080
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost:8080,127.0.0.1:8080,localhost,127.0.0.1}
