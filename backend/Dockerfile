@@ -6,7 +6,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/jiaoliu-backend ./cmd/server
+ARG COMMAND=server
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/jiaoliu-backend ./cmd/${COMMAND}
 
 FROM alpine:3.21
 

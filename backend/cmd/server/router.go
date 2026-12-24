@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -14,6 +15,7 @@ import (
 
 // RouterDeps bundles optional/wired handlers and probes injected into the HTTP router.
 type RouterDeps struct {
+	Feedback           *handler.Feedback
 	V2                 *handler.V2
 	ReadyChecks        map[string]handler.CheckFunc
 	SnapshotDateFn     handler.SnapshotDateFunc
@@ -111,6 +113,9 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 		authRateLimit := middleware.RateLimit(deps.RateLimiter, "auth", cfg.RateLimit.AuthPerMin, time.Minute)
 		authGroup := apiV1.Group("/auth")
 		authGroup.POST("/register", sameOrigin, authRateLimit, deps.AuthHandler.Register)
+		authGroup.POST("/password-reset/request", sameOrigin, authRateLimit, deps.AuthHandler.ResetRequest)
+		authGroup.POST("/password-reset/confirm", sameOrigin, authRateLimit, deps.AuthHandler.Confirm(mailer.Reset))
+		authGroup.POST("/email-verification/confirm", sameOrigin, authRateLimit, deps.AuthHandler.Confirm(mailer.Verify))
 		authGroup.POST("/login", sameOrigin, authRateLimit, deps.AuthHandler.Login)
 
 		if deps.Authenticator != nil {
@@ -119,6 +124,13 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 			authGroup.POST("/change-password", sameOrigin, requireAuth, deps.AuthHandler.ChangePassword)
 
 			usersGroup := apiV1.Group("/users", requireAuth)
+			usersGroup.POST("/me/email-verification", sameOrigin, authRateLimit, deps.AuthHandler.Resend)
+			if f := deps.Feedback; f != nil {
+				feedback := apiV1.Group("/feedback", requireAuth)
+				feedback.POST("", sameOrigin, middleware.RateLimit(deps.RateLimiter, "feedback", 5, time.Hour), f.Create)
+				feedback.GET("", f.Read)
+				feedback.GET("/:id", f.Read)
+			}
 			usersGroup.GET("/me", deps.AuthHandler.Me)
 			usersGroup.GET("/me/quota", deps.AuthHandler.MeQuota)
 			usersGroup.DELETE("/me", sameOrigin, deps.AuthHandler.DeleteMe)

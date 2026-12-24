@@ -1,0 +1,67 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"net/mail"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/private"
+)
+
+func address(key string) string {
+	s := private.Required(key)
+	a, err := mail.ParseAddress(s)
+	if err != nil || a.Address != s || strings.ContainsAny(s, "\r\n") {
+		log.Fatal("invalid sender")
+	}
+	return s
+}
+func provider() mailer.MailProvider {
+	if os.Getenv("MAIL_LIVE") != "true" {
+		if !private.Local() {
+			log.Fatal("real delivery disabled")
+		}
+		return mailer.SMTP{Addr: "mailpit:1025", Local: true}
+	}
+	if endpoint := os.Getenv("MAIL_API_URL"); endpoint != "" {
+		u, err := url.Parse(endpoint)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			log.Fatal("invalid mail api")
+		}
+		return mailer.HTTPS{URL: endpoint, Token: private.Required("MAIL_API_TOKEN")}
+	}
+	return mailer.SMTP{Addr: private.Required("SMTP_ADDR"), Username: private.Required("SMTP_USER"), Password: private.Required("SMTP_PASSWORD")}
+}
+func main() {
+	q, err := mailer.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
+	w := mailer.Worker{DB: private.DB("MAIL_DSN"), Queue: q, Provider: provider(), Origin: private.Origin("APP_PUBLIC_ORIGIN").String(), Notify: address("MAIL_NOTIFY"), Support: address("MAIL_SUPPORT")}
+	w.Domain = w.Notify[strings.LastIndexByte(w.Notify, '@')+1:]
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if key := os.Getenv("MAIL_WEBHOOK_SECRET"); key != "" {
+		if len(key) < 32 {
+			log.Fatal("short webhook secret")
+		}
+		mux := http.NewServeMux()
+		mux.Handle("POST /receipts", mailer.Webhook{DB: w.DB, Key: []byte(key)})
+		srv := http.Server{Addr: ":8090", Handler: mux, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
+		go func() {
+			if srv.ListenAndServe() != http.ErrServerClosed {
+				log.Fatal("receipt listener failed")
+			}
+		}()
+		defer srv.Close()
+	}
+	w.Run(ctx)
+}

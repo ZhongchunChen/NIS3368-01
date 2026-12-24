@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 )
@@ -19,7 +21,8 @@ var ErrDuplicateEmail = errors.New("email already exists")
 
 // UserRepository provides MySQL persistence for the `users` table.
 type UserRepository struct {
-	db *gorm.DB
+	db    *gorm.DB
+	Queue *mailer.Queue
 }
 
 func NewUserRepository(db *gorm.DB) *UserRepository {
@@ -27,7 +30,15 @@ func NewUserRepository(db *gorm.DB) *UserRepository {
 }
 
 func (r *UserRepository) CreateUser(ctx context.Context, user *model.User) error {
-	if err := r.db.WithContext(ctx).Create(user).Error; err != nil {
+	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(user).Error; err != nil {
+			return err
+		}
+		if r.Queue != nil {
+			return r.Queue.Issue(tx, user.ID, user.Email, mailer.Verify)
+		}
+		return nil
+	}); err != nil {
 		var mysqlErr *mysqldriver.MySQLError
 		if errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlErrDuplicateEntry {
 			return ErrDuplicateEmail
@@ -85,13 +96,18 @@ func (r *UserRepository) UpdatePasswordAndBumpVersion(ctx context.Context, publi
 	var state CachedUserAuthState
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user model.User
-		if err := tx.Where("public_id = ?", publicID).Take(&user).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id = ?", publicID).Take(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
 			return fmt.Errorf("load user for password update: %w", err)
 		}
 
+		if r.Queue != nil {
+			if err := mailer.Cancel(tx, user.ID, mailer.Reset); err != nil {
+				return err
+			}
+		}
 		res := tx.Model(&model.User{}).
 			Where("id = ?", user.ID).
 			Updates(map[string]any{
@@ -121,7 +137,7 @@ func (r *UserRepository) SetUserStatusAndBumpVersion(ctx context.Context, public
 	var state CachedUserAuthState
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user model.User
-		if err := tx.Where("public_id = ?", publicID).Take(&user).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id = ?", publicID).Take(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
@@ -158,13 +174,19 @@ func (r *UserRepository) SoftDeleteAndRewriteEmail(ctx context.Context, publicID
 	var newVersion uint32
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user model.User
-		if err := tx.Where("public_id = ?", publicID).Take(&user).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id = ?", publicID).Take(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
 			return fmt.Errorf("load user for soft delete: %w", err)
 		}
 
+		if err := mailer.Cancel(tx, user.ID, ""); err != nil {
+			return err
+		}
+		if err := tx.Exec("UPDATE feedback_tickets SET owner_id=NULL WHERE owner_id=?", user.ID).Error; err != nil {
+			return err
+		}
 		// Format: del.<unix>.<36-char-uuid>@deleted.invalid (~67 chars <= VARCHAR(128))
 		rewrittenEmail := fmt.Sprintf("del.%d.%s@deleted.invalid", now.Unix(), user.PublicID)
 		if len(rewrittenEmail) > 128 {

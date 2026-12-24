@@ -1,0 +1,118 @@
+package mailer
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime"
+	"net"
+	"net/http"
+	"net/smtp"
+	"net/textproto"
+	"strings"
+	"time"
+)
+
+// HTTPS is an adapter contract: the relay preserves Message-ID and deduplicates
+// by Idempotency-Key. A timeout is ambiguous and requires a signed receipt.
+type HTTPS struct{ URL, Token string }
+
+func (h HTTPS) Send(ctx context.Context, m Message) string {
+	data, _ := json.Marshal(m)
+	req, err := http.NewRequestWithContext(ctx, "POST", h.URL, bytes.NewReader(data))
+	if err != nil {
+		return "configuration"
+	}
+	req.Header.Set("Authorization", "Bearer "+h.Token)
+	req.Header.Set("Idempotency-Key", Digest(m.ID))
+	req.Header.Set("Content-Type", "application/json")
+	client := http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return "unknown"
+	}
+	defer res.Body.Close()
+	switch {
+	case res.StatusCode/100 == 2:
+		return "sent"
+	case res.StatusCode == 429 || res.StatusCode >= 500:
+		return "temporary"
+	case res.StatusCode == 408:
+		return "unknown"
+	default:
+		return "rejected"
+	}
+}
+
+type SMTP struct {
+	Addr, Username, Password string
+	Local                    bool
+}
+
+func smtpFailure(err error, submitted bool) string {
+	var e *textproto.Error
+	if errors.As(err, &e) {
+		if e.Code/100 == 4 {
+			return "temporary"
+		}
+		return "rejected"
+	}
+	if submitted {
+		return "unknown"
+	}
+	return "temporary"
+}
+func (s SMTP) Send(ctx context.Context, m Message) string {
+	host, _, err := net.SplitHostPort(s.Addr)
+	if err != nil {
+		return "configuration"
+	}
+	d := net.Dialer{Timeout: 8 * time.Second}
+	conn, err := d.DialContext(ctx, "tcp", s.Addr)
+	if err != nil {
+		return "temporary"
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(20 * time.Second))
+	if !s.Local {
+		conn = tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+	}
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return smtpFailure(err, false)
+	}
+	defer c.Close()
+	if !s.Local && s.Username != "" {
+		if err = c.Auth(smtp.PlainAuth("", s.Username, s.Password, host)); err != nil {
+			return smtpFailure(err, false)
+		}
+	}
+	if err = c.Mail(m.From); err != nil {
+		return smtpFailure(err, false)
+	}
+	if err = c.Rcpt(m.To); err != nil {
+		return smtpFailure(err, false)
+	}
+	body, err := c.Data()
+	if err != nil {
+		return smtpFailure(err, false)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nReply-To: %s\r\nMessage-ID: %s\r\nDate: %s\r\nSubject: %s\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", m.From, m.To, m.ReplyTo, m.ID, time.Now().Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", m.Subject))
+	for data := base64.StdEncoding.EncodeToString([]byte(m.Body)); len(data) > 0; {
+		n := min(76, len(data))
+		b.WriteString(data[:n] + "\r\n")
+		data = data[n:]
+	}
+	if _, err = body.Write([]byte(b.String())); err != nil {
+		return smtpFailure(err, false)
+	}
+	if err = body.Close(); err != nil {
+		return smtpFailure(err, true)
+	}
+	return "sent"
+}

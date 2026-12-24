@@ -64,13 +64,15 @@
   };
   const isInfoPage = page => Object.hasOwn(infoPages, page);
   const pageTitles = { ...Object.fromEntries(navigation), profile: "账户信息" };
-  document.querySelector(".site-footer").innerHTML = `
+  const footer = document.querySelector(".site-footer") || main.insertAdjacentElement("afterend", document.createElement("footer"));
+  footer.className = "site-footer";
+  footer.innerHTML = `
     <div class="footer-inner">
       <div class="footer-brand"><strong>交留</strong>
         <a href="${repository}" target="_blank" rel="noopener noreferrer">GitHub</a>
         <span data-icp hidden>ICP备案号待补充</span>
       </div>
-      <nav aria-label="网站信息">${Object.entries(infoPages).map(([key, page]) =>
+      <nav aria-label="网站信息"><button class="text-button" data-action="feedback">意见反馈</button>${Object.entries(infoPages).map(([key, page]) =>
         `<a href="#${key}">${page.title}</a>`).join("")}</nav>
     </div>`;
 
@@ -229,10 +231,13 @@
           </div>
           ${user ? `<dl class="account-meta">
             ${field("昵称", user.nickname || "未设置")}
+            ${field("邮箱验证", user.emailVerifiedAt ? "已验证" : "未验证")}
             ${field("校园邮箱认证", user.isEduVerified ? "已认证" : "未认证")}
             ${field("注册时间", date(user.createdAt))}
             ${field("最近登录", date(user.lastLoginAt))}
           </dl>
+          ${user.emailVerifiedAt ? "" : '<button class="outline" data-action="verify">发送验证邮件</button>'}
+          <button class="outline" data-action="feedback">意见反馈</button>
           <button type="button" class="outline" data-action="logout" ${pending ? "disabled" : ""}>退出登录</button>`
           : preview ? '<p class="muted">正式服务支持账号登录和个人配额。</p>'
           : `<p>登录后可使用个人 AI 配额，管理账户收藏。</p>
@@ -302,7 +307,87 @@
       </label>
       ${error ? `<p class="auth-error" role="alert">${escapeHTML(error)}</p>` : ""}
       <button class="primary" type="submit"${pending ? " disabled" : ""}>${pending ? "正在提交…" : isRegister ? "注册并登录" : "登录"}</button>
-    </form>`);
+    </form>${isRegister ? "" : '<button type="button" class="text-button" data-action="forgot">忘记密码？</button>'}`);
+  }
+
+  function actionForm(title, fields, button, submit) {
+    state.account.dialogView = "action";
+    showDialog(title, `<form class="auth-form">${fields}
+      <p role="alert" class="auth-error"></p><button class="primary">${button}</button></form>`);
+    const form = dialog.querySelector("form");
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const send = form.querySelector("button");
+      if (send.disabled) return;
+      send.disabled = true;
+      try {
+        const message = await submit(Object.fromEntries(new FormData(form)));
+        if (form.isConnected && dialog.open) showDialog(title, `<p>${escapeHTML(message)}</p>`);
+      } catch (error) {
+        form.querySelector("[role=alert]").textContent = error.message;
+        send.disabled = false;
+      }
+    };
+  }
+
+  function openMailLink() {
+    const match = /^#(verify-email|reset-password)\/(.*)$/.exec(location.hash);
+    if (!match) return;
+    history.replaceState(null, "", location.pathname + location.search + "#profile");
+    const [, kind, token] = match;
+    if (!/^[0-9a-f]{64}$/.test(token)) return showDialog("链接无效", "<p>请重新申请邮件。</p>");
+    if (kind === "verify-email") {
+      actionForm("邮箱验证", "<p>确认验证收到这封邮件的邮箱？</p>", "确认验证", async () => {
+        await api.verifyEmail(token);
+        if (api.hasToken()) {
+          await restoreSession();
+          if (workspace) { render(); void workspace.refreshUsage(); }
+        }
+        return "邮箱已验证。";
+      });
+    } else {
+      actionForm("重置密码", '<label>新密码<input class="field" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>', "确认重置", async ({ newPassword }) => {
+        await api.resetPassword(token, newPassword);
+        if (api.hasToken()) {
+          await restoreSession();
+          workspace?.identity();
+        }
+        return "密码已重置，请使用新密码登录。";
+      });
+    }
+  }
+
+  const ticketStatus = { open: "待处理", processing: "处理中", waiting: "待用户回复", resolved: "已解决" };
+  async function feedback(appointment = "") {
+    if (!state.account.user) return openAuthDialog();
+    actionForm("意见反馈", `
+      <label>分类<select class="field" name="category">
+        <option value="suggestion">功能建议</option><option value="account">账号问题</option>
+        <option value="correction" ${appointment ? "selected" : ""}>导师信息勘误</option><option value="other">其他</option>
+      </select></label>
+      ${appointment ? `<p>关联任职 · ${escapeHTML(appointment)}</p>` : ""}
+      <label>主题<input class="field" name="subject" maxlength="180" required></label>
+      <label>内容<textarea class="field" name="body" rows="5" maxlength="4000" required></textarea></label>
+      <section id="tickets"></section>`, "提交反馈", async input => {
+        const result = await api.submitFeedback({ ...input, appointment_id: appointment });
+        return "已收到反馈，工单号 " + result.id;
+      });
+    const history = dialog.querySelector("#tickets");
+    try {
+      const { items } = await api.feedback();
+      history.innerHTML = items.map(item => `<p><button type="button" class="text-button" data-action="ticket" data-id="${escapeHTML(item.id)}">${escapeHTML(item.subject)} · ${ticketStatus[item.status]}</button></p>`).join("");
+    } catch { history.textContent = "暂时无法加载历史反馈。"; }
+  }
+
+  async function viewTicket(id) {
+    const current = dialog.querySelector("#tickets");
+    try {
+      const { items } = await api.feedback(id);
+      if (!current?.isConnected || !dialog.open) return;
+      showDialog("反馈详情", `<h3>${escapeHTML(items[0].subject)} · ${ticketStatus[items[0].status]}</h3>` +
+        items.map(m => `<p><b>${m.source === "support" ? "客服" : "我"}</b> · ${escapeHTML(m.created_at)}</p><p class="ticket-body">${escapeHTML(m.body)}</p>`).join("") +
+        '<button class="outline" data-action="feedback">返回反馈</button>');
+    } catch (error) { notify(error.message); }
   }
 
   function openAuthDialog(mode = "login") {
@@ -465,6 +550,7 @@
     return `<div class="drawer-person identity">${avatar(advisor)}<div>
       <h3>${escapeHTML(advisor.name)}</h3><p class="affiliation">${escapeHTML(advisor.school)}${advisor.schoolRanks ? ` (${escapeHTML(advisor.schoolRanks)})` : ""}</p>
       ${profileLink(advisor)}
+      ${api.submitFeedback ? `<button class="text-button" data-action="feedback" data-id="${escapeHTML(advisor.id)}">信息勘误</button>` : ""}
     </div></div>
     ${advisor.microelectronics ? `<section class="detail-section"><h3>微电子方向依据</h3>
       <p>${advisor.microelectronics.tier === "label" ? "方向来自研究标签。" : "方向来自公开页面或个人署名论文。"}</p>
@@ -510,7 +596,8 @@
       <div><label class="input-label" for="draft-body">正文</label><textarea class="field message" id="draft-body">${escapeHTML(draft.body)}</textarea></div>
       <div class="editor-actions"><button class="primary" type="button" data-action="copy-draft">复制邮件</button><button class="outline" type="submit"${draft.pending ? " disabled" : ""}>${draft.pending ? "正在生成…" : "重新生成"}</button></div>`;
     return `<div class="drawer-person"><h3>${escapeHTML(advisor.name)}</h3>
-      <p class="affiliation">${escapeHTML(advisor.school)} ${advisor.hasProfile ? ` · ${profileLink(advisor)}` : ""}</p>
+      <p class="affiliation">${escapeHTML(advisor.school)} ${advisor.hasProfile ? ` · ${profileLink(advisor)}
+      ${api.submitFeedback ? `<button class="text-button" data-action="feedback" data-id="${escapeHTML(advisor.id)}">信息勘误</button>` : ""}` : ""}</p>
     </div><form class="editor" id="draft-form">${content}<p class="editor-status supporting" id="draft-status" role="status">${escapeHTML(draft.status)}</p>${renderQuotaHint()}</form>`;
   }
 
@@ -553,6 +640,18 @@
       case "close-dialog":
         state.account.dialogView = "";
         if (typeof dialog.close === "function") dialog.close();
+        break;
+      case "feedback": void feedback(id); break;
+      case "ticket": void viewTicket(id); break;
+      case "verify":
+        button.disabled = true;
+        api.resendVerification().then(() => notify("验证邮件已发送。"), error => notify(error.message)).finally(() => { button.disabled = false; });
+        break;
+      case "forgot":
+        actionForm("找回密码", '<label>注册邮箱<input class="field" name="email" type="email" autocomplete="email" required></label>', "申请重置链接", async ({ email }) => {
+          await api.requestReset(email);
+          return "若账户可用，请查收密码重置邮件。";
+        });
         break;
       case "open-auth": openAuthDialog("login"); break;
       case "auth-mode": openAuthDialog(value); break;
@@ -597,7 +696,8 @@
     if (state.panel) closePanel();
   });
 
-  window.addEventListener("hashchange", navigate);
+  window.addEventListener("hashchange", () => { openMailLink(); navigate(); });
+  openMailLink();
   document.querySelector(".skip").addEventListener("click", event => {
     event.preventDefault();
     main.focus();

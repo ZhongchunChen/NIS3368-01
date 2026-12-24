@@ -34,7 +34,7 @@ GRANT SELECT,INSERT,UPDATE ON jiaoliu.mail_outbox TO 'jl_api','jl_admin';
 GRANT SELECT,UPDATE ON jiaoliu.mail_outbox TO 'jl_mail';
 GRANT SELECT,INSERT,UPDATE ON jiaoliu.mail_suppressions TO 'jl_mail';
 GRANT SELECT,UPDATE(released_at,released_by) ON jiaoliu.mail_suppressions TO 'jl_admin';
-GRANT SELECT,INSERT ON jiaoliu.inbound_receipts TO 'jl_mail';
+GRANT SELECT,INSERT,UPDATE(disposition,sender,body) ON jiaoliu.inbound_receipts TO 'jl_mail';
 GRANT SELECT,UPDATE(disposition) ON jiaoliu.inbound_receipts TO 'jl_admin';
 GRANT SELECT,INSERT,UPDATE ON jiaoliu.ops_metrics TO 'jl_api','jl_mail';
 GRANT SELECT ON jiaoliu.ops_metrics TO 'jl_admin';

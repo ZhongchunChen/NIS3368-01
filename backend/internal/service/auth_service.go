@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 )
@@ -83,16 +84,17 @@ type LoginInput struct {
 // UserProfileDTO is the public representation of a user account.
 // Internal `id`, `password_hash`, `token_version`, `last_login_ip`, and `deleted_at` are never exposed.
 type UserProfileDTO struct {
-	PublicID      string `json:"publicId"`
-	Email         string `json:"email"`
-	Nickname      string `json:"nickname"`
-	AvatarURL     string `json:"avatarUrl"`
-	IsEduVerified bool   `json:"isEduVerified"`
-	Role          uint8  `json:"role"`
-	Status        uint8  `json:"status"`
-	AIQuotaTier   uint8  `json:"aiQuotaTier"`
-	LastLoginAt   string `json:"lastLoginAt,omitempty"`
-	CreatedAt     string `json:"createdAt"`
+	PublicID        string     `json:"publicId"`
+	Email           string     `json:"email"`
+	Nickname        string     `json:"nickname"`
+	AvatarURL       string     `json:"avatarUrl"`
+	EmailVerifiedAt *time.Time `json:"emailVerifiedAt"`
+	IsEduVerified   bool       `json:"isEduVerified"`
+	Role            uint8      `json:"role"`
+	Status          uint8      `json:"status"`
+	AIQuotaTier     uint8      `json:"aiQuotaTier"`
+	LastLoginAt     string     `json:"lastLoginAt,omitempty"`
+	CreatedAt       string     `json:"createdAt"`
 }
 
 // AuthResultDTO is returned on successful registration or login.
@@ -522,15 +524,62 @@ func toUserProfileDTO(u *model.User, loc *time.Location) UserProfileDTO {
 		created = u.CreatedAt.In(loc).Format(time.RFC3339)
 	}
 	return UserProfileDTO{
-		PublicID:      u.PublicID,
-		Email:         u.Email,
-		Nickname:      u.Nickname,
-		AvatarURL:     u.AvatarURL,
-		IsEduVerified: u.IsEduVerified,
-		Role:          u.Role,
-		Status:        u.Status,
-		AIQuotaTier:   u.AIQuotaTier,
-		LastLoginAt:   lastLogin,
-		CreatedAt:     created,
+		PublicID:        u.PublicID,
+		Email:           u.Email,
+		Nickname:        u.Nickname,
+		AvatarURL:       u.AvatarURL,
+		EmailVerifiedAt: u.EmailVerifiedAt,
+		IsEduVerified:   u.IsEduVerified,
+		Role:            u.Role,
+		Status:          u.Status,
+		AIQuotaTier:     u.AIQuotaTier,
+		LastLoginAt:     lastLogin,
+		CreatedAt:       created,
 	}
+}
+
+type actionStore interface {
+	RequestAction(context.Context, string, string, string) error
+	Confirm(context.Context, string, string, string) (string, repository.CachedUserAuthState, error)
+}
+
+func (s *AuthService) RequestAction(ctx context.Context, id, email, purpose string) error {
+	store, ok := s.users.(actionStore)
+	if !ok {
+		return ErrInvalidParameter
+	}
+	if purpose == mailer.Reset {
+		var err error
+		if email, err = normalizeAndValidateEmail(email); err != nil {
+			return err
+		}
+	}
+	return store.RequestAction(ctx, id, email, purpose)
+}
+func (s *AuthService) ConfirmAction(ctx context.Context, token, password, purpose string) error {
+	store, ok := s.users.(actionStore)
+	if !ok || len(token) != 64 {
+		return mailer.ErrInvalid
+	}
+	var hash []byte
+	if purpose == mailer.Reset {
+		if len(password) < minPasswordBytes || len(password) > maxPasswordBytes {
+			return ErrWeakPassword
+		}
+		var err error
+		hash, err = bcrypt.GenerateFromPassword([]byte(password), s.bcryptCost)
+		if err != nil {
+			return err
+		}
+	}
+	id, state, err := store.Confirm(ctx, token, purpose, string(hash))
+	if err != nil {
+		return err
+	}
+	if purpose == mailer.Reset && s.state != nil {
+		if err := s.state.SetUserAuthState(context.WithoutCancel(ctx), id, state, userAuthStateCacheTTL); err != nil {
+			s.log.Error("password reset committed; revocation cache unavailable")
+		}
+	}
+	return nil
 }

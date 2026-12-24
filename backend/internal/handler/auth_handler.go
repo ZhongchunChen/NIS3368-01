@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 
 	"github.com/gin-gonic/gin"
 
@@ -219,6 +220,8 @@ func (h *AuthHandler) DeleteMe(c *gin.Context) {
 
 func handleAuthError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, mailer.ErrLimit):
+		response.TooManyRequests(c, "发送次数已达上限。")
 	case errors.Is(err, service.ErrInvalidEmail):
 		response.BadRequest(c, response.CodeInvalidField, "invalid email address")
 	case errors.Is(err, service.ErrWeakPassword):

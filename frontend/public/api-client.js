@@ -135,6 +135,12 @@
         clearToken();
       }
     },
+    verifyEmail: token => request("/auth/email-verification/confirm", { body: { token }, auth: false }),
+    resendVerification: () => request("/users/me/email-verification", { body: {} }),
+    requestReset: email => request("/auth/password-reset/request", { body: { email }, auth: false }),
+    resetPassword: (token, newPassword) => request("/auth/password-reset/confirm", { body: { token, newPassword }, auth: false }),
+    submitFeedback: body => request("/feedback", { body }),
+    feedback: id => request(id ? "/feedback/" + encodeURIComponent(id) : "/feedback"),
     me: () => request("/users/me"),
     quota: async () => {
       const data = await request("/users/me/quota");

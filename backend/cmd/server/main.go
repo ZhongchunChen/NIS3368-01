@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"net/http"
 	"os"
 	"os/signal"
@@ -74,6 +75,14 @@ func run() error {
 	facultyRepo := repository.NewFacultyRepository(db)
 	publicationRepo := repository.NewPublicationRepository(db)
 	userRepo := repository.NewUserRepository(db)
+	if os.Getenv("MAIL_KEYS") != "" || cfg.AppEnv == "production" {
+		userRepo.Queue, err = mailer.Load()
+		if err != nil {
+			return err
+		}
+	} else {
+		log.Warn("MAIL_KEYS missing; development email delivery disabled")
+	}
 	authStateStore := repository.NewRedisAuthStateStore(redisClient)
 	rateLimiter := repository.NewRedisRateLimiter(redisClient)
 	quotaStore := repository.NewRedisQuotaStore(redisClient)
@@ -104,6 +113,7 @@ func run() error {
 	generation.Releases = &discipline.Store{DB: db, Enabled: cfg.V2Disciplines, AllowFixtures: cfg.AppEnv == "test"}
 	retrieval, _ := aiClient.(handler.Retrieval)
 	router := newRouter(cfg, log, RouterDeps{
+		Feedback: &handler.Feedback{DB: db},
 		ReadyChecks: map[string]handler.CheckFunc{
 			"mysql": repository.PingMySQL(db),
 			"redis": repository.PingRedis(redisClient),
