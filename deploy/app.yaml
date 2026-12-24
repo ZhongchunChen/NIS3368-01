@@ -3,6 +3,8 @@ services:
   backend:
     environment:
       APP_ENV: production
+      V2_DISCIPLINES: ${V2_DISCIPLINES:-cs,math}
+      LEGACY_API_ENABLED: ${LEGACY_API_ENABLED:-false}
       MYSQL_DSN: ${APP_MYSQL_DSN:?set APP_MYSQL_DSN}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN}
@@ -21,6 +23,7 @@ services:
   ai:
     environment:
       APP_ENV: production
+      V2_DISCIPLINES: ${V2_DISCIPLINES:-cs,math}
       MYSQL_HOST: ${DB_HOST:?set DB_HOST}
       MYSQL_SSL_CA: /etc/jiaoliu/ca.pem
       MYSQL_PASSWORD: ${AI_MYSQL_PASSWORD:?set AI_MYSQL_PASSWORD}
@@ -28,6 +31,7 @@ services:
       - /etc/jiaoliu/ca.pem:/etc/jiaoliu/ca.pem:ro
   data-update:
     environment:
+      FACULTY_SCHEDULE_SUBJECTS: ${FACULTY_SCHEDULE_SUBJECTS:-cs,math}
       MYSQL_HOST: ${DB_HOST:?set DB_HOST}
       MYSQL_SSL_CA: /etc/jiaoliu/ca.pem
       MYSQL_PASSWORD: ${IMPORT_MYSQL_PASSWORD:?set IMPORT_MYSQL_PASSWORD}

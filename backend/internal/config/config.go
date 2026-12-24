@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,8 @@ import (
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/subjects"
 )
 
 const (
@@ -306,7 +309,13 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		jwtSecret = "dev-insecure-jwt-secret-change-me"
 	}
 
-	disciplines := parseCSVLower(getStr("V2_DISCIPLINES", "cs,math,microelectronics,bio"))
+	supported := subjects.IDs()
+	disciplines := parseCSVLower(getStr("V2_DISCIPLINES", strings.Join(supported, ",")))
+	for _, id := range disciplines {
+		if !slices.Contains(supported, id) {
+			return Config{}, errors.New("unregistered V2_DISCIPLINES entry")
+		}
+	}
 	if len(disciplines) == 0 {
 		return Config{}, errors.New("V2_DISCIPLINES requires at least one discipline")
 	}

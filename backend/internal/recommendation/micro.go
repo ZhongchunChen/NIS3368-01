@@ -59,7 +59,7 @@ func microDefinition() Definition {
 	}
 	layout[3].read = nil // No comparable series until citation coverage is measured.
 	layout = append(layout, metric{"topic", "microelectronics.topic.v1", "coverage", false, func(_ *Engine, e *d.Entry, p Preferences, _ float64) float64 { return topicFit(e, p) }})
-	return Definition{Name: "微电子（Microelectronics）", Comparable: []string{"semantic", "school"},
+	return Definition{Comparable: []string{"semantic", "school"},
 		Policy: Policy{Formula: formula, Activity: microActivity, components: layout,
 			defaults: map[string][]int{"balanced": {40, 10, 15, 5, 5, 25}, "research": {60, 5, 5, 0, 0, 30}, "activity": {25, 5, 45, 0, 5, 20}}}}
 }

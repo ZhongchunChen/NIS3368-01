@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+from pathlib import Path
 
 
 def render(files, expected, *, env_file=".env.example", profile=None, **settings):
@@ -28,9 +29,24 @@ def published(model):
     }
 
 
+def assert_subjects(model, expected):
+    envs = {k: v["environment"] for k, v in model["services"].items()}
+    for name in ("backend", "ai"):
+        assert envs[name]["V2_DISCIPLINES"].split(",") == expected
+    assert envs["data-update"]["FACULTY_SCHEDULE_SUBJECTS"].split(",") == expected
+    specs = json.loads(Path("backend/internal/subjects/subjects.json").read_bytes())
+    for spec in specs:
+        prefix = spec["prefix"]
+        assert envs["ai"][prefix + "_VECTOR_SYNC_ENABLED"] == str(spec["vectorDefault"]).lower()
+        if spec["id"] != "cs":
+            for suffix in ("_MYSQL_USER", "_MYSQL_PASSWORD"):
+                assert prefix + suffix in envs["data-update"]
+
+
 def main():
     stack = "backend ai data-update nginx"
     local = render(["compose.yaml"], stack + " mysql redis")
+    assert_subjects(local, ["cs", "math", "microelectronics", "bio"])
     assert published(local) == {("nginx", "127.0.0.1", "8080")}
     assert set(local["services"]["backend"]["depends_on"]) == {"mysql", "redis"}
     dev = render(["compose.dev.yaml"], "mysql redis")
@@ -55,6 +71,8 @@ def main():
         env_file="deploy/app.env.example", JWT_SECRET="test", INTERNAL_API_TOKEN="test",
         REDIS_PASSWORD="test", AI_MYSQL_PASSWORD="test", IMPORT_MYSQL_PASSWORD="test",
     )
+    assert_subjects(app, ["cs", "math"])
+    assert app["services"]["backend"]["environment"]["LEGACY_API_ENABLED"] == "false"
     assert published(app) == {("nginx", "192.0.2.10", "443")}
     ops = render(
         ["compose.admin.yaml", "deploy/admin.yaml"], "admin gateway",

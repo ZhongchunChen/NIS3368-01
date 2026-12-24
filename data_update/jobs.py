@@ -25,8 +25,8 @@ from .cs30.runner import isolated, locked, run
 from .cs30.verify import verify
 from .math_pilot import database, pipeline
 from .math_pilot.__main__ import collect_and_write
+from .subjects import PREFIXES, SUBJECTS
 
-SUBJECTS = ("cs", "math", "microelectronics", "bio")
 LOG = logging.getLogger(__name__)
 
 
@@ -143,7 +143,7 @@ def validate(subject, root):
 
 
 def mysql(subject):
-    prefix = {"math": "MATH", "microelectronics": "MICRO", "bio": "BIO"}.get(subject)
+    prefix = PREFIXES[subject] if subject != "cs" else None
     user = os.getenv(f"{prefix}_MYSQL_USER") if prefix else None
     password = os.environ[f"{prefix}_MYSQL_PASSWORD" if user else "MYSQL_PASSWORD"]
     ca = os.getenv("MYSQL_SSL_CA")

@@ -47,10 +47,8 @@ func run() error {
 		}
 	}
 	registry := recommendation.Registered()
-	for _, id := range cfg.V2Disciplines {
-		if _, ok := registry[id]; !ok {
-			return fmt.Errorf("unregistered V2_DISCIPLINES entry %q", id)
-		}
+	if err := registry.Validate(); err != nil {
+		return err
 	}
 	time.Local = cfg.Location
 

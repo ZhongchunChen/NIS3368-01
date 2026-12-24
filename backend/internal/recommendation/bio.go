@@ -88,7 +88,6 @@ func bioDefinition() Definition {
 		},
 	})
 	return Definition{
-		Name:       "生物学（Biology）",
 		Comparable: []string{"semantic", "school"},
 		Policy: Policy{
 			Formula:    formula,

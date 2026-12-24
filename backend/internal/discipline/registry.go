@@ -5,33 +5,41 @@ import (
 	"slices"
 
 	"gorm.io/gorm"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/subjects"
 )
 
 // Subject is the public catalog contract. Registration order determines the
 // default reporting window when the client selects several subjects.
 type Subject struct {
-	ID                        string
-	Name                      string
-	HasCitations, HasActivity bool
-	load                      func(*Catalog, *gorm.DB, bool) error
+	subjects.Spec
+	load func(*Catalog, *gorm.DB, bool) error
 }
 
-var registeredSubjects = []Subject{
-	{"cs", "计算机科学", true, true, (*Catalog).loadCS},
-	{"math", "数学", false, true, func(c *Catalog, db *gorm.DB, _ bool) error { return c.loadMath(db) }},
-	{Micro, "微电子（Microelectronics）", false, true, func(c *Catalog, db *gorm.DB, _ bool) error { return c.loadMicro(db) }},
-	{Bio, "生物学（Biology）", false, false, func(c *Catalog, db *gorm.DB, _ bool) error { return c.loadBio(db) }},
+var registeredSubjects = registerSubjects()
+
+func registerSubjects() []Subject {
+	loaders := map[string]func(*Catalog, *gorm.DB, bool) error{
+		"cs":   (*Catalog).loadCS,
+		"math": func(c *Catalog, db *gorm.DB, _ bool) error { return c.loadMath(db) },
+		Micro:  func(c *Catalog, db *gorm.DB, _ bool) error { return c.loadMicro(db) },
+		Bio:    func(c *Catalog, db *gorm.DB, _ bool) error { return c.loadBio(db) },
+	}
+	result := []Subject{}
+	for _, spec := range subjects.All() {
+		if loaders[spec.ID] == nil {
+			panic("missing subject loader for " + spec.ID)
+		}
+		result = append(result, Subject{spec, loaders[spec.ID]})
+	}
+	if len(loaders) != len(result) {
+		panic("unregistered subject loader")
+	}
+	return result
 }
 
 func Subjects() []Subject { return slices.Clone(registeredSubjects) }
-
-func IDs() []string {
-	ids := make([]string, len(registeredSubjects))
-	for i, s := range registeredSubjects {
-		ids[i] = s.ID
-	}
-	return ids
-}
+func IDs() []string       { return subjects.IDs() }
 
 func Lookup(id string) (Subject, bool) {
 	for _, s := range registeredSubjects {

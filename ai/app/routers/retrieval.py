@@ -63,6 +63,16 @@ def scoped(collection, ids, vector, size=256, *, deadline=None):
 def recall(payload: Recall, request: Request):
     import chromadb
     cfg = request.app.state.settings
+    mapping = {}
+    for appointment in payload.ids:
+        discipline, _, ident = appointment.partition("__")
+        snapshot = payload.snapshots.get(discipline)
+        if not snapshot or discipline not in cfg.disciplines or not ident:
+            raise HTTPException(400, "invalid snapshot scope")
+        key = f"{snapshot}:{ident}"
+        if key in mapping:
+            raise HTTPException(400, "duplicate snapshot key")
+        mapping[key] = appointment
     store = chromadb.PersistentClient(path=cfg.chroma_persist_dir)
     deadline = request.state.ai_deadline
     from app.services.vector_store import COLLECTION_NAME
@@ -70,13 +80,6 @@ def recall(payload: Recall, request: Request):
         collection = store.get_collection(COLLECTION_NAME)
     except chromadb.errors.NotFoundError:
         raise HTTPException(409, "snapshot indexing in progress") from None
-    mapping = {}
-    for appointment in payload.ids:
-        discipline, _, ident = appointment.partition("__")
-        snapshot = payload.snapshots.get(discipline)
-        if not snapshot or discipline not in ("cs", "math", "microelectronics", "bio") or not ident:
-            raise HTTPException(400, "invalid snapshot scope")
-        mapping[f"{snapshot}:{ident}"] = appointment
     keys = list(mapping)
     for start in range(0, len(keys), 256):
         remaining_seconds(deadline)

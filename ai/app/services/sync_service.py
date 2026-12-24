@@ -7,6 +7,7 @@ import threading
 import os
 from zoneinfo import ZoneInfo
 
+from app.subjects import selection
 from app.services.faculty_repo import FacultyReadRepository
 from app.services.llm_client import LLMClient
 from app.services.vector_store import VectorStore
@@ -45,21 +46,10 @@ class VectorSyncService:
     def sync_once(self, snapshot_date: str | None = None) -> SyncSummary:
         with self._lock:
             try:
-                switches = {
-                    "cs": ("CS_VECTOR_SYNC_ENABLED", "true"),
-                    "math": ("MATH_VECTOR_SYNC_ENABLED", "false"),
-                    "microelectronics": ("MICRO_VECTOR_SYNC_ENABLED", "false"),
-                    "bio": ("BIO_VECTOR_SYNC_ENABLED", "false"),
-                }
-                configured = os.getenv("V2_DISCIPLINES", "").strip() or ",".join(switches)
-                subjects = {x.strip().lower() for x in configured.split(",") if x.strip()}
-                if not subjects or subjects.difference(switches):
-                    raise ValueError("unsupported vector sync discipline")
-                enabled = [
-                    name for name, (flag, default) in switches.items()
-                    if name in subjects and (not snapshot_date or name == "cs")
-                    and os.getenv(flag, default).strip().lower() == "true"
-                ]
+                enabled = (self._settings.vector_disciplines if self._settings is not None
+                           else selection(os.environ)[1])
+                if snapshot_date:
+                    enabled = tuple(s for s in enabled if s == "cs")
                 options = dict(repo=self._repo, llm_client=self._llm, vector_store=self._store,
                                batch_size=self._batch_size, settings=self._settings)
                 summaries = []

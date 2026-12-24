@@ -7,6 +7,8 @@ import os
 from typing import Mapping
 from urllib.parse import urlparse
 
+from .subjects import selection
+
 
 def _is_insecure_placeholder(raw: str) -> bool:
     trimmed = raw.strip()
@@ -42,6 +44,8 @@ class Settings:
     embedding_api_key: str
     llm_timeout_seconds: int
     chroma_persist_dir: str
+    disciplines: tuple[str, ...]
+    vector_disciplines: tuple[str, ...]
     vector_sync_enabled: bool
     vector_sync_interval_seconds: int
     vector_sync_batch_size: int
@@ -150,6 +154,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         embedding_api_base_url = llm_api_base_url
         embedding_api_key = raw_embed_key or llm_api_key
 
+    disciplines, vector_disciplines = selection(src)
     vector_sync_enabled = get_bool("VECTOR_SYNC_ENABLED", app_env != "test")
 
     return Settings(
@@ -167,6 +172,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         embedding_api_key=embedding_api_key,
         llm_timeout_seconds=llm_timeout,
         chroma_persist_dir=get_str("CHROMA_PERSIST_DIR", "./ai/.chroma_data"),
+        disciplines=disciplines,
+        vector_disciplines=vector_disciplines,
         vector_sync_enabled=vector_sync_enabled,
         vector_sync_interval_seconds=sync_interval,
         vector_sync_batch_size=sync_batch_size,

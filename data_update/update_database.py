@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from database.init_mysql import load_snapshot
 
 from . import jobs, rankings
+from .subjects import scheduled
 from .cs30.engine import CODE, TITLE
 from .cs30.net import writejson
 from .cs30.runner import locked, run, settings
@@ -163,7 +164,7 @@ def main():
                  "rankings-run", "rankings-poll", "rankings-publish"),
     )
     parser.add_argument("subject", nargs="?", choices=jobs.SUBJECTS)
-    parser.add_argument("--all", action="store_true", help="Process all four subjects sequentially")
+    parser.add_argument("--all", action="store_true", help="Process all subjects sequentially (schedule honors FACULTY_SCHEDULE_SUBJECTS)")
     parser.add_argument("--provider", help="Ranking provider for rankings-run")
     parser.add_argument("--discipline", choices=jobs.SUBJECTS, help="Discipline for rankings-run")
     parser.add_argument("--year", type=int, help="Edition year for rankings-run")
@@ -197,7 +198,7 @@ def main():
         parser.error("Choose one subject or --all")
     subjects = jobs.SUBJECTS if args.all or not args.subject else (args.subject,)
     if args.command == "schedule":
-        schedule(config, subjects)
+        schedule(config, subjects if args.subject else scheduled(os.environ))
     elif not args.all and not args.subject and args.command in ("run", "sync"):
         # Existing scripts use the incremental CS journal and latest release.
         syncing = args.command == "sync"

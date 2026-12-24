@@ -310,9 +310,12 @@ func TestV2DisciplineAllowlist(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(cfg.V2Disciplines, []string{"cs", "math", "microelectronics", "bio"}) {
 		t.Fatal(err, cfg.V2Disciplines)
 	}
-	cfg, err = LoadFromEnv(mapLookup(map[string]string{"V2_DISCIPLINES": "CS, history,cs"}))
-	if err != nil || !reflect.DeepEqual(cfg.V2Disciplines, []string{"cs", "history"}) {
+	cfg, err = LoadFromEnv(mapLookup(map[string]string{"V2_DISCIPLINES": "CS, Math,cs"}))
+	if err != nil || !reflect.DeepEqual(cfg.V2Disciplines, []string{"cs", "math"}) {
 		t.Fatal(err, cfg.V2Disciplines)
+	}
+	if _, err := LoadFromEnv(mapLookup(map[string]string{"V2_DISCIPLINES": "cs,history"})); err == nil {
+		t.Fatal("unknown subject accepted")
 	}
 	if _, err := LoadFromEnv(mapLookup(map[string]string{"V2_DISCIPLINES": ", ,"})); err == nil {
 		t.Fatal("empty list accepted")

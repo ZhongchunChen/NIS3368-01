@@ -50,6 +50,20 @@ class Jobs(unittest.TestCase):
                 update_database.main()
                 self.assertEqual(dispatch.call_args.args[1:], (("bio",), "collect"))
 
+    def test_scheduled_subset_has_no_effect_on_explicit_manual_jobs(self):
+        with patch.dict(os.environ, FACULTY_SCHEDULE_SUBJECTS="cs,Math,cs"), \
+                patch.object(jobs, "dispatch") as dispatch, patch.object(update_database, "schedule") as schedule:
+            with patch.object(sys, "argv", ["worker", "schedule", "--all"]):
+                update_database.main()
+                self.assertEqual(schedule.call_args.args[1], ("cs", "math"))
+                for invalid in ("cs,unknown", " , "):
+                    os.environ["FACULTY_SCHEDULE_SUBJECTS"] = invalid
+                    with self.assertRaises(ValueError):
+                        update_database.main()
+            with patch.object(sys, "argv", ["worker", "collect", "bio"]):
+                update_database.main()
+                self.assertEqual(dispatch.call_args.args[1:], (("bio",), "collect"))
+
     def test_due_schedule_dispatches_all_even_if_one_fails(self):
         history = self.root / "history"
         writejson(history / "database-update.json", {"schedule_active_since": "2020-01-01T00:00:00+08:00"})
