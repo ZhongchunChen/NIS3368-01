@@ -1,6 +1,11 @@
 """Unit tests for independent ranking schema importer and validation."""
 import io
+import json
+import os
+from pathlib import Path
+import subprocess
 import unittest
+from uuid import uuid4
 
 from database import import_rankings as ir
 
@@ -69,6 +74,31 @@ class RankingImporterTest(unittest.TestCase):
         self.assertIn(ir.sql_value("staged"), sql)
         self.assertIn("UPDATE ranking_update_jobs SET status = " + ir.sql_value("staged"), sql)
         self.assertIn("COMMIT;", sql)
+
+    @unittest.skipUnless(os.environ.get("MYSQL_TEST_COMMAND"), "requires disposable MySQL")
+    def test_publish_with_mysql8_default_collation(self):
+        mysql = json.loads(os.environ["MYSQL_TEST_COMMAND"])
+        name = "rankings_" + uuid4().hex
+        subprocess.run(mysql + ["-e", f"CREATE DATABASE {name} COLLATE utf8mb4_0900_ai_ci"], check=True)
+        self.addCleanup(subprocess.run, mysql + ["-e", f"DROP DATABASE {name}"], check=True)
+        command = mysql + [name]
+        schema = Path(__file__).with_name("rankings_schema.sql").read_bytes()
+        subprocess.run(command, input=schema, check=True)
+
+        def bundle(year, rank):
+            return ir.parse_ranking_csv(
+                f"school,canonical_school_id,rank\n测试大学,example,{rank}\n",
+                provider="csrankings", discipline_id="cs", edition_year=year,
+            )
+
+        first = bundle(2025, 1)
+        self.assertEqual(ir.stage_to_mysql(command, first, publish=True)["added"], 1)
+        self.assertEqual(ir.stage_to_mysql(command, first, publish=True)["unchanged"], 1)
+        self.assertIn("example", ir.query_aliases(command, "csrankings", "cs").values())
+        second = bundle(2026, 2)
+        self.assertEqual(ir.stage_to_mysql(command, second)["changed"], 1)
+        ir.publish_in_mysql(command, second["release_id"])
+        self.assertEqual(ir.query_published_rows(command, "csrankings", "cs"), {"example": "2"})
 
     def test_reject_duplicate_and_unsafe_url(self):
         dup_csv = "school,rank\nMIT,1\nmit,2\n"

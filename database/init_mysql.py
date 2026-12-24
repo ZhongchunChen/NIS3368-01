@@ -259,8 +259,9 @@ def sql_value(value):
         if not value.is_finite():
             raise ValueError("会议计数必须是有限数字")
         return format(value, "f")
-    # Text goes through hex literals, including quotes, backslashes and Unicode.
-    return f"CONVERT(X'{value.encode('utf-8').hex()}' USING utf8mb4)"
+    # Keep hex escaping, but let the column determine comparison collation.
+    # CONVERT(... USING utf8mb4) has the same coercibility as a column on MySQL 8.
+    return f"_utf8mb4 X'{value.encode('utf-8').hex()}'"
 
 
 def sql_row(values):
