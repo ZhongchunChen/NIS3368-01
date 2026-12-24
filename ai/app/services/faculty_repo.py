@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import json
+import os
 from typing import Protocol
 
 from app.config import Settings
@@ -71,7 +72,11 @@ class MySQLFacultyRepository:
         import pymysql  # type: ignore
         import pymysql.cursors  # type: ignore
 
+        ca = os.getenv("MYSQL_SSL_CA")
         conn = pymysql.connect(
+            ssl_ca=ca,
+            ssl_verify_cert=bool(ca),
+            ssl_verify_identity=bool(ca),
             host=self._settings.mysql_host,
             port=self._settings.mysql_port,
             user=self._settings.mysql_user,

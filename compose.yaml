@@ -1,13 +1,29 @@
-# Full Jiaoliu stack: Nginx (sole external entrypoint) -> Go backend -> MySQL + Redis + Python AI.
-# Only Nginx exposes a host port; backend, ai, mysql, and redis stay isolated on jiaoliu_net.
-# Usage:
-#   cp .env.example .env   # fill in real secrets before production deployment
-#   docker compose up -d --build
+# Local stack: docker compose -f compose.yaml up -d --build
+# Production overlays, mail and independent administration: deploy/README.md
+x-runtime: &runtime
+  restart: unless-stopped
+  networks: [jiaoliu_net]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-application: &application
+  <<: *runtime
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  depends_on:
+    mysql:
+      condition: service_healthy
+
+x-database: &database
+  MYSQL_HOST: mysql
+  MYSQL_PORT: 3306
+  MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
 
 services:
   mysql:
+    <<: *runtime
     image: mysql:8.4
-    container_name: jiaoliu-mysql
     environment:
       TZ: Asia/Shanghai
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me-root-password}
@@ -28,13 +44,10 @@ services:
       timeout: 5s
       retries: 20
       start_period: 30s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
 
   redis:
+    <<: *runtime
     image: redis:7-alpine
-    container_name: jiaoliu-redis
     environment:
       TZ: Asia/Shanghai
       REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis-password}
@@ -56,17 +69,12 @@ services:
       timeout: 5s
       retries: 10
       start_period: 5s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
 
   ai:
+    <<: *application
     build:
       context: ./ai
       dockerfile: Dockerfile
-    container_name: jiaoliu-ai
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: [ALL]
     environment:
       APP_ENV: ${APP_ENV:-development}
       TZ: Asia/Shanghai
@@ -92,33 +100,23 @@ services:
       VECTOR_SYNC_ENABLED: ${VECTOR_SYNC_ENABLED:-true}
       VECTOR_SYNC_INTERVAL_SECONDS: ${VECTOR_SYNC_INTERVAL_SECONDS:-300}
       VECTOR_SYNC_BATCH_SIZE: ${VECTOR_SYNC_BATCH_SIZE:-64}
-      MYSQL_HOST: mysql
-      MYSQL_PORT: 3306
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
+      <<: *database
       MYSQL_USER: ${AI_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
       MYSQL_PASSWORD: ${AI_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
     volumes:
       - chroma_data:/data/chroma
-    depends_on:
-      mysql:
-        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)\""]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 15s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
 
   backend:
+    <<: *application
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: jiaoliu-backend
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: [ALL]
     environment:
       APP_ENV: ${APP_ENV:-development}
       TZ: Asia/Shanghai
@@ -135,9 +133,7 @@ services:
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost:8080,127.0.0.1:8080,localhost,127.0.0.1}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost,http://127.0.0.1}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
-      MYSQL_HOST: mysql
-      MYSQL_PORT: 3306
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
+      <<: *database
       MYSQL_USER: ${APP_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
       MYSQL_PASSWORD: ${APP_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
       REDIS_ADDR: ${APP_REDIS_ADDR:-}
@@ -172,20 +168,15 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
 
   data-update:
+    <<: *application
     build:
       context: .
       dockerfile: data_update/Dockerfile
-    container_name: jiaoliu-data-update
     init: true
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: [ALL]
     pids_limit: 512
     mem_limit: ${FACULTY_MEMORY_LIMIT:-4g}
     environment:
@@ -203,24 +194,16 @@ services:
       MICRO_MYSQL_PASSWORD: ${MICRO_MYSQL_PASSWORD:-}
       BIO_MYSQL_USER: ${BIO_MYSQL_USER:-}
       BIO_MYSQL_PASSWORD: ${BIO_MYSQL_PASSWORD:-}
-      MYSQL_HOST: mysql
-      MYSQL_PORT: 3306
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
+      <<: *database
       MYSQL_USER: ${IMPORT_MYSQL_USER:-${MYSQL_USER:-jiaoliu}}
       MYSQL_PASSWORD: ${IMPORT_MYSQL_PASSWORD:-${MYSQL_PASSWORD:-change-me-mysql-password}}
     volumes:
       - ${FACULTY_DATA_DIR:-faculty_data}:/workspace/faculty_data
     user: "${FACULTY_DATA_UID:-10001}:${FACULTY_DATA_GID:-10001}"
-    depends_on:
-      mysql:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
 
   nginx:
+    <<: *runtime
     image: nginx:alpine
-    container_name: jiaoliu-nginx
     environment:
       APP_EDGE_HOSTS: ${APP_EDGE_HOSTS:-localhost 127.0.0.1}
       NGINX_ENVSUBST_FILTER: ^APP_EDGE_HOSTS$
@@ -239,9 +222,6 @@ services:
       timeout: 5s
       retries: 10
       start_period: 5s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
 
 volumes:
   mysql_data:

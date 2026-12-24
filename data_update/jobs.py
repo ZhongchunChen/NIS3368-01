@@ -145,9 +145,11 @@ def mysql(subject):
     prefix = {"math": "MATH", "microelectronics": "MICRO", "bio": "BIO"}.get(subject)
     user = os.getenv(f"{prefix}_MYSQL_USER") if prefix else None
     password = os.environ[f"{prefix}_MYSQL_PASSWORD" if user else "MYSQL_PASSWORD"]
+    ca = os.getenv("MYSQL_SSL_CA")
+    tls = ["--ssl-mode=VERIFY_IDENTITY", "--ssl-ca=" + ca] if ca else ["--ssl-mode=REQUIRED"]
     command = [
         os.getenv("MYSQL_CLIENT", "mysql"), "--no-defaults", "--default-character-set=utf8mb4",
-        "--binary-mode", "--connect-timeout=10", "--protocol=TCP", "--ssl-mode=REQUIRED",
+        "--binary-mode", "--connect-timeout=10", "--protocol=TCP", *tls,
         "--host=" + os.getenv("MYSQL_HOST", "mysql"), "--port=" + os.getenv("MYSQL_PORT", "3306"),
         "--user=" + (user or os.getenv("MYSQL_USER", "jiaoliu")),
     ]

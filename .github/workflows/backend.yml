@@ -68,6 +68,10 @@ jobs:
           SESSION_PASSWORD=x ADMIN_DSN=x ADMIN_KEY=x REVOCATION_REDIS_URL=x MAIL_KEYS=x docker compose -f compose.admin.yaml config -q
           MAIL_DSN=x MAIL_KEYS=x docker compose -f compose.yaml -f compose.mail.yaml --profile capture config -q
           docker compose config -q
+          JWT_SECRET=test INTERNAL_API_TOKEN=test REDIS_PASSWORD=test AI_MYSQL_PASSWORD=test IMPORT_MYSQL_PASSWORD=test \
+            docker compose --env-file deploy/app.env.example -f compose.yaml -f compose.mail.yaml -f deploy/app.yaml config -q
+          ADMIN_KEY=test SESSION_PASSWORD=test \
+            docker compose --env-file deploy/admin.env.example -f compose.admin.yaml -f deploy/admin.yaml config -q
           docker compose -f compose.yaml -f compose.math.yaml --profile math config -q
       - working-directory: backend
         run: |
