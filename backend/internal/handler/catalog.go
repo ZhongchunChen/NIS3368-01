@@ -156,7 +156,8 @@ func (h *V2) Disciplines(c *gin.Context) {
 				discProviders = append(discProviders, p.ID)
 			}
 		}
-		items = append(items, gin.H{"topicNames": labels, "bioFacets": bioFacets, "hasSchoolRank": len(discProviders) > 0, "rankingProviders": discProviders, "hasComparableCitations": id == "cs", "hasPublicationActivity": id != d.Bio, "id": id, "name": def.Name, "schools": schools, "fields": fields, "metrics": def.Policy.Metrics(), "common": def.Comparable, "presets": def.Policy.Presets(), "snapshotDate": window.Date, "firstYear": window.First, "lastYear": window.Last})
+		spec, _ := d.Lookup(id)
+		items = append(items, gin.H{"topicNames": labels, "bioFacets": bioFacets, "hasSchoolRank": len(discProviders) > 0, "rankingProviders": discProviders, "hasComparableCitations": spec.HasCitations, "hasPublicationActivity": spec.HasActivity, "id": id, "name": def.Name, "schools": schools, "fields": fields, "metrics": def.Policy.Metrics(), "common": def.Comparable, "presets": def.Policy.Presets(), "snapshotDate": window.Date, "firstYear": window.First, "lastYear": window.Last})
 	}
 	response.OK(c, gin.H{"matchingEnabled": !h.DisableMatching, "releaseId": dir.ID, "snapshotDate": dir.Date, "firstYear": dir.First, "lastYear": dir.Last, "rankingVersion": dir.Version, "rankingProviders": dir.AvailableRankingProviders(), "items": items})
 }
@@ -311,6 +312,12 @@ func (dir *directory) publicWithRanking(e *d.Entry, recent bool, rankingProvider
 		a.Publications = &n
 	}
 	row := gin.H{"appointmentId": e.ID, "disciplineId": e.Discipline, "schoolKey": e.School, "advisor": a, "multiSource": e.Multi, "campus": e.Campus, "snapshotDate": w.Date}
+	if len(e.CorrectedFields) > 0 {
+		row["correctedFields"] = e.CorrectedFields
+	}
+	if e.Title != "" {
+		row["officialTitle"] = e.Title
+	}
 	if rankingProvider != "none" {
 		if rv, ok := e.EntryRanking(rankingProvider); ok {
 			row["schoolRank"] = rv.RankMin

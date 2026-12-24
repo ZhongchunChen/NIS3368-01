@@ -61,7 +61,7 @@ def main():
     if not args.create:
         sys.exit("缺少 admin_svc。使用 --create 初始化本地账号和角色。")
 
-    files = ["roles", "math_admin", "micro_admin", "bio_admin", "rankings_roles"]
+    files = ["roles", "math_admin", "micro_admin", "bio_admin", "rankings_roles", "governance", "governance_roles"]
     for name in files:
         mysql((ROOT / "database" / (name + ".sql")).read_text())
     mysql(f"CREATE USER 'admin_svc'@'%' IDENTIFIED BY '{match[1]}';\n"

@@ -55,6 +55,9 @@ jobs:
             mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${subject}_schema.sql"
             mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${subject}_admin.sql"
           done
+          for component in rankings_schema rankings_roles governance governance_roles; do
+            mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${component}.sql"
+          done
           mysql -h127.0.0.1 -P3307 -uroot jiaoliu <<'SQL'
           CREATE USER 'app_test' IDENTIFIED BY 'disposable-ci', 'mail_test' IDENTIFIED BY 'disposable-ci', 'admin_test' IDENTIFIED BY 'disposable-ci';
           GRANT jl_api TO app_test;

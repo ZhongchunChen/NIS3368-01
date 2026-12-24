@@ -20,13 +20,14 @@ import (
 )
 
 type Entry struct {
-	Bio      *BioFeatures   `json:"bio,omitempty"`
-	Micro    *MicroFeatures `json:"microelectronics,omitempty"`
-	Math     *MathFeatures  `json:"math,omitempty"`
-	Title    string         `json:"officialTitle,omitempty"`
-	PersonID string         `json:"personId,omitempty"`
-	Books    map[int]int    `json:"annualBooks,omitempty"`
-	Campus   string         `json:"campus,omitempty"`
+	CorrectedFields []string       `json:"correctedFields,omitempty"`
+	Bio             *BioFeatures   `json:"bio,omitempty"`
+	Micro           *MicroFeatures `json:"microelectronics,omitempty"`
+	Math            *MathFeatures  `json:"math,omitempty"`
+	Title           string         `json:"officialTitle,omitempty"`
+	PersonID        string         `json:"personId,omitempty"`
+	Books           map[int]int    `json:"annualBooks,omitempty"`
+	Campus          string         `json:"campus,omitempty"`
 
 	ID         string                  `json:"appointmentId"`
 	Discipline string                  `json:"disciplineId"`
@@ -53,6 +54,8 @@ type Catalog struct {
 }
 
 type Store struct {
+	// Raw is reserved for the administration service inspecting source values.
+	Raw           bool
 	AllowFixtures bool
 	Enabled       []string
 	DB            *gorm.DB
@@ -60,6 +63,8 @@ type Store struct {
 	cached        *Catalog
 	expires       time.Time
 }
+
+func (s *Store) Invalidate() { s.mu.Lock(); defer s.mu.Unlock(); s.cached = nil }
 
 func (s *Store) Load(ctx context.Context) (*Catalog, error) {
 	if s == nil || s.DB == nil {
@@ -74,19 +79,18 @@ func (s *Store) Load(ctx context.Context) (*Catalog, error) {
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		c, err = loadAvailable(ctx, s.Enabled, func(id string, part *Catalog) error {
-			switch id {
-			case "cs":
-				return part.loadCS(tx, s.AllowFixtures)
-			case "math":
-				return part.loadMath(tx)
-			case Micro:
-				return part.loadMicro(tx)
-			case Bio:
-				return part.loadBio(tx)
+			subject, ok := Lookup(id)
+			if !ok {
+				return errors.New("unknown discipline")
 			}
-			return errors.New("unknown discipline")
+			return subject.load(part, tx, s.AllowFixtures)
 		})
 		if err == nil && c != nil {
+			if !s.Raw {
+				if err := c.loadRevisions(tx); err != nil {
+					return err
+				}
+			}
 			c.loadRankings(tx)
 		}
 		return err
@@ -109,18 +113,13 @@ func (c *Catalog) validate() error {
 	if len(c.Entries) == 0 {
 		return gorm.ErrRecordNotFound
 	}
-	if c.Version == "multi-v2.1" || c.Version == "multi-v2.2" || c.Version == "multi-v2.3" {
-		w, ok := c.Sources["cs"]
-		if !ok {
-			w, ok = c.Sources["math"]
-			if !ok {
-				w, ok = c.Sources[Micro]
-				if !ok {
-					w = c.Sources[Bio]
-				}
+	if c.Version != "cs-v2.0" {
+		for _, subject := range registeredSubjects {
+			if w, ok := c.Sources[subject.ID]; ok {
+				c.First, c.Last, c.Date = w.First, w.Last, w.Date
+				break
 			}
 		}
-		c.First, c.Last, c.Date = w.First, w.Last, w.Date
 	}
 	if c.First < 1900 || c.Last < c.First || c.Last > 2200 {
 		return errors.New("invalid snapshot window")
@@ -141,7 +140,7 @@ func (c *Catalog) validate() error {
 func loadAvailable(ctx context.Context, enabled []string, load func(string, *Catalog) error) (*Catalog, error) {
 	var combined *Catalog
 	var loadErr error
-	for _, id := range []string{"cs", "math", Micro, Bio} {
+	for _, id := range IDs() {
 		if !slices.Contains(enabled, id) {
 			continue
 		}
