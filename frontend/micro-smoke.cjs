@@ -28,8 +28,10 @@ async function run() {
       await disc("microelectronics").check();
       await disc("cs").uncheck();
     }
+    await el("[data-add-filter]").selectOption("requiredTopics");
     await el('[data-form="requiredTopics"][value="eda"]').check();
     await el('[data-form="ai"]').check();
+    await el("[data-add-filter]").selectOption("topics");
     await el('[data-form="topics"][value="analog"]').check();
     await el('[data-weight="0"]').fill("0");
     await el("#v2-search .primary").click();

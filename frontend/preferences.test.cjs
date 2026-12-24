@@ -34,6 +34,13 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
       if (path === "/api/v2/usage") return ok({ remaining: 3, limit: 3, ipMasked: "127.0.0.0/24" });
       if (path === "/api/v2/advisors") {
         browse.push(new URL(request.url()).searchParams);
+        if (browse.at(-1).getAll("discipline").join() === "math") {
+          const items = ["openalex_sample", "openalex_query_complete"].map((scope, i) => ({
+            appointmentId: "math__" + i, advisor: {name: "导师" + i, school: "示例学院"},
+            math: {programName: "数学项目", track: "pure", degree: "phd", delivery: "campus", scope}
+          }));
+          return ok({...rows, items, total: items.length});
+        }
         return ok(rows);
       }
       if (request.method() !== "POST") return route.abort();
@@ -48,6 +55,7 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     });
     await page.goto("http://127.0.0.1/#match");
     const el = (key) => page.locator('[data-form="' + key + '"]');
+    const addFilter = key => page.locator("[data-add-filter]").selectOption(key);
     const weight = (i, n) => page.locator('[data-weight="' + i + '"]').evaluate((input, value) => {
       input.value = value;
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -61,7 +69,9 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     assert.deepEqual(browse[0].getAll("discipline"), []);
     await el("discipline").first().check();
     await page.locator("#v2-search .primary:enabled").waitFor();
+    await addFilter("direction");
     await el("direction").fill("robotics");
+    await addFilter("first");
     await el("first").selectOption("s");
     await weight(4, 90);
     assert.match(await hint.textContent(), /指定院校/);
@@ -82,13 +92,24 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     await el("discipline").nth(1).check();
     await page.locator("#v2-search .primary:enabled").waitFor();
     assert.ok(await page.locator('[data-weight="2"]').isDisabled());
+    assert.equal(await el("first").inputValue(), "s");
+    await page.getByRole("button", { name: "移除首选院校" }).click();
+    assert.equal(await el("first").count(), 0);
     await weight(0, 0);
     assert.ok(await primary.isDisabled());
     await el("discipline").nth(2).check();
     await el("discipline").nth(0).uncheck();
     await el("discipline").nth(1).uncheck();
+    await page.locator(".v2-row").nth(1).waitFor();
+    for (const meta of await page.locator(".v2-row .v2-meta").allTextContents()) {
+      assert.match(meta, /数学项目.*纯数学.*博士.*校内/);
+      assert.doesNotMatch(meta, /OpenAlex|样本|已完成查询/);
+    }
+    await addFilter("track");
     await el("track").selectOption("applied");
+    await addFilter("mathDegree");
     await el("mathDegree").selectOption("ms");
+    await addFilter("delivery");
     await el("delivery").selectOption("online");
     assert.equal(await el("year").count(), 0);
     await primary.click();
@@ -97,7 +118,11 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     assert.deepEqual(calls.at(-1).body.weights, {semantic:55, program:20, activity:15, school:10});
     await el("discipline").nth(3).check();
     await el("discipline").nth(2).uncheck();
+    assert.equal(await el("track").count(), 0);
+    assert.equal(await page.locator('[data-add-filter] option[value="track"]').count(), 0);
+    await addFilter("requiredTopics");
     await el("requiredTopics").nth(0).check();
+    await addFilter("topics");
     await el("topics").nth(0).check();
     await el("topics").nth(1).check();
     assert.equal(await page.getByText(/院校排名/).count(), 0);
@@ -112,11 +137,16 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     assert.ok(await reorder.isDisabled());
     await el("discipline").nth(4).check();
     await el("discipline").nth(3).uncheck();
+    await addFilter("modelOrganisms");
     await el("modelOrganisms").selectOption("小鼠");
     await el("preset").selectOption("facet");
     await primary.click();
     await page.locator('[data-do="reorder"]:enabled').waitFor();
     assert.deepEqual(calls.at(-1).body.preferences.bio, {modelOrganisms:["小鼠"]});
+    await page.evaluate(() => { location.hash = "#rank"; });
+    await page.locator('[data-form="ai"]:not(:checked)').waitFor();
+    assert.equal(await el("modelOrganisms").count(), 0);
+    assert.equal(await el("direction").count(), 0);
     assert.equal(calls.at(-1).body.weights.bioFacet, 50);
     await page.locator('[data-do="reset"]').click();
     await page.locator('[aria-busy="false"]').first().waitFor();
@@ -222,12 +252,17 @@ test("多选收藏、分组管理和取消收藏互相独立", async () => {
     await save();
     await el('#navigation [href="#saved"]').click();
     await page.reload();
+    await folder("*").waitFor();
+    assert.equal(await folder("").count(), 0);
+    await page.getByText("未分组 · 1 位导师").waitFor();
     await folder("重点联系").click();
     await el('[aria-busy="false"] [data-pick]').waitFor();
     assert.equal(await el("[data-pick]").count(), 1);
     await bookmark();
-    assert.equal(await el(".folder-choices input:checked").count(), 3);
-    await el('.folder-choices input[value="重点联系"]').uncheck();
+    assert.equal(await el(".folder-choices input:checked").count(), 2);
+    assert.equal(await el("[data-ungrouped]").isChecked(), false);
+    await el("[data-ungrouped]").check();
+    assert.equal(await el('.folder-choices input[name="folder"]:checked').count(), 0);
     await page.keyboard.press("Escape");
     await bookmark();
     assert.ok(await el('.folder-choices input[value="重点联系"]').isChecked());
@@ -306,6 +341,222 @@ test("账户信息页显示登录资料、用量与本机统计，退出后不�
     await page.getByText("尚未登录").waitFor();
     assert.doesNotMatch(await profile.textContent(), /lin@example|小林/);
     assert.match(await profile.textContent(), /0 位收藏导师/);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("页脚信息页独立打开，标题和正文与三个业务页面对齐", async () => {
+  const { pathToFileURL } = require("node:url");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const url = pathToFileURL(join(__dirname, "demo.html")).href;
+    await page.goto(url + "#privacy");
+    await page.getByRole("heading", { name: "隐私政策" }).waitFor();
+    assert.match(await page.locator(".info-page").innerText(), /外部模型/);
+    const footer = page.locator(".site-footer");
+    assert.match(await footer.locator("[data-icp]").textContent(), /ICP备案/);
+    assert.equal(await footer.locator(".footer-brand a").getAttribute("href"),
+      "https://github.com/ZhongchunChen/NIS3368-01");
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      let baseline;
+      for (const [hash, title] of Object.entries({
+        directory: "导师信息", saved: "我的收藏", profile: "账户信息", terms: "服务条款",
+        privacy: "隐私政策", license: "开放源代码协议", about: "关于交留"
+      })) {
+        await page.locator(`a[href="#${hash}"]`).first().click();
+        await page.getByRole("heading", {name: title, exact: true, level: 1}).waitFor();
+        const bounds = await page.evaluate(() => {
+          const heading = document.querySelector("h1").getBoundingClientRect();
+          const content = document.querySelector(".page-intro + *").getBoundingClientRect();
+          return [heading.x, heading.y + scrollY, content.x, content.width];
+        });
+        baseline ??= bounds;
+        assert.deepEqual(bounds, baseline, hash + " at " + width);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), hash + " overflow at " + width);
+        if (hash === "about") {
+          await page.getByRole("heading", {name: "数据来源"}).waitFor();
+          assert.match(await page.locator(".info-page").innerText(), /院系名录.*DBLP.*OpenAlex.*PubMed/);
+        }
+        if (hash === "license") {
+          assert.equal(await page.getByRole("link", { name: /MITNC-1.0/ }).getAttribute("href"),
+            "https://github.com/the-shop/mitnc/blob/main/LICENSE");
+        }
+        if (hash === "saved") {
+          assert.equal(await page.locator('input[type="file"]').count(), 0);
+          assert.doesNotMatch(await page.locator("main").innerText(), /预览文字|读取本地 TXT|外部模型/);
+        }
+      }
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("登录与注册须主动同意两份协议，阅读协议保留表单，统计区间采用学科年份", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    context.setDefaultTimeout(4000);
+    const page = await context.newPage();
+    const periods = [];
+    let registrations = 0;
+    await context.route("**/*", route => {
+      const url = new URL(route.request().url());
+      const path = url.pathname;
+      const ok = data => route.fulfill({ json: { data } });
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+        return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
+      if (path === "/api/v2/disciplines") return ok({ items: [
+        { id: "math", name: "数学", schools: {}, fields: [], firstYear: 2019, lastYear: 2025,
+          snapshotDate: "2026-12-24", presets: { balanced: [55, 20, 15, 10] } }
+      ] });
+      if (path === "/api/v2/advisors") {
+        periods.push(url.searchParams.get("period"));
+        return ok({ items: [], total: 0, page: 1, pageSize: 30 });
+      }
+      if (path === "/api/v1/auth/register") {
+        registrations++;
+        return ok({ user: { publicId: "u1", nickname: "测试用户" }, accessToken: "example" });
+      }
+      if (path === "/api/v2/usage" || path.endsWith("/quota")) return ok({ remaining: 3, limit: 3 });
+      return route.abort();
+    });
+    await page.goto("http://127.0.0.1/");
+    const ready = page.locator('[aria-busy="false"]');
+    await ready.waitFor();
+    assert.doesNotMatch(await ready.innerText(), /2026-12-24|七个完整年度/);
+    await page.locator("[data-add-filter]").selectOption("period");
+    const period = page.locator('[data-form="period"]');
+    assert.deepEqual(await period.locator("option").allTextContents(), ["2019–2025 年", "2024–2025 年"]);
+    assert.match(await page.locator("#period-help").innerText(), /发表年份/);
+    assert.ok(await period.evaluate(select => {
+      const arrow = getComputedStyle(select.parentElement, "::after");
+      return parseFloat(arrow.right) >= 10 &&
+        parseFloat(getComputedStyle(select).paddingRight) > parseFloat(arrow.right) + parseFloat(arrow.width);
+    }));
+    await period.selectOption("recent");
+    await page.locator("#v2-search .primary").click();
+    await ready.waitFor();
+    assert.equal(periods.at(-1), "recent");
+    await page.locator('[data-form="ai"]').check();
+    await ready.waitFor();
+    assert.equal(periods.at(-1), "all");
+    await page.locator('[data-action="open-auth"]').click();
+    const consent = page.locator("#auth-consent");
+    await page.locator("#auth-email").fill("reader@example.org");
+    await page.locator("#auth-password").fill("demo-password");
+    await page.locator("#auth-form .primary").click();
+    assert.equal(await consent.evaluate(el => el.validity.valueMissing), true);
+    assert.equal(await page.locator(".auth-consent a").count(), 2);
+    await consent.check();
+    await page.locator('[data-value="register"]').click();
+    assert.equal(await consent.isChecked(), false);
+    await page.locator("#auth-email").fill("reader@example.org");
+    await page.locator("#auth-password").fill("demo-password");
+    const submit = page.locator("#auth-form .primary");
+    await submit.click();
+    assert.equal(await consent.evaluate(el => el.validity.valueMissing), true);
+    assert.equal(registrations, 0);
+    for (const [hash, name] of [["terms", "服务条款"], ["privacy", "隐私政策"]]) {
+      const opened = context.waitForEvent("page");
+      await page.locator(`.auth-consent a[href="#${hash}"]`).click();
+      const tab = await opened;
+      await tab.getByRole("heading", { level: 1, name }).waitFor();
+      await tab.close();
+      assert.equal(await consent.isChecked(), false);
+      assert.equal(await page.locator("#auth-email").inputValue(), "reader@example.org");
+    }
+    await consent.check();
+    await submit.click();
+    await page.getByText("测试用户", { exact: true }).waitFor();
+    assert.equal(registrations, 1);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("导师长列表保留侧栏位置，按学科限制筛选项，院校排名和主页跟随导师", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1160, height: 650 } });
+    page.setDefaultTimeout(4000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const subject = { fields: ["系统"], schools: { yale: "Yale University" },
+      common: ["semantic", "school"], presets: { balanced: [55,15,10,10,10] } };
+    await page.route("**/*", route => {
+      const path = new URL(route.request().url()).pathname;
+      const ok = data => route.fulfill({ json: {data} });
+      if (["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(path))
+        return route.fulfill({ path: join(__dirname, "public", path === "/" ? "index.html" : path) });
+      if (path === "/api/v2/disciplines") return ok({ items: [
+        { ...subject, id: "cs", name: "计算机科学", fields: ["系统", "图形学"] },
+        { ...subject, id: "bio", name: "生物学（Biology）", hasPublicationActivity: false }
+      ] });
+      if (path === "/api/v2/usage") return ok({ remaining: 3, limit: 3 });
+      if (path === "/api/v2/advisors") return ok({total: 60,
+        page: Number(new URL(route.request().url()).searchParams.get("page")), pageSize: 30,
+        items: Array.from({length: 30}, (_, i) => ({
+          appointmentId: (i % 2 ? "bio__" : "cs__") + i, schoolKey: "yale", schoolRank: i % 2 ? 2 : 21,
+          advisor: { name: "Example " + i, school: "Yale University", directions: "Systems",
+            publications: 13, citations: 123456, hasProfile: i !== 2, officialProfile: i === 1 ? "http://example.org" : "https://example.org/people" }
+        })) });
+      return route.abort();
+    });
+    await page.goto("http://127.0.0.1/");
+    const search = page.locator("#v2-search");
+    const add = search.locator("[data-add-filter]");
+    const row = page.locator(".v2-row").first();
+    await row.waitFor();
+    for (const [button, number] of [["下一页", 2], ["上一页", 1]]) {
+      await page.getByRole("button", {name: button}).click();
+      await page.getByText(`第 ${number} / 2 页`).waitFor();
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
+    }
+    assert.match(await search.innerText(), /计算机科学 \(CS\)/);
+    assert.match(await row.locator(".affiliation").innerText(), /Yale University \(CS#21, Bio#2\)/);
+    assert.equal(await row.locator(".subject-code").innerText(), "CS");
+    assert.equal(await row.locator(".row-actions a").getAttribute("href"), "https://example.org/people");
+    assert.equal(await page.locator(".v2-row").nth(1).locator(".row-actions a").count(), 0);
+    for (const index of [1, 2]) {
+      const placeholder = page.locator(".v2-row").nth(index).getByRole("img", { name: "暂无校方个人主页" });
+      assert.equal(await placeholder.count(), 1);
+      assert.equal(await placeholder.evaluate(el => el.tabIndex), -1);
+    }
+    assert.equal(await search.locator(".filter-item").count(), 0);
+    assert.equal(await add.locator('option[value="period"]').count(), 0);
+    await add.selectOption("field");
+    assert.deepEqual(await search.locator('[data-form="field"] option').allTextContents(), ["全部领域", "系统"]);
+    await search.locator('[data-form="ai"]').check();
+    await page.locator('[aria-busy="false"]').waitFor();
+    for (const key of ["school", "first", "other", "direction", "summary"]) await add.selectOption(key);
+    const scroll = page.locator(".filter-scroll");
+    assert.ok(await scroll.evaluate(el => el.scrollHeight > el.clientHeight));
+    await page.evaluate(() => window.scrollTo(0, 1000));
+    const sidebar = await search.boundingBox();
+    const header = page.locator(".header");
+    assert.ok(sidebar.y >= (await header.boundingBox()).height && sidebar.y + sidebar.height <= 650);
+    for (const width of [1280, 960, 900, 680, 651, 650, 480, 390, 360, 320]) {
+      await page.setViewportSize({width, height: 650});
+      await page.evaluate(() => window.scrollTo(0, 1000));
+      assert.equal((await header.boundingBox()).y, 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "overflow " + width);
+      const positions = await page.locator(".row-actions").evaluateAll(actions =>
+        actions.slice(0, 3).map(el => [...el.children].map(node => node.getBoundingClientRect().x)));
+      assert.deepEqual(positions[0], positions[1]);
+      assert.deepEqual(positions[0], positions[2]);
+      const metrics = await row.locator(".metrics").boundingBox();
+      const buttons = await row.locator(".row-actions").boundingBox();
+      assert.ok(metrics.x + metrics.width <= buttons.x && Math.abs(metrics.y - buttons.y) < 15, "alignment " + width);
+    }
+    assert.deepEqual(errors, []);
   } finally {
     await browser.close();
   }

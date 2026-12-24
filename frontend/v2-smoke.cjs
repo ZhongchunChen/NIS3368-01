@@ -26,6 +26,7 @@ async function run() {
     assert.equal(usage.data.aiEnabled, localAI);
     await el('[data-form="ai"]').check();
     await el("#v2-search .primary:enabled").waitFor();
+    await el("[data-add-filter]").selectOption("direction");
     await el('[data-form="direction"]').fill("robotics");
     await el("#v2-search .primary").click();
     await el(".v2-score").first().waitFor();
@@ -47,7 +48,7 @@ async function run() {
     await el('[data-do="add"]').click();
     await el('.folder-form input[name="folder"]').fill("研究组");
     await el(".folder-form .primary").click();
-    await el('.folder-list [data-val=""]').click();
+    await el('.folder-list [data-val="*"]').click();
     await el("[data-pick]").nth(2).waitFor();
     await el("[data-pick]").nth(1).check();
     await el("[data-pick]").nth(2).check();

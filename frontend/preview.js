@@ -8,7 +8,7 @@ function previewDirectory(people, snapshotDate) {
   const catalog = {
     releaseId, snapshotDate: snapshotDate || "本地示例", matchingEnabled: false,
     items: [{ id: "cs", name: "计算机", fields, schools: Object.fromEntries(schools.map(s => [s, s])),
-      hasSchoolRank: false, presets: { balanced: [55, 15, 10, 10, 10] } }]
+      hasSchoolRank: false, hasAdmissionFilter: false, presets: { balanced: [55, 15, 10, 10, 10] } }]
   };
   function browse({ q = "", field, school, period, sort, order, id = [], page = 1 }) {
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);

@@ -148,7 +148,7 @@ test("I02 学科目录失败时转义错误，重试成功后只显示双导航"
     return elements.get(selector);
   };
   const document = Object.assign(element(), { querySelector, documentElement: { dataset: { apiBase: core } } });
-  const window = element();
+  const window = Object.assign(element(), { scrollTo() {} });
   const location = { hash: "" };
   const requests = [];
   const context = {
@@ -277,7 +277,7 @@ test("I04 账号弹窗支持登录、配额展示、HTML 转义与登出", async
     return elements.get(selector);
   };
   const document = Object.assign(element(), { querySelector, documentElement: { dataset: { apiBase: core } } });
-  const window = element();
+  const window = Object.assign(element(), { scrollTo() {} });
   const location = { hash: "" };
   const context = {
     document, window, location, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
@@ -324,6 +324,7 @@ test("I04 账号弹窗支持登录、配额展示、HTML 转义与登出", async
   assert.equal(dialog.open, true);
   querySelector("#auth-email").value = "user@example.edu";
   querySelector("#auth-password").value = "Password123!";
+  querySelector("#auth-consent").checked = true;
   dialog.events.get("submit")({ target: { id: "auth-form" }, preventDefault() {} });
   await flush();
   assert.equal(dialog.open, false);

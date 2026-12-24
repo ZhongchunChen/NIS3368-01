@@ -37,7 +37,7 @@ window.createWorkspace = function createWorkspace(ui) {
   };
   const mixedBalanced = [55, 15, 10, 10, 10];
   const initial = () => ({
-    q: "",
+    q: "", filters: [],
     school: "",
     field: "",
     requiredTopics: [], topics: [],
@@ -62,12 +62,11 @@ window.createWorkspace = function createWorkspace(ui) {
     result = empty(),
     controller,
     loading = false,
-    message = "",
-    usage;
+    message = "";
   let groups = new Map(),
     selected = new Set(),
     names = new Map(),
-    group = "",
+    group = "*",
     experience = "";
   let epoch = 0,
     running = false,
@@ -99,7 +98,22 @@ window.createWorkspace = function createWorkspace(ui) {
     : subjects().every((x) => x.common.includes(key));
   const mathOnly = () => subjects().length === 1 && subject().id === "math";
   const metricKeys = () => subject().metrics || Object.keys(metrics).slice(0, 5);
-  const periodLabel = () => subjects().length > 1 ? "各学科统计期" : mathOnly() ? "七个完整年度" : "快照五年";
+  const showPeriod = () => !form.ai && subjects().every(d => d.hasPublicationActivity !== false);
+  function periodControl() {
+    const active = subjects();
+    if (!showPeriod()) return "";
+    const { firstYear, lastYear } = subject();
+    const dated = active.length === 1 && Number.isInteger(firstYear) && Number.isInteger(lastYear);
+    const full = dated ? `${firstYear}–${lastYear} 年` : "完整统计期";
+    const recent = dated ? `${Math.max(firstYear, lastYear - 1)}–${lastYear} 年` : "最近两年";
+    const hint = active.length > 1
+      ? "各学科分别统计所选年份内的论文数。“最近两年”指各学科统计期的最后两年。"
+      : "按发表年份统计论文数，并用于论文数排序。" + (dated ? "" : "“最近两年”指统计期的最后两年。");
+    return `<div class="period-control">
+      ${control("period", "统计区间", [["all", full], ["recent", recent]], "period-help")}
+      <p class="supporting muted" id="period-help">${hint}</p>
+    </div>`;
+  }
   const weights = () =>
     Object.fromEntries(metricKeys().map((k, i) => [k, common(k) ? form.weights[i] : 0]));
   const activeWeights = () => {
@@ -123,6 +137,7 @@ window.createWorkspace = function createWorkspace(ui) {
     if (problem) return problem;
     const w = activeWeights();
     if (w.semantic === 0) return "按结构化条件评分，免费。调权只重排本次候选。";
+    if (!form.direction.trim() && !form.summary.trim()) return "在「添加筛选条件」中填写研究方向或项目摘要。";
     if (w.school > w.semantic)
       return "院校偏好只影响候选内排序。必须包含指定院校时，请在上方「院校」筛选后重新匹配。";
     return "先按研究方向召回最多 100 位候选，再按偏好排序。免费调权不会增加候选。";
@@ -138,7 +153,7 @@ window.createWorkspace = function createWorkspace(ui) {
     [...state.favorites].filter(
       (id) =>
         catalog.items.some((d) => id.startsWith(d.id + "__")) &&
-        (!group || (group === "*" ? ![...groups.values()].some((ids) => ids.has(id)) : groups.get(group)?.has(id))),
+        (group === "*" ? ![...groups.values()].some((ids) => ids.has(id)) : groups.get(group)?.has(id)),
     );
 
   function persist() {
@@ -164,7 +179,6 @@ window.createWorkspace = function createWorkspace(ui) {
     form = initial();
     result = empty();
     message = "";
-    usage = null;
     state.panel = null;
     state.drafts.clear();
     state.favorites = new Set();
@@ -172,7 +186,7 @@ window.createWorkspace = function createWorkspace(ui) {
     selected.clear();
     names.clear();
     experience = "";
-    group = "";
+    group = "*";
     running = paused = loading = false;
     storageKey = "jiaoliu:v2:" + (state.account.user?.publicId || "visitor");
     const valid = (id) => typeof id === "string" && /^[a-z0-9_-]{1,96}$/.test(id);
@@ -206,7 +220,7 @@ window.createWorkspace = function createWorkspace(ui) {
       notify("本机收藏不可用，仍可在本页收藏。");
     }
     void refreshUsage();
-    if (start && state.page !== "profile") void load();
+    if (start && ["directory", "saved"].includes(state.page)) void load();
     else if (start) render();
   }
   async function refreshUsage() {
@@ -214,10 +228,10 @@ window.createWorkspace = function createWorkspace(ui) {
     try {
       const value = await api.usage();
       if (generation !== epoch) return;
-      usage = state.account.quota = value;
+      state.account.quota = value;
     } catch (error) {
       if (generation !== epoch) return;
-      usage = state.account.quota = null;
+      state.account.quota = null;
       if (error.status === 401 && state.account.user) {
         handleAuthOrQuotaError(error);
         return;
@@ -228,22 +242,24 @@ window.createWorkspace = function createWorkspace(ui) {
   function open(page) {
     if (dialog.open) dialog.close();
     state.page = page;
-    if (page === "profile") {
+    if (!["directory", "saved"].includes(page)) {
       controller?.abort();
       state.panel = null;
       render();
       return;
     }
     state.panel = null;
+    const previous = availableFilters();
     if (catalog.matchingEnabled !== false && location.hash === "#match") form.ai = true;
     if (location.hash === "#rank") {
       const comparable = subjects().length === 1 && subject().hasPublicationActivity !== false;
       Object.assign(form, { sort: comparable ? "publications" : "name", order: comparable ? "desc" : "asc", ai: false });
     }
+    reconcileFilters(previous);
     result = empty();
     void load();
   }
-  const folderTitle = () => group === "" ? "全部" : group === "*" ? "未分组" : group;
+  const folderTitle = () => group === "*" ? "未分组" : group;
 
   function folders() {
     const ungrouped = [...state.favorites].filter(id => ![...groups.values()].some(ids => ids.has(id))).length;
@@ -253,7 +269,6 @@ window.createWorkspace = function createWorkspace(ui) {
     return `<div class="folder-heading"><h3>收藏夹</h3>
         <button type="button" class="folder-new" data-do="add" aria-label="新建收藏夹">${icon("plus")}新建</button></div>
       <ul class="folder-list" aria-label="收藏夹列表">
-        ${entry("", "全部", state.favorites.size, "bookmark")}
         ${entry("*", "未分组", ungrouped, "tray")}
         ${[...groups].map(([key, ids]) => entry(key, key, ids.size, "folder")).join("")}
       </ul>
@@ -278,7 +293,7 @@ window.createWorkspace = function createWorkspace(ui) {
     const rename = action === "rename";
     const title = remove ? "删除收藏夹" : rename ? "重命名收藏夹" : "新建收藏夹";
     showDialog(title, `<form class="folder-form">
-      ${remove ? `<p>删除「${esc(previous)}」？其中的导师仍会保留在「全部」和其他收藏夹中。</p>`
+      ${remove ? `<p>删除「${esc(previous)}」？导师会保留在其他收藏夹中，没有分组的导师将移至「未分组」。</p>`
         : `<label>收藏夹名称<input class="field" name="folder" maxlength="32" required autofocus
             value="${rename ? esc(previous) : ""}" placeholder="例如，优先联系"></label>`}
       <div class="folder-footer"><button type="button" class="outline" data-action="close-dialog">取消</button>
@@ -289,7 +304,7 @@ window.createWorkspace = function createWorkspace(ui) {
       event.preventDefault();
       if (remove) {
         groups.delete(previous);
-        group = "";
+        group = "*";
       } else {
         const field = editor.elements.folder;
         if (rename && field.value.trim() === previous) return dialog.close();
@@ -314,7 +329,7 @@ window.createWorkspace = function createWorkspace(ui) {
     showDialog(existing ? "管理收藏" : "收藏导师", `<form class="folder-form">
       <p class="muted">${esc(names.get(id))} · 可选择多个收藏夹</p>
       <div class="folder-choices">
-        <label><input type="checkbox" checked disabled>${icon("bookmark")}<span>全部</span><small>默认收藏</small></label>
+        <label><input type="checkbox" data-ungrouped>${icon("tray")}<span>未分组</span></label>
         ${[...pending].map(([key, checked]) => choice(key, checked)).join("")}
       </div>
       <div class="folder-create">
@@ -329,11 +344,23 @@ window.createWorkspace = function createWorkspace(ui) {
     const editor = dialog.querySelector("form");
     const input = editor.elements.newFolder;
     const choices = editor.querySelector(".folder-choices");
+    const ungrouped = choices.querySelector("[data-ungrouped]");
+    function syncChoices() {
+      ungrouped.checked = !choices.querySelector('input[name="folder"]:checked');
+    }
+    choices.onchange = event => {
+      if (event.target === ungrouped && ungrouped.checked) {
+        for (const box of choices.querySelectorAll('input[name="folder"]')) box.checked = false;
+      }
+      syncChoices();
+    };
+    syncChoices();
     function add() {
       const name = validName(input, pending);
       if (!name) return false;
       pending.set(name, true);
       choices.insertAdjacentHTML("beforeend", choice(name, true));
+      syncChoices();
       choices.scrollTop = choices.scrollHeight;
       input.value = "";
       input.focus();
@@ -403,7 +430,7 @@ window.createWorkspace = function createWorkspace(ui) {
           throw Error("请同时填写学位和入学年，且首选、备选院校不能相同。");
         if (weightProblem(false)) throw Error(weightProblem(false));
         if (activeWeights().semantic && !form.direction.trim() && !form.summary.trim())
-          throw Error("请输入研究方向或项目摘要。");
+          throw Error("请在「添加筛选条件」中填写研究方向或项目摘要。");
         data = await api.personalize(
           {
             releaseId: catalog.releaseId,
@@ -428,15 +455,31 @@ window.createWorkspace = function createWorkspace(ui) {
         }
         data = await api.reorder({ matchId: result.matchId, weights: weights(), page }, signal);
       } else {
-        const { q, school, field, period, sort, order, discipline } = form;
-        data = await api.browse({ q, school, field: microOnly() ? form.requiredTopics : field, period, sort, order, discipline, page }, signal);
+        const { q, school, field, sort, order, discipline } = form;
+        const period = showPeriod() ? form.period : "all";
+        if (!form.ai && !!form.degree !== !!Number(form.year)) throw Error("请同时填写目标学位和入学年。");
+        const admission = !form.ai && form.degree ? { degree: form.degree, entryYear: form.year } : {};
+        data = await api.browse({ q, school, ...admission, field: microOnly() ? form.requiredTopics : field, period, sort, order, discipline, page }, signal);
       }
       if (signal.aborted) return;
       if (data.releaseId && data.releaseId !== catalog.releaseId) throw Error("数据已更新，请刷新页面。");
-      for (const row of data.items) row.advisor.id = row.appointmentId;
+      const ranks = new Map();
+      for (const row of data.items) {
+        row.advisor.id = row.appointmentId;
+        if (!Number.isInteger(row.schoolRank) || row.schoolRank <= 0) continue;
+        const school = row.schoolKey || row.advisor.school;
+        if (!ranks.has(school)) ranks.set(school, new Map());
+        const id = row.disciplineId || row.appointmentId.split("__")[0];
+        ranks.get(school).set(shortName(id), row.schoolRank);
+      }
+      for (const row of data.items) {
+        const values = ranks.get(row.schoolKey || row.advisor.school);
+        row.advisor.schoolRanks = values ? [...values].map(([id, rank]) => id + "#" + rank).join(", ") : "";
+      }
       result = data;
       for (const item of data.items) names.set(item.advisor.id, item.advisor.name);
       remember(data.items.map((x) => ({ ...x.advisor, math: x.math, microelectronics: x.microelectronics, multiSource: x.multiSource })));
+      return true;
     } catch (error) {
       if (signal.aborted) return;
       if (error.status === 401 && state.account.user) {
@@ -458,8 +501,9 @@ window.createWorkspace = function createWorkspace(ui) {
     }
   }
 
-  const control = (key, title, choices) => `<label>${title}<select class="field" data-form="${key}">
-    ${choices.map(([v, label]) => option(v, label, form[key])).join("")}</select></label>`;
+  const control = (key, title, choices, description) => `<label>${title}<span class="select-wrap">
+    <select class="field" data-form="${key}"${description ? ` aria-describedby="${description}"` : ""}>
+    ${choices.map(([v, label]) => option(v, label, form[key])).join("")}</select></span></label>`;
   const button = (key, label, disabled = false, value = "", primary = false) =>
     `<button type="button" class="${primary ? "primary" : "outline"}" data-do="${key}" data-val="${esc(value)}"${disabled ? " disabled" : ""}>${esc(label)}</button>`;
   function topicOptions(key, title, hint) {
@@ -469,50 +513,103 @@ window.createWorkspace = function createWorkspace(ui) {
         <input type="checkbox" data-form="${key}" value="${esc(code)}" ${form[key].includes(code) ? "checked" : ""}>
         ${esc(topicNames?.[code] || code)}</label>`).join("")}</fieldset>`;
   }
-  function filters() {
-    const schools = [["", "不限"], ...Object.entries(subject().schools)];
-    return `<form id="v2-search" class="v2-stack">
-      <h3>筛选条件</h3>
-      <fieldset><legend>学科</legend>${catalog.items.map((d) => `<label class="v2-toggle"><input type="checkbox" data-form="discipline" value="${esc(d.id)}" ${form.discipline.includes(d.id) ? "checked" : ""}> ${esc(d.name)}</label>`).join("")}
-      ${catalog.items.length > 1 ? "<small>不勾选表示全部学科。跨学科仅比较已校准指标。</small>" : ""}</fieldset>
-      <label>关键词<input type="search" maxlength="120" class="field" data-form="q" value="${esc(form.q)}" placeholder="导师、学校或研究主题"></label>
-      ${control("school", "院校", schools)}
-      ${microOnly() ? topicOptions("requiredTopics", "限定方向", "至少命中一项，不选则不限。") : control("field", "领域", [["", "全部领域"], ...subject().fields.map((x) => [x, x])])}
-      ${
-        !form.ai
-          ? control("period", "统计区间", [
-              ["all", periodLabel()],
-              ["recent", "最近两年"],
-            ])
-          : ""
+  const abbreviations = { cs: "CS", math: "Math", microelectronics: "Micro", bio: "Bio" };
+  const shortName = id => abbreviations[id] || id;
+  const disciplineName = d => d.name.replace(/（[^）]*）$/, "") + " (" + shortName(d.id) + ")";
+
+  // Field availability and value cleanup share the same definitions.
+  function availableFilters() {
+    const current = subject();
+    const schools = [["", "不限"], ...Object.entries(current.schools)];
+    const fields = new Map();
+    const add = (key, title, html, keys = [key]) => fields.set(key, {title, html, keys});
+    const select = (key, title, options) => add(key, title, () => control(key, title, options));
+    if (schools.length > 1) select("school", "院校", schools);
+    if (microOnly() && current.fields.length) {
+      add("requiredTopics", "限定方向", () => topicOptions("requiredTopics", "限定方向", "至少命中一项"));
+    } else if (current.fields.length) {
+      select("field", "领域", [["", "全部领域"], ...current.fields.map(x => [x, x])]);
+    }
+    if (showPeriod()) add("period", "统计区间", periodControl);
+    if (common("admission") && metricKeys().includes("admission") && subjects().every(d => d.hasAdmissionFilter !== false)) {
+      add("degree", "学位与入学年", () => `${control("degree", "目标学位", [
+        ["", "不限"], ["phd", "博士"], ["ms", "硕士"], ["summer", "暑期项目"]
+      ])}
+      <label>入学年<input class="field" type="number" min="1900" max="2200" data-form="year" value="${esc(form.year)}"></label>
+      ${form.ai ? `<label class="v2-toggle"><input type="checkbox" data-form="strictAdmission" ${form.strictAdmission ? "checked" : ""}>只看明确招生的导师</label>` : ""}`,
+      ["degree", "year", "strictAdmission"]);
+    }
+    if (!form.ai) return fields;
+    add("direction", "研究方向", () => `<label>研究方向<input class="field" data-form="direction" maxlength="200" value="${esc(form.direction)}"></label>`);
+    add("summary", "项目摘要", () => `<label>项目摘要<textarea class="field" data-form="summary" maxlength="4000">${esc(form.summary)}</textarea></label>`);
+    if (schools.length > 1 && common("school")) {
+      select("first", "首选院校", schools);
+      select("other", "备选院校", schools);
+    }
+    if (mathOnly()) {
+      select("track", "数学方向", [["", "不限"], ["pure", "纯数学"], ["applied", "应用数学"]]);
+      select("mathDegree", "项目学位", [["", "不限"], ["phd", "博士"], ["ms", "硕士"]]);
+      select("delivery", "授课方式", [["", "不限"], ["campus", "校内"], ["online", "线上"]]);
+    }
+    if (microOnly() && current.fields.length) {
+      add("topics", "偏好方向", () => topicOptions("topics", "偏好方向", "按命中比例评分，未命中仍可入选。"));
+    }
+    if (bioOnly()) {
+      for (const [key, [kind, title]] of Object.entries(bioOptions)) {
+        const values = current.bioFacets?.[kind] || [];
+        if (values.length) select(key, title, [["", "不限"], ...values.map(x => [x, x])]);
       }
-      <label class="v2-toggle"><input type="checkbox" data-form="ai" ${catalog.matchingEnabled === false ? "disabled" : ""} ${form.ai ? "checked" : ""}> 启用 AI 搜索${catalog.matchingEnabled === false ? "（暂时停用）" : ""}</label>
-      ${
-        form.ai
-          ? `<h3>推荐偏好</h3>
-        <label>研究方向<input class="field" data-form="direction" maxlength="200" value="${esc(form.direction)}"></label>
-        <label>项目摘要<textarea class="field" data-form="summary" maxlength="4000">${esc(form.summary)}</textarea></label>
-        ${bioOnly() ? Object.entries(bioOptions).map(([key, [kind, title]]) => {
-          const options = subject().bioFacets?.[kind] || [];
-          return options.length ? control(key, title, [["", "不限"], ...options.map(x => [x, x])]) : "";
-        }).join("") : ""}
-        ${microOnly() ? topicOptions("topics", "偏好方向", "按命中比例评分，并统计这些方向的近期成果。未命中仍可入选。") +
-          '<p class="supporting">引用量按来源分开展示，暂不参与评分。短标签需要复核。</p>' : ""}
-        ${mathOnly() ? `
-        ${control("track", "数学方向", [["", "不限"], ["pure", "纯数学"], ["applied", "应用数学"]])}
-        ${control("mathDegree", "项目学位", [["", "不限"], ["phd", "博士"], ["ms", "硕士"]])}
-        ${control("delivery", "授课方式", [["", "不限"], ["campus", "校内"], ["online", "线上"]])}
-        <p class="supporting">项目契合按已选条件的命中比例计分。项目开放申请不代表导师正在招生。</p>`
-        : common("admission") ? `${control("degree", "目标学位", [
-          ["", "不限"],
-          ["phd", "博士"],
-          ["ms", "硕士"],
-          ["summer", "暑期项目"],
-        ])}
-        <label>入学年<input class="field" type="number" min="1900" max="2200" data-form="year" value="${esc(form.year)}"></label>
-        <label class="v2-toggle"><input type="checkbox" data-form="strictAdmission" ${form.strictAdmission ? "checked" : ""}> 只看明确招收该学位和入学年的导师</label>
-        ` : ""}
-        ${control("first", "首选院校", schools)}${control("other", "备选院校", schools)}
+    }
+    return fields;
+  }
+
+  function removeFilter(key, definition) {
+    const defaults = initial();
+    for (const field of definition.keys) form[field] = defaults[field] ?? "";
+    form.filters = form.filters.filter(item => item !== key);
+  }
+
+  function reconcileFilters(previous) {
+    const allowed = availableFilters();
+    const current = subject();
+    for (const item of form.filters) {
+      if (!allowed.has(item)) removeFilter(item, previous.get(item));
+    }
+    for (const item of ["first", "other", "school"]) {
+      if (!Object.hasOwn(current.schools, form[item])) form[item] = "";
+    }
+    if (!current.fields.includes(form.field)) form.field = "";
+    if (!form.ai) form.strictAdmission = false;
+  }
+
+  function filterList() {
+    const fields = availableFilters();
+    const unused = [...fields].filter(([key]) => !form.filters.includes(key));
+    return `<div class="filter-list">
+      ${form.filters.map(key => {
+        const field = fields.get(key);
+        return `<div class="filter-item">${field.html()}
+          <button type="button" data-do="remove-filter" data-val="${esc(key)}" aria-label="移除${esc(field.title)}">${icon("close")}</button>
+        </div>`;
+      }).join("")}
+      ${unused.length ? `<label class="filter-add">${icon("plus")}添加筛选条件
+        <select aria-label="添加筛选条件" data-add-filter>
+          <option value="" disabled selected>选择筛选项目</option>
+          ${unused.map(([key, field]) => option(key, field.title, "")).join("")}
+        </select></label>` : ""}
+    </div>`;
+  }
+
+  function filters() {
+    return `<form id="v2-search" class="v2-stack">
+      <div class="filter-scroll v2-stack">
+        <fieldset class="discipline-list"><legend>学科</legend>
+          ${catalog.items.map(d => `<label><input type="checkbox" data-form="discipline" value="${esc(d.id)}" ${form.discipline.includes(d.id) ? "checked" : ""}> ${esc(disciplineName(d))}</label>`).join("")}
+        </fieldset>
+        <label>关键词<input type="search" maxlength="120" class="field" data-form="q" value="${esc(form.q)}" placeholder="导师、学校或研究主题"></label>
+        ${filterList()}
+        <label class="v2-toggle"><input type="checkbox" data-form="ai" ${catalog.matchingEnabled === false ? "disabled" : ""} ${form.ai ? "checked" : ""}> 启用 AI 搜索${catalog.matchingEnabled === false ? "（暂时停用）" : ""}</label>
+        ${form.ai ? `<div class="weight-controls v2-stack">
         ${control("preset", "权重预设", [
           ["balanced", "均衡"],
           ["research", "研究优先"],
@@ -527,11 +624,12 @@ window.createWorkspace = function createWorkspace(ui) {
           .join("")}
         <p id="v2-weight-hint" class="supporting" aria-live="polite">${esc(weightHint())}</p>
         ${button("reorder", "仅调权重排 · 免费", loading || !result.matchId || !!weightProblem(true))}
-        <p class="supporting">未填写的偏好不计分。语义检索会将脱敏后的方向和摘要发送给模型服务，每次匹配最多消耗 1 次额度。</p>`
+        <p class="supporting">未填写的偏好不计分。每次匹配最多消耗 1 次额度。</p></div>`
           : ""
       }
-      <button class="primary" ${loading || (form.ai && weightProblem(false)) ? "disabled" : ""}>${form.ai ? "开始匹配" : "搜索"}</button>
-      ${button("reset", "恢复默认")}
+      </div>
+      <div class="search-actions"><button class="primary" ${loading || (form.ai && weightProblem(false)) ? "disabled" : ""}>${form.ai ? "开始匹配" : "搜索"}</button>
+      ${button("reset", "重置")}</div>
     </form>`;
   }
 
@@ -547,9 +645,7 @@ window.createWorkspace = function createWorkspace(ui) {
         ${button("leave", "移出本夹（" + included + "）", !included)}
       </div>` : ""}
       ${button("clear", "清空选择", running || !selected.size)}
-      <label>个人经历<textarea class="field" rows="6" maxlength="4000" id="v2-experience" placeholder="填写研究经历，或读取本地 TXT">${esc(experience)}</textarea></label>
-      <input type="file" accept=".txt,text/plain" aria-label="读取本地 TXT" id="v2-file">
-      <p class="supporting">仅提交上方预览文字。生成服务可能调用外部模型，请删除敏感信息。草稿仅保存在本页，需自行复制发送。</p>
+      <label>个人经历<textarea class="field" rows="6" maxlength="4000" id="v2-experience" placeholder="填写研究经历">${esc(experience)}</textarea></label>
       ${running ? button("pause", paused ? "本封结束后暂停" : "暂停队列", paused) : button("generate", "确认名单并起草", !selected.size, "", true)}
     </section>`;
   }
@@ -557,20 +653,19 @@ window.createWorkspace = function createWorkspace(ui) {
     const a = row.advisor,
       draft = state.drafts.get(a.id);
     const discipline = row.disciplineId || a.id.split("__")[0];
-    const label = catalog.items.find(d => d.id === discipline)?.name;
-    const subjectBadge = label && discipline !== "microelectronics" ? `<span>${esc(label)}</span>` : "";
+    const subjectBadge = `<span class="subject-code">${esc(shortName(discipline))}</span>`;
     const meta = saved()
-      ? `<label><input type="checkbox" data-pick="${esc(a.id)}" ${selected.has(a.id) ? "checked" : ""} ${running ? "disabled" : ""}> 选择 ${esc(a.name)}</label>
+      ? `<label><input type="checkbox" aria-label="选择 ${esc(a.name)}" data-pick="${esc(a.id)}" ${selected.has(a.id) ? "checked" : ""} ${running ? "disabled" : ""}></label>
       ${draft?.version ? button("edit", "编辑草稿", running, a.id) : ""}
       <span>${esc(draft?.status)}</span>`
-      : discipline !== "cs" ? "" : `<span>院校排名 ${row.schoolRank ? "#" + esc(row.schoolRank) : "—"} · 引用观测 ${esc(a.citationObservedAt || "—")}</span>`;
+      : discipline === "cs" && a.citationObservedAt ? `<span>引用观测 ${esc(a.citationObservedAt)}</span>` : "";
     const micro = row.microelectronics;
     const labels = micro && catalog.items.find((x) => x.id === "microelectronics")?.topicNames;
-    const tier = micro && {both:"主页与论文印证", direct:"页面证据", papers:"论文证据", label:"短标签待复核"}[micro.tier];
-    const badge = micro ? `<span>微电子 · ${esc(tier)} · ${esc(micro.topics.map((x) => labels?.[x] || x).join("、"))}</span>` : "";
+    const tier = micro && {both:"主页与论文印证", direct:"页面证据", papers:"论文证据", label:"短标签"}[micro.tier];
+    const badge = micro ? `<span>${esc(tier)} · ${esc(micro.topics.map((x) => labels?.[x] || x).join("、"))}</span>` : "";
     const m = row.math;
-    const role = {core:"核心教职", affiliate:"关联教职", emeritus:"荣休", other_appointment:"其他任职"}[m?.role] || "任职待核实";
-    const program = m ? `<span>${esc(m.programName)} · ${esc(role)} · ${m.track === "pure" ? "纯数学" : "应用数学"} · ${m.degree === "ms" ? "硕士" : "博士"} · ${m.delivery === "online" ? "线上" : "校内"} · OpenAlex ${m.scope === "openalex_sample" ? "样本" : "已完成查询"} · 招生未核实</span>` : "";
+    const role = {core:"核心教职", affiliate:"关联教职", emeritus:"荣休", other_appointment:"其他任职"}[m?.role] || "任职类型未知";
+    const program = m ? `<span>${esc(m.programName)} · ${esc(role)} · ${m.track === "pure" ? "纯数学" : "应用数学"} · ${m.degree === "ms" ? "硕士" : "博士"} · ${m.delivery === "online" ? "线上" : "校内"}</span>` : "";
     const score = Number.isFinite(row.matchScore)
       ? `<details class="v2-score">
       <summary>匹配 ${row.matchScore.toFixed(1)} 分 · 覆盖率 ${Math.round(row.coverage * 100)}%</summary>
@@ -602,21 +697,16 @@ window.createWorkspace = function createWorkspace(ui) {
             ["publications", "论文数"],
             ["citations", "引用量"],
           ];
-    const quota = usage?.preview ? "本地预览 · 仅使用模板起草" : usage
-      ? `${esc(usage.ipMasked)} · ${usage.quotaScope === "ip" ? "访客" : "个人"}剩余 ${usage.remaining}/${usage.limit} 次 · ${esc(usage.resetAt?.slice(0, 10))} 重置`
-      : "用量未知";
     const mode = { keywords: "关键词降级 · 免费", structured: "结构化评分 · 免费", semantic: "语义匹配" }[
       result.mode
     ];
-    return `<section class="page-intro"><h1>${saved() ? "我的收藏" : "导师信息"}</h1></section>
-      <div class="directory-grid"><aside class="filters v2-side">${saved() ? collection() : filters()}</aside>
+    return `<div class="directory-grid"><aside class="filters v2-side">${saved() ? collection() : filters()}</aside>
       <section class="results" aria-label="导师列表" aria-busy="${loading}">
       <div class="result-head v2-actions"><h2>${saved() ? esc(folderTitle()) + " · " : ""}${result.total} 位导师</h2>
         ${!saved() && !result.matchId ? sorts.map(([k, title]) => button("sort", title + (k === form.sort ? (form.order === "asc" ? " ↑" : " ↓") : " ↕"), loading, k)).join("") : ""}
+        ${mode ? `<span class="supporting muted">${mode}</span>` : ""}
       </div>
-      <div class="v2-status" role="status">${saved() || subjects().length > 1 ? "按各学科快照统计" : esc(subject().snapshotDate || catalog.snapshotDate)} · ${saved() ? "全部统计期" : !form.ai && form.period === "recent" ? "最近两年" : periodLabel()}
-        ${mode ? ` · ${mode} · 筛选 ${result.filteredTotal} 条任职 · 评分 ${result.evaluatedTotal} 条 · 保留 ${result.candidateCount} 条候选` : ""}
-        <p id="v2-message">${loading ? "正在读取…" : esc(message)}</p></div>
+      <p id="v2-message" role="status">${loading ? "正在读取…" : esc(message)}</p>
       ${result.items.map(item).join("") || (!loading ? '<p class="empty">暂无符合条件的导师</p>' : "")}
       ${pagination("directory", result.page, result.total, result.pageSize)}
       </section></div>`;
@@ -632,11 +722,11 @@ window.createWorkspace = function createWorkspace(ui) {
     try {
       const fresh = await api.usage();
       if (generation !== epoch || !saved()) return;
-      usage = state.account.quota = fresh;
+      state.account.quota = fresh;
       if (fresh.aiEnabled && maxCost > fresh.remaining) throw Error("剩余额度不足，请减少选择。");
       if (
         !confirm(
-          `按顺序为 ${batch.map((id) => names.get(id)).join("、")} 生成 ${batch.length} 封草稿，最多消耗 ${fresh.aiEnabled ? maxCost : 0} 次额度。已有草稿会被替换，不会自动发送。继续吗？`,
+          `按顺序为 ${batch.map((id) => names.get(id)).join("、")} 生成 ${batch.length} 封草稿，最多消耗 ${fresh.aiEnabled ? maxCost : 0} 次额度。已有草稿会被替换。继续吗？`,
         )
       )
         return;
@@ -676,7 +766,7 @@ window.createWorkspace = function createWorkspace(ui) {
       retryAt = Date.now() + 1000 * (error.retryAfter || 0);
       message =
         error.message +
-        (error.retryAfter ? ` 请等待 ${error.retryAfter} 秒。` : " 已停止队列，请核对用量后再操作。");
+        (error.retryAfter ? ` 请等待 ${error.retryAfter} 秒。` : " 队列已停止。");
       void refreshUsage();
     } finally {
       if (generation === epoch) {
@@ -695,6 +785,19 @@ window.createWorkspace = function createWorkspace(ui) {
     if (!target) return;
     const { do: action, val } = target.dataset;
     switch (action) {
+      case "remove-filter":
+        if (loading) {
+          controller?.abort();
+          loading = false;
+        }
+        removeFilter(val, availableFilters().get(val));
+        if (result.matchId) {
+          result.matchId = null;
+          message = "条件有变，请重新匹配。";
+        }
+        render();
+        main.querySelector("[data-add-filter]")?.focus({preventScroll: true});
+        return;
       case "sort":
         form.order =
           form.sort === val
@@ -758,6 +861,7 @@ window.createWorkspace = function createWorkspace(ui) {
     }
     const key = t.dataset.form;
     if (!key) return;
+    const previous = key === "discipline" || key === "ai" ? availableFilters() : null;
     form[key] =
       ["discipline", "requiredTopics", "topics"].includes(key)
         ? [...main.querySelectorAll(`[data-form="${key}"]:checked`)].map((x) => x.value)
@@ -775,18 +879,13 @@ window.createWorkspace = function createWorkspace(ui) {
       return;
     }
     if (key === "discipline") {
-      for (const key of Object.keys(bioOptions)) delete form[key];
-      form.requiredTopics = [];
-      form.topics = [];
-      form.field = form.school = form.first = form.other = "";
-      form.degree = form.year = form.track = form.mathDegree = form.delivery = "";
-      form.strictAdmission = false;
       form.preset = "balanced";
       form.weights = [...subject().presets.balanced];
       form.sort = "name";
       form.order = "asc";
     }
-    if (key === "ai" || key === "discipline") {
+    if (previous) {
+      reconcileFilters(previous);
       result = empty();
       void load();
       return;
@@ -799,24 +898,18 @@ window.createWorkspace = function createWorkspace(ui) {
       main.querySelector("#v2-message").textContent = "条件有变，请重新匹配。";
     }
   });
-  main.addEventListener("change", async ({ target: t }) => {
+  main.addEventListener("change", ({ target: t }) => {
+    if (t.hasAttribute("data-add-filter")) {
+      const key = t.value;
+      if (form.filters.includes(key) || !availableFilters().has(key)) return;
+      form.filters.push(key);
+      render();
+      main.querySelector(".filter-item:last-of-type :is(input, select, textarea)")?.focus();
+      return;
+    }
     if (t.dataset.pick) {
       if (t.checked) selected.add(t.dataset.pick);
       else selected.delete(t.dataset.pick);
-      render();
-    }
-    if (t.id === "v2-file" && t.files[0]) {
-      const f = t.files[0],
-        generation = epoch;
-      try {
-        if (!/\.txt$/i.test(f.name) || f.size > 16000) throw Error("请选择 4000 字以内的 TXT。");
-        const text = await f.text();
-        if (generation !== epoch) return;
-        if (text.length > 4000 || text.includes("\0")) throw Error("请检查文件编码或减少文字。");
-        experience = text;
-      } catch (e) {
-        message = e.message;
-      }
       render();
     }
   });
@@ -826,8 +919,8 @@ window.createWorkspace = function createWorkspace(ui) {
       event.returnValue = "";
     }
   });
-  return { identity, open, html, save, queue, refreshUsage, folderCount: () => groups.size, page: (n) => {
+  return { identity, open, html, save, queue, refreshUsage, folderCount: () => groups.size, page: async (n) => {
     if (!saved() && result.mode && !result.matchId) return notify("条件有变，请重新匹配。");
-    return load(n, result.matchId ? "reorder" : "browse");
+    if (await load(n, result.matchId ? "reorder" : "browse")) window.scrollTo(0, 0);
   } };
 };

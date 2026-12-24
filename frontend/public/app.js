@@ -11,6 +11,7 @@
     folder: '<path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/>',
     tray: '<path d="M3 14 6 5h12l3 9v5H3v-5h5l2 2h4l2-2h5"/>',
     plus: '<path d="M5 12h14M12 5v14"/>',
+    noProfile: '<path d="M3 3l18 18M7 3h12a2 2 0 0 1 2 2v12M3 7v12a2 2 0 0 0 2 2h12M14 7h3v3"/>',
     external: '<path d="M13 4h7v7m-1-6-8 8M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/>',
     bookmark: '<path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4.5L5 20V5a1 1 0 0 1 1-1Z"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -20,6 +21,64 @@
   const accountBar = document.querySelector("#account");
   const dialog = document.querySelector("#information");
   const announce = document.querySelector("#announcement");
+  const repository = "https://github.com/ZhongchunChen/NIS3368-01";
+  const infoPages = {
+    terms: {
+      title: "服务条款",
+      sections: [
+        ["服务范围", "交留提供导师检索、研究方向匹配、收藏和套磁信起草。你可以以访客身份使用，也可以注册账户使用个人 AI 配额。"],
+        ["数据与匹配", "导师资料按学科和快照日期更新。论文和引用的收录范围因来源而异，短标签可能无法完整反映研究方向。项目开放申请不代表导师正在招生，申请前请核对院系公告和导师主页。匹配分数反映当前筛选条件和权重，不代表录取概率。"],
+        ["使用约定", "请使用有权提供的材料，如实描述个人经历。请勿冒用身份、批量发送骚扰邮件或干扰服务运行。"],
+        ["起草与发送", "生成结果可能包含错误。请核对导师姓名、研究成果和个人经历，再复制到自己的邮箱发送。交留不会代发邮件。"],
+        ["配额与可用性", "访客按 IP 共享每日配额，登录后按账户计算。额度按北京时间每日重置。模型不可用时，匹配和起草可能改用关键词或模板。"],
+      ],
+    },
+    privacy: {
+      title: "隐私政策",
+      sections: [
+        ["账户与用量", "交留使用邮箱、昵称和登录记录管理账户。服务使用 IP 地址或账户标识进行限流和配额统计。账户页显示经过掩码处理的网络地址。"],
+        ["浏览器中的数据", "登录令牌存放在浏览器会话中。收藏与分组按访客或账户保存在当前浏览器，退出后仍会保留。你可以取消收藏、删除分组，或通过浏览器清除本站数据。"],
+        ["匹配与起草", "提交匹配时，服务会接收研究方向、项目摘要和偏好。起草时会提交个人经历输入框中的文字。语义检索、推荐理由和部分草稿可能使用外部模型。系统会尝试遮盖邮箱、电话号码等信息，仍请在提交前移除敏感内容。"],
+        ["结果保存", "为支持分页和重排，服务端会将匹配候选、评分特征和推荐理由等缓存最多 15 分钟。个人经历和草稿在前端仅保留于当前页面，刷新、退出或切换账户前请复制需要的内容。"],
+      ],
+    },
+    license: {
+      title: "开放源代码协议",
+      sections: [
+        ["项目代码", '交留的项目代码采用 <a href="https://github.com/the-shop/mitnc/blob/main/LICENSE">MIT + NO CLAUDE License（MITNC-1.0）</a>。可在 <a href="' + repository + '">GitHub 仓库</a> 查阅源代码。'],
+        ["第三方组件", "项目使用 Gin、GORM、FastAPI、Chroma 等组件。各组件的许可条件和版权声明见相应项目随附的许可证文件。"],
+        ["数据与资料", "导师资料、论文信息和院校标识来自不同来源。使用这些内容时，请分别查看原始来源的使用条件。"],
+      ],
+    },
+    about: {
+      title: "关于交留",
+      sections: [
+        ["交留是什么", "交留帮助准备申请美国研究生项目的学生查找导师、比较研究方向，并整理联系计划。当前覆盖计算机科学、数学、微电子与生物学。"],
+        ["从研究方向到导师名单", "在「导师信息」中选择学科，输入关键词，点击「添加筛选条件」选择院校或领域。启用 AI 搜索后，还可以添加研究方向、项目摘要或首选院校，再调整匹配权重。"],
+        ["整理收藏与起草", "收藏导师后，可以按申请项目或研究主题建立收藏夹。在「我的收藏」中跨组勾选导师，填写个人经历，逐封生成、编辑并复制邮件。"],
+        ["数据来源", "导师任职、研究方向和招生信息主要来自院系名录、导师主页、实验室网站和公开招生公告。计算机科学与微电子的论文记录综合 DBLP、OpenAlex、Crossref 等来源。数学项目使用院系公布的项目信息，并通过 OpenAlex 匹配论文。生物学论文来自院校和导师页面，部分记录附有 PubMed 链接。"],
+        ["统计与更新", "各学科独立更新。论文数按所选区间内的发表年份统计，数学的完整统计期为最近七个完整自然年。Google Scholar、OpenAlex 和 Semantic Scholar 的引用量分别展示，不合并计算。缺失的数值以「—」表示。"],
+        ["信息反馈", '如果发现信息有误，欢迎在 <a href="' + repository + '/issues">GitHub Issues</a> 提供导师页面和公开来源。'],
+      ],
+    },
+  };
+  const isInfoPage = page => Object.hasOwn(infoPages, page);
+  const pageTitles = { ...Object.fromEntries(navigation), profile: "账户信息" };
+  document.querySelector(".site-footer").innerHTML = `
+    <div class="footer-inner">
+      <div class="footer-brand"><strong>交留</strong>
+        <a href="${repository}" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <span data-icp hidden>ICP备案号待补充</span>
+      </div>
+      <nav aria-label="网站信息">${Object.entries(infoPages).map(([key, page]) =>
+        `<a href="#${key}">${page.title}</a>`).join("")}</nav>
+    </div>`;
+
+  function renderInfo(page) {
+    return `<article class="info-page">${page.sections.map(([title, text]) =>
+      `<section><h2>${title}</h2><p>${text}</p></section>`).join("")}</article>`;
+  }
+
   const state = {
     page: getRoute(), panel: null, returnFocus: null,
     account: { user: null, quota: null, mode: "login", emailDraft: "", pending: false, error: "", dialogView: "" },
@@ -30,7 +89,10 @@
     for (const advisor of items) advisors.set(advisor.id, advisor);
   }
 
+  let loadingCatalog = false;
   async function boot() {
+    if (loadingCatalog) return;
+    loadingCatalog = true;
     try {
       main.innerHTML = '<p class="empty">正在读取导师数据…</p>';
       const catalog = await api.catalog();
@@ -43,13 +105,27 @@
       workspace.identity(false);
       workspace.open(getRoute());
     } catch (error) {
+      if (isInfoPage(getRoute())) return;
       main.innerHTML = `<p class="empty" role="alert">${escapeHTML(error.message)} <button class="text-button" type="button" data-action="retry">重试</button></p>`;
+    } finally {
+      loadingCatalog = false;
     }
+  }
+
+  function navigate() {
+    const page = getRoute();
+    if (workspace) workspace.open(page);
+    else if (isInfoPage(page)) {
+      state.page = page;
+      render();
+    } else if (!loadingCatalog) void boot();
+    else main.innerHTML = '<p class="empty">正在读取导师数据…</p>';
+    window.scrollTo(0, 0);
   }
 
   function getRoute() {
     const value = location.hash.slice(1);
-    if (value === "profile") return "profile";
+    if (value === "profile" || isInfoPage(value)) return value;
     if (value === "draft") return "saved";
     return navigation.some(([key]) => key === value) ? value : "directory";
   }
@@ -88,10 +164,19 @@
       return `<a class="nav-link${active ? " active" : ""}" href="#${key}"${active ? ' aria-current="page"' : ""}>${title}</a>`;
     }).join("");
     renderAccountBar();
-    const page = state.page === "profile" ? renderProfile() : workspace.html();
-    document.title = (state.page === "profile" ? "账户信息" : state.page === "saved" ? "我的收藏" : "导师信息") + " · 交留";
+    const info = isInfoPage(state.page) ? infoPages[state.page] : null;
+    const title = info?.title || pageTitles[state.page];
+    const page = info ? renderInfo(info) : state.page === "profile" ? renderProfile() : workspace.html();
+    document.title = title + " · 交留";
+    for (const link of document.querySelectorAll(".site-footer nav a")) {
+      if (link.hash === "#" + state.page) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
     const drawerClass = state.panel?.type === "composer" ? " has-composer" : state.panel ? " has-drawer" : "";
-    main.innerHTML = `<div class="workspace${drawerClass}"><div class="page">${page}</div>${state.panel ? renderPanel() : ""}</div>`;
+    const scrollTop = main.querySelector?.(".filter-scroll")?.scrollTop || 0;
+    main.innerHTML = `<div class="workspace${drawerClass}"><div class="page"><header class="page-intro"><h1>${title}</h1></header>${page}</div>${state.panel ? renderPanel() : ""}</div>`;
+    const scroll = main.querySelector?.(".filter-scroll");
+    if (scroll) scroll.scrollTop = scrollTop;
   }
 
   function accountDisplayName(user) {
@@ -121,7 +206,7 @@
         ${state.page === "profile" ? 'aria-current="page"' : ""}>
         ${icon("user")}<span class="account-name">${escapeHTML(label)}</span>
         ${badge ? `<span class="quota-badge">${escapeHTML(badge)}</span>` : ""}
-      </a>${state.page !== "profile" && !user && api.login && !quota?.preview ? '<button class="outline account-action" type="button" data-action="open-auth">登录 / 注册</button>' : ""}`;
+      </a>${workspace && state.page !== "profile" && !user && api.login && !quota?.preview ? '<button class="outline account-action" type="button" data-action="open-auth">登录 / 注册</button>' : ""}`;
   }
 
   function renderProfile() {
@@ -136,7 +221,6 @@
     const known = Number.isFinite(quota?.limit) && Number.isFinite(quota?.remaining);
     const used = known ? Math.max(0, quota.limit - quota.remaining) : 0;
     return `<section class="profile-page">
-      <h1>账户信息</h1>
       <div class="profile-grid">
         <section class="profile-card profile-person">
           <div class="profile-heading">
@@ -151,7 +235,7 @@
           </dl>
           <button type="button" class="outline" data-action="logout" ${pending ? "disabled" : ""}>退出登录</button>`
           : preview ? '<p class="muted">正式服务支持账号登录和个人配额。</p>'
-          : `<p>登录后可使用个人 AI 配额，并在本浏览器中单独管理该账户的收藏。</p>
+          : `<p>登录后可使用个人 AI 配额，管理账户收藏。</p>
             <button type="button" class="primary" data-action="open-auth">登录 / 注册</button>`}
         </section>
         <section class="profile-card">
@@ -160,18 +244,17 @@
           </div>
           ${known ? `<p class="quota-number"><strong>${quota.remaining}</strong> / ${quota.limit} 次可用</p>
             <progress aria-label="今日剩余配额" max="${Math.max(1, quota.limit)}" value="${quota.remaining}"></progress>
-            <p>今日已用 ${used} 次 · ${quota.quotaScope === "ip" ? "同一 IP 共享" : "个人账户独享"}</p>
+            <p>今日已用 ${used} 次 · ${quota.quotaScope === "ip" ? "访客配额" : "个人配额"}</p>
             <p class="muted supporting">下次重置 · ${escapeHTML(date(quota.resetAt))}</p>
-            ${quota.ipMasked ? `<p class="muted supporting">当前网络 · ${escapeHTML(quota.ipMasked)}（已脱敏）</p>` : ""}
+            ${quota.ipMasked ? `<p class="muted supporting">当前网络 · ${escapeHTML(quota.ipMasked)}</p>` : ""}
             ${quota.aiEnabled === false ? '<p class="muted">当前未启用外部 AI 服务。</p>' : ""}`
           : `<p class="muted">${preview ? "本地预览不消耗 AI 配额。" : "暂时无法获取配额，请刷新重试。"}</p>`}
         </section>
         <section class="profile-card profile-library">
-          <div class="profile-heading"><h2>本机收藏与草稿</h2><a href="#saved">查看我的收藏 →</a></div>
+          <div class="profile-heading"><h2>收藏与草稿</h2><a href="#saved">查看我的收藏</a></div>
           <div class="profile-stats"><span><strong>${state.favorites.size}</strong> 位收藏导师</span>
             <span><strong>${workspace.folderCount()}</strong> 个收藏夹</span>
-            <span><strong>${[...state.drafts.values()].filter(d => d.version).length}</strong> 封本页草稿</span></div>
-          <p class="muted supporting">收藏和分组保存在当前浏览器，按账户区分。个人经历与草稿仅在本页保留，刷新、退出或切换账户前请先复制。</p>
+            <span><strong>${[...state.drafts.values()].filter(d => d.version).length}</strong> 封草稿</span></div>
         </section>
       </div>
     </section>`;
@@ -185,7 +268,7 @@
       const summary = formatQuotaSummary(quota);
       return `<p class="supporting muted quota-hint">当前账号：${escapeHTML(name)}${summary ? ` · ${escapeHTML(summary)}` : ""} · <a href="#profile">账户信息</a></p>`;
     }
-    const prefix = quota && Number.isFinite(quota.limit) ? `当前匿名 IP ${escapeHTML(formatQuotaSummary(quota))}；` : "未登录时按 IP 共享每日 AI 配额；";
+    const prefix = quota && Number.isFinite(quota.limit) ? `访客${escapeHTML(formatQuotaSummary(quota))} · ` : "";
     return `<p class="supporting muted quota-hint">${prefix}<button class="text-button" type="button" data-action="open-auth">登录 / 注册</button>获取个人配额</p>`;
   }
 
@@ -208,11 +291,15 @@
       <button class="auth-tab${!isRegister ? " active" : ""}" type="button" role="tab" aria-selected="${!isRegister}" data-action="auth-mode" data-value="login">登录</button>
       <button class="auth-tab${isRegister ? " active" : ""}" type="button" role="tab" aria-selected="${isRegister}" data-action="auth-mode" data-value="register">注册</button>
     </div>
-    <p class="supporting muted">登录后可按个人账号独立计算每日 AI 匹配与套磁信配额，不与其他同网络用户共享。</p>
+    <p class="supporting muted">登录后可使用个人 AI 匹配与套磁信配额。</p>
     <form class="auth-form" id="auth-form">
       <div><label class="input-label" for="auth-email">邮箱</label><input class="field" id="auth-email" type="email" autocomplete="email" maxlength="128" required value="${escapeHTML(emailDraft)}" placeholder="name@example.edu"></div>
       <div><label class="input-label" for="auth-password">密码</label><input class="field" id="auth-password" type="password" autocomplete="${isRegister ? "new-password" : "current-password"}" minlength="8" maxlength="72" required placeholder="8 至 72 位字符"></div>
       ${isRegister ? '<div><label class="input-label" for="auth-nickname">昵称（选填）</label><input class="field" id="auth-nickname" type="text" autocomplete="nickname" maxlength="64" placeholder="用于页面展示"></div>' : ""}
+      <label class="auth-consent">
+        <input type="checkbox" id="auth-consent" required>
+        <span>我已阅读并同意<a href="#terms" target="_blank" rel="noopener">《服务条款》</a>和<a href="#privacy" target="_blank" rel="noopener">《隐私政策》</a></span>
+      </label>
       ${error ? `<p class="auth-error" role="alert">${escapeHTML(error)}</p>` : ""}
       <button class="primary" type="submit"${pending ? " disabled" : ""}>${pending ? "正在提交…" : isRegister ? "注册并登录" : "登录"}</button>
     </form>`);
@@ -227,6 +314,11 @@
 
   async function submitAuthForm() {
     if (state.account.pending) return;
+    const consent = dialog.querySelector("#auth-consent");
+    if (!consent?.checked) {
+      consent?.reportValidity();
+      return;
+    }
     const emailInput = dialog.querySelector?.("#auth-email") || document.querySelector("#auth-email");
     const passwordInput = dialog.querySelector?.("#auth-password") || document.querySelector("#auth-password");
     const nicknameInput = dialog.querySelector?.("#auth-nickname") || document.querySelector("#auth-nickname");
@@ -302,9 +394,12 @@
     </span>`;
   }
 
-  function profileLink(advisor) {
-    if (!advisor.hasProfile) return "";
-    const address = safeProfileAddress(advisor.officialProfile);
+  function profileLink(advisor, compact = false) {
+    const address = advisor.hasProfile && safeProfileAddress(advisor.officialProfile);
+    if (compact && !address) {
+      return `<span class="icon-button profile-missing" role="img" aria-label="暂无校方个人主页" title="暂无校方个人主页">${icon("noProfile")}</span>`;
+    }
+    if (compact && address) return `<a class="icon-button" aria-label="${escapeHTML(advisor.name)} 的校方个人主页" title="校方个人主页" href="${escapeHTML(address)}" target="_blank" rel="noopener noreferrer">${icon("external")}</a>`;
     return address ? `<a class="external" href="${escapeHTML(address)}" target="_blank" rel="noopener noreferrer">校方个人主页${icon("external")}</a>` : "";
   }
 
@@ -326,13 +421,12 @@
         <button class="avatar-button" type="button" data-action="detail" data-id="${escapeHTML(advisor.id)}" aria-label="查看 ${escapeHTML(advisor.name)} 的详情">${avatar(advisor)}</button>
         <div>
           <h3><button class="name-button" type="button" data-action="detail" data-id="${escapeHTML(advisor.id)}">${escapeHTML(advisor.name)}</button></h3>
-          <p class="affiliation">${escapeHTML(advisor.school)}</p>
+          <p class="affiliation">${escapeHTML(advisor.school)}${advisor.schoolRanks ? ` (${escapeHTML(advisor.schoolRanks)})` : ""}</p>
           <p class="research">${escapeHTML(advisor.directions)}</p>
-          ${advisor.hasProfile ? `<p class="profile-line">${profileLink(advisor)}</p>` : ""}
         </div>
       </div>
       <dl class="metrics"><div><dt>${advisor.multiSource ? "已发表" : "收录"}</dt><dd>${count(advisor.publications)}</dd></div>${advisor.math || advisor.microelectronics ? "" : `<div><dt>Scholar</dt><dd>${count(advisor.citations)}</dd></div>`}</dl>
-      <div class="row-actions">${iconButton("save", "bookmark", saved ? "管理收藏" : "收藏导师", advisor.id, saved)}</div>
+      <div class="row-actions">${profileLink(advisor, true)}${iconButton("save", "bookmark", saved ? "管理收藏" : "收藏导师", advisor.id, saved)}</div>
     </article>`;
   }
 
@@ -369,15 +463,15 @@
 
   function renderDetails(advisor) {
     return `<div class="drawer-person identity">${avatar(advisor)}<div>
-      <h3>${escapeHTML(advisor.name)}</h3><p class="affiliation">${escapeHTML(advisor.school)}</p>
+      <h3>${escapeHTML(advisor.name)}</h3><p class="affiliation">${escapeHTML(advisor.school)}${advisor.schoolRanks ? ` (${escapeHTML(advisor.schoolRanks)})` : ""}</p>
       ${profileLink(advisor)}
     </div></div>
     ${advisor.microelectronics ? `<section class="detail-section"><h3>微电子方向依据</h3>
-      <p>${advisor.microelectronics.tier === "label" ? "仅有短标签，请核对个人主页。" : "方向来自公开页面或个人署名论文。"}</p>
+      <p>${advisor.microelectronics.tier === "label" ? "方向来自研究标签。" : "方向来自公开页面或个人署名论文。"}</p>
       <p>${advisor.microelectronics.sources.map((url, i) => plainLink("查看来源 " + (i+1), url)).join(" · ")}</p></section>` : ""}
     ${advisor.math ? `<section class="detail-section"><h3>数学项目</h3>
       <p>${escapeHTML(advisor.math.programName)} · ${plainLink("院系名录", advisor.math.sourceUrl)} · ${plainLink("项目申请说明", advisor.math.admissionsUrl)}</p>
-      <p class="supporting">个人指导资格和当前招生情况尚未核实。论文只统计可归属到该导师的期刊成果。</p></section>` : ""}
+      <p class="supporting">论文只统计可归属到该导师的期刊成果。</p></section>` : ""}
     <section class="detail-section"><h3>研究方向</h3><p>${escapeHTML(advisor.directions)}</p></section>
     <section class="detail-section"><h3>近期论文</h3>${advisor.papers?.length
       ? `<ul class="detail-list">${advisor.papers.map(paper => `<li>${plainLink(paper.title, paper.url)} <span class="muted">${escapeHTML(paper.year)} · ${({published:"已发表",preprint:"预印本",other:"状态未定"})[paper.kind] || "历史收录"}</span></li>`).join("")}</ul>`
@@ -385,7 +479,7 @@
     <section class="detail-section"><h3>招生信息</h3>${advisor.admissions?.length
       ? `<ul class="detail-list">${advisor.admissions.map(notice => `<li>${admissionsLine(notice)} ${notice.url ? plainLink("查看公示", notice.url) : ""}</li>`).join("")}</ul>`
       : "<p>未公开</p>"}</section>
-    ${advisor.citationSources?.length ? `<section class="detail-section"><h3>各来源总引用</h3><ul class="detail-list">${advisor.citationSources.map(item => `<li>${plainLink(item.provider,item.url)} · ${count(item.total)} <span class="muted">${escapeHTML(item.observedAt)}${item.status === "retained" ? "（历史读数）" : ""}</span></li>`).join("")}</ul><p class="supporting muted">各索引收录范围不同。${advisor.microelectronics ? "微电子引用量暂不参与排序或匹配。" : "引用排序与匹配仅使用 Google Scholar。"}</p></section>` : advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
+    ${advisor.citationSources?.length ? `<section class="detail-section"><h3>各来源总引用</h3><ul class="detail-list">${advisor.citationSources.map(item => `<li>${plainLink(item.provider,item.url)} · ${count(item.total)} <span class="muted">${escapeHTML(item.observedAt)}${item.status === "retained" ? "（历史读数）" : ""}</span></li>`).join("")}</ul><p class="supporting muted">${advisor.microelectronics ? "微电子引用量暂不参与排序或匹配。" : "引用排序与匹配仅使用 Google Scholar。"}</p></section>` : advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
     ${iconButton("save", "bookmark", state.favorites.has(advisor.id) ? "管理收藏" : "收藏导师", advisor.id, state.favorites.has(advisor.id))}`;
   }
 
@@ -503,10 +597,10 @@
     if (state.panel) closePanel();
   });
 
-  window.addEventListener("hashchange", () => workspace?.open(getRoute()));
+  window.addEventListener("hashchange", navigate);
   document.querySelector(".skip").addEventListener("click", event => {
     event.preventDefault();
     main.focus();
   });
-  void boot();
+  navigate();
 })();
