@@ -86,19 +86,19 @@ type LoginInput struct {
 // UserProfileDTO is the public representation of a user account.
 // Internal `id`, `password_hash`, `token_version`, `last_login_ip`, and `deleted_at` are never exposed.
 type UserProfileDTO struct {
-	PublicID        string     `json:"publicId"`
-	Email           string     `json:"email"`
-	Nickname        string     `json:"nickname"`
-	AvatarURL       string     `json:"avatarUrl"`
+	PublicID               string     `json:"publicId"`
+	Email                  string     `json:"email"`
+	Nickname               string     `json:"nickname"`
+	AvatarURL              string     `json:"avatarUrl"`
 	EmailVerifiedAt        *time.Time `json:"emailVerifiedAt"`
 	CampusSchool           string     `json:"campusSchool,omitempty"`
 	EmailChangeAvailableAt string     `json:"emailChangeAvailableAt,omitempty"`
 	IsEduVerified          bool       `json:"isEduVerified"`
-	Role            uint8      `json:"role"`
-	Status          uint8      `json:"status"`
-	AIQuotaTier     uint8      `json:"aiQuotaTier"`
-	LastLoginAt     string     `json:"lastLoginAt,omitempty"`
-	CreatedAt       string     `json:"createdAt"`
+	Role                   uint8      `json:"role"`
+	Status                 uint8      `json:"status"`
+	AIQuotaTier            uint8      `json:"aiQuotaTier"`
+	LastLoginAt            string     `json:"lastLoginAt,omitempty"`
+	CreatedAt              string     `json:"createdAt"`
 }
 
 // AuthResultDTO is returned only on successful login.
