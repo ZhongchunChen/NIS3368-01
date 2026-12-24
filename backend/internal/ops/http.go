@@ -1,0 +1,156 @@
+package ops
+
+import (
+	"crypto/hmac"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
+	"gorm.io/gorm"
+)
+
+func decode(r *http.Request, dst any) bool {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst) == nil && dec.Decode(new(any)) == io.EOF
+}
+func respond(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(value)
+}
+func fail(w http.ResponseWriter, status int) { http.Error(w, http.StatusText(status), status) }
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	id := mailer.Random(16)
+	w.Header().Set("X-Request-ID", id)
+	origin, _ := url.Parse(s.Origin)
+	if r.Host != origin.Host || r.Header.Get("Authorization") != "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		fail(w, 403)
+		return
+	}
+	if r.URL.Path == "/healthz" && r.Method == "GET" {
+		respond(w, true)
+		return
+	}
+	path, ok := strings.CutPrefix(r.URL.Path, "/ops/v1/")
+	if !ok {
+		fail(w, 404)
+		return
+	}
+	write := r.Method == "POST" || r.Method == "DELETE"
+	if write {
+		if r.Header.Get("Origin") != s.Origin || r.Header.Get("Content-Type") != "application/json" {
+			fail(w, 403)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 32768)
+	} else if r.Method != "GET" {
+		fail(w, 405)
+		return
+	}
+	if path == "session" && r.Method == "POST" {
+		s.login(w, r, id)
+		return
+	}
+	v, key, err := s.authenticate(r)
+	if err != nil {
+		fail(w, 401)
+		return
+	}
+	if write && !hmac.Equal([]byte(v.CSRF), []byte(r.Header.Get("X-CSRF-Token"))) {
+		fail(w, 403)
+		return
+	}
+	if path == "session" {
+		if r.Method == "DELETE" {
+			if s.Sessions.Del(r.Context(), key).Err() != nil {
+				fail(w, 503)
+				return
+			}
+			setCookie(w, "", -1)
+		}
+		respond(w, v)
+		return
+	}
+	if !allowed(v.Role, path) {
+		fail(w, 403)
+		return
+	}
+	db := s.DB.WithContext(r.Context())
+	if !write {
+		value, err := s.read(db, v, path, r)
+		if err != nil {
+			fail(w, 400)
+			return
+		}
+		respond(w, value)
+		return
+	}
+	if path == "users" && r.Method == "POST" {
+		var input struct{ Query string }
+		if !decode(r, &input) {
+			fail(w, 400)
+			return
+		}
+		value, err := lookup(db, v, input.Query, id)
+		if err != nil {
+			fail(w, 400)
+			return
+		}
+		respond(w, value)
+		return
+	}
+	var in change
+	if r.Method != "POST" || !decode(r, &in) || len(in.Reason) > 255 || len(in.Target) > 255 || len(in.Action) > 40 {
+		fail(w, 400)
+		return
+	}
+	high := path == "status" || path == "suppressions" || path == "accounts"
+	if high && (strings.TrimSpace(in.Reason) == "" || !s.limit(r.Context(), "factor:"+v.Name, 10)) {
+		fail(w, 403)
+		return
+	}
+	var out = map[string]any{"ok": true}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var a account
+		res := tx.Raw("SELECT name,secret,version FROM jl_management.admin_accounts WHERE name=? AND enabled=1 AND version=? AND role=? FOR UPDATE", v.Name, v.Version, v.Role).Scan(&a)
+		if res.Error != nil || a.Name == "" {
+			return denied
+		}
+		if high {
+			if err := s.factor(tx, a, in.Code, false); err != nil {
+				return err
+			}
+		}
+		before, after, err := s.apply(tx, v, path, in, out)
+		if err != nil {
+			return err
+		}
+		return audit(tx, v.Name, in.Target, path+"."+in.Action, in.Reason, id, "ok", before, after)
+	})
+	if err != nil {
+		audit(db, v.Name, "", path, "", id, "failed", "", "")
+		if errors.Is(err, denied) {
+			fail(w, 403)
+		} else if errors.Is(err, mailer.ErrLimit) {
+			fail(w, 429)
+		} else {
+			fail(w, 409)
+		}
+		return
+	}
+	if path == "status" {
+		if s.Revocations.Set(r.Context(), repository.RevocationKey(in.Target), "1", 6*time.Minute).Err() != nil {
+			out["warning"] = "数据库已更新。缓存最迟于 5 分钟 TTL 过期，可手动触发再次同步。"
+			audit(db, v.Name, in.Target, "cache_sync", "", id, "failed", "", "")
+		}
+	}
+	respond(w, out)
+}

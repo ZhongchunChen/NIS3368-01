@@ -239,8 +239,8 @@ window.createWorkspace = function createWorkspace(ui) {
     }
     if (state.page === "profile" || !main.contains(document.activeElement)) render();
   }
-  function open(page) {
-    if (dialog.open) dialog.close();
+  function open(page, keepDialog = false) {
+    if (dialog.open && !keepDialog) dialog.close();
     state.page = page;
     if (!["directory", "saved"].includes(page)) {
       controller?.abort();

@@ -105,7 +105,7 @@
       workspace = window.createWorkspace({ catalog, state, main, api, render, remember, renderAdvisor, pagination,
         showPanel, dialog, showDialog, icon, draftFor, escapeHTML, option, notify, handleAuthOrQuotaError });
       workspace.identity(false);
-      workspace.open(getRoute());
+      workspace.open(getRoute(), state.account.dialogView === "action");
     } catch (error) {
       if (isInfoPage(getRoute())) return;
       main.innerHTML = `<p class="empty" role="alert">${escapeHTML(error.message)} <button class="text-button" type="button" data-action="retry">重试</button></p>`;
@@ -114,9 +114,9 @@
     }
   }
 
-  function navigate() {
+  function navigate(keepDialog = false) {
     const page = getRoute();
-    if (workspace) workspace.open(page);
+    if (workspace) workspace.open(page, keepDialog);
     else if (isInfoPage(page)) {
       state.page = page;
       render();
@@ -696,7 +696,7 @@
     if (state.panel) closePanel();
   });
 
-  window.addEventListener("hashchange", () => { openMailLink(); navigate(); });
+  window.addEventListener("hashchange", () => { const mailLink = /^#(verify-email|reset-password)\//.test(location.hash); openMailLink(); navigate(mailLink); });
   openMailLink();
   document.querySelector(".skip").addEventListener("click", event => {
     event.preventDefault();

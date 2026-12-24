@@ -37,6 +37,7 @@ class VectorSyncService:
         self._batch_size = batch_size
         self._tz = ZoneInfo(timezone)
         self._lock = threading.Lock()
+        self._coverage: dict[str, dict[str, int]] = {}
         self._last_summary: SyncSummary | None = None
         self._last_synced_at: str | None = None
         self._last_error: str | None = None
@@ -62,11 +63,15 @@ class VectorSyncService:
                 options = dict(repo=self._repo, llm_client=self._llm, vector_store=self._store,
                                batch_size=self._batch_size, settings=self._settings)
                 summaries = []
+                coverage = {}
                 for subject in sorted(enabled):
                     try:
                         summaries.append(sync_snapshot_vectors(snapshot_date, math=subject == "math",
                                                                micro=subject == "microelectronics",
                                                                bio=subject == "bio", **options))
+                        item = summaries[-1]
+                        coverage[subject] = {"total": item.total_faculty,
+                                             "indexed": item.upserted + item.skipped_unchanged}
                     except LookupError:
                         if len(enabled) == 1:
                             raise
@@ -79,6 +84,8 @@ class VectorSyncService:
             except Exception as exc:
                 self._last_error = f"{type(exc).__name__}: {exc}"
                 raise
+            if not snapshot_date:
+                self._coverage = coverage
             self._last_summary = summary
             self._last_synced_at = datetime.now(self._tz).isoformat(timespec="seconds")
             self._last_error = None
@@ -87,6 +94,7 @@ class VectorSyncService:
     def status(self) -> dict:
         summary = self._last_summary
         return {
+            "coverage": self._coverage,
             "last_synced_at": self._last_synced_at,
             "last_snapshot_date": summary.snapshot_date if summary else None,
             "last_total_faculty": summary.total_faculty if summary else 0,

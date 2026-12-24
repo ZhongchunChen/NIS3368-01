@@ -30,6 +30,7 @@ type Retrieval interface {
 }
 
 type V2 struct {
+	Observe         func(string)
 	DisableMatching bool
 	Registry        r.Registry
 	Source          ReleaseSource

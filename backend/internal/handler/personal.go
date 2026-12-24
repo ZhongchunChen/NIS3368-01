@@ -523,6 +523,9 @@ func (h *V2) Match(c *gin.Context) {
 		return
 	}
 	stats.Cache = time.Since(start)
+	if h.Observe != nil {
+		h.Observe(s.Mode)
+	}
 	done = s.Mode == "semantic" && len(s.Rows) > 0
 	if done {
 		stats.Charged = true

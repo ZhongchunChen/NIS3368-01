@@ -102,7 +102,7 @@ func (e Event) apply(tx *gorm.DB) error {
 			refs := append(e.References, e.InReplyTo)
 			if err := tx.Raw(`SELECT DISTINCT f.id FROM mail_outbox o JOIN feedback_tickets f ON o.ticket_id=f.id AND f.owner_id=o.user_id
  JOIN users u ON u.id=f.owner_id WHERE o.provider_msg_id IN ? AND o.template_type='reply' AND o.status IN ('sent','unknown','sending')
- AND o.recipient_hash=? AND u.status=1 AND u.deleted_at IS NULL AND u.email_verified_at IS NOT NULL AND BINARY u.email=? FOR UPDATE`, refs, AddressHash(e.Address), strings.ToLower(e.Address)).Scan(&ids).Error; err != nil {
+ AND o.recipient_hash=? AND u.status=1 AND u.deleted_at IS NULL AND u.email_verified_at IS NOT NULL AND BINARY u.email=? FOR UPDATE OF f`, refs, AddressHash(e.Address), strings.ToLower(e.Address)).Scan(&ids).Error; err != nil {
 				return err
 			}
 		}

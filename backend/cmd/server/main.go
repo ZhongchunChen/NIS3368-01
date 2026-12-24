@@ -112,6 +112,7 @@ func run() error {
 	generation := handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc, authSvc, log)
 	generation.Releases = &discipline.Store{DB: db, Enabled: cfg.V2Disciplines, AllowFixtures: cfg.AppEnv == "test"}
 	retrieval, _ := aiClient.(handler.Retrieval)
+	var metrics observation
 	router := newRouter(cfg, log, RouterDeps{
 		Feedback: &handler.Feedback{DB: db},
 		ReadyChecks: map[string]handler.CheckFunc{
@@ -127,7 +128,7 @@ func run() error {
 		RankingHandler:     handler.NewRankingHandler(rankingSvc),
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 		GenerationHandler:  generation,
-		V2:                 &handler.V2{Registry: registry, Source: generation.Releases, Redis: resultRedis, Generation: generation, AI: retrieval, Production: cfg.AppEnv == "production"},
+		V2:                 &handler.V2{Observe: metrics.record, Registry: registry, Source: generation.Releases, Redis: resultRedis, Generation: generation, AI: retrieval, Production: cfg.AppEnv == "production"},
 		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc),
 	})
 
@@ -155,6 +156,7 @@ func run() error {
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go metrics.run(sigCtx, db, cfg.AI.ServiceURL)
 
 	select {
 	case err := <-errCh:

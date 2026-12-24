@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -29,7 +30,13 @@ func provider() mailer.MailProvider {
 		if !private.Local() {
 			log.Fatal("real delivery disabled")
 		}
-		return mailer.SMTP{Addr: "mailpit:1025", Local: true}
+		addr := os.Getenv("MAILPIT_ADDR")
+		if addr == "" {
+			addr = "mailpit:1025"
+		} else if host, _, err := net.SplitHostPort(addr); err != nil || !net.ParseIP(host).IsLoopback() {
+			log.Fatal("MAILPIT_ADDR must be loopback")
+		}
+		return mailer.SMTP{Addr: addr, Local: true}
 	}
 	if endpoint := os.Getenv("MAIL_API_URL"); endpoint != "" {
 		u, err := url.Parse(endpoint)
