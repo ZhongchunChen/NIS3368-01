@@ -153,6 +153,7 @@ class Client:
         self.max_age_seconds = max_age_seconds
         self.timeout = timeout
         self.gap = gap
+        self.retry_delays = (0.5, 1.5, 3.0)
         self.db = sqlite3.connect(
             self.path / "http.sqlite", check_same_thread=False, timeout=45
         )
@@ -233,6 +234,52 @@ class Client:
             Reply(target, code, body, unchanged=True, checked_at=when) if body else None
         )
 
+    def _reset_session(self):
+        if hasattr(self.local, "http"):
+            try:
+                self.local.http.close()
+            except OSError:
+                pass
+            del self.local.http
+
+    def clear_errors(self, urls=None):
+        """Drop transient errors from the current run so a recovery pass can re-fetch them."""
+        targets = {weburl(u) for u in urls if weburl(u)} if urls is not None else None
+        with self.lock:
+            rows = self.db.execute(
+                "select key,code from pages where run=? and error!=''", (self.run,)
+            ).fetchall()
+            to_clear = [
+                key
+                for key, code in rows
+                if (code == 0 or code >= 500)
+                and (targets is None or key.partition(" POST ")[0] in targets)
+            ]
+            for key in to_clear:
+                self.db.execute("delete from pages where key=? and run=?", (key, self.run))
+                self.retried.discard(key)
+                host = urlsplit(key.partition(" POST ")[0]).netloc
+                if host:
+                    self.transport_failures[host] = 0
+            if to_clear:
+                self.db.commit()
+
+    def _is_transient_error(self, reply):
+        if not reply.error or reply.error in ("invalid_url", "host_transport_paused"):
+            return False
+        return (
+            reply.status == 0
+            or reply.status >= 500
+            or reply.error
+            in (
+                "ReadTimeout",
+                "ConnectionError",
+                "ChunkedEncodingError",
+                "ProxyError",
+                "SSLError",
+            )
+        )
+
     def get(self, url, form=None, retry=False):
         url = weburl(url)
         if not url:
@@ -246,24 +293,14 @@ class Client:
             lock = self.locks[key]
         with lock:
             r = self._request(key, url, form)
-            if (
-                retry
-                and r.error
-                and (
-                    r.status == 0
-                    or r.status >= 500
-                    or r.error
-                    in (
-                        "ReadTimeout",
-                        "ConnectionError",
-                        "ChunkedEncodingError",
-                        "ProxyError",
-                    )
-                )
-                and key not in self.retried
-            ):
+            if retry and self._is_transient_error(r) and key not in self.retried:
                 self.retried.add(key)
-                r = self._request(key, url, form, force=True)
+                for delay in self.retry_delays:
+                    if delay > 0:
+                        time.sleep(delay)
+                    r = self._request(key, url, form, force=True)
+                    if not self._is_transient_error(r):
+                        break
             if self.rendered_pages and form is None:
                 from .rendering import rendered
 
@@ -421,6 +458,7 @@ class Client:
                 except (requests.RequestException, OSError, ValueError) as exc:
                     err = type(exc).__name__
                     body = b""
+                    self._reset_session()
         checked_at = time.time()
         with self.lock:
             if code in (200, 304) and not err:

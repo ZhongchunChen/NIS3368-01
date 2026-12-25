@@ -10,7 +10,13 @@ from urllib.parse import parse_qs, urlsplit
 from .cards import row
 from .ee_sources import display_name
 from .evidence import normname, own_domain
-from .net import clean, soup, thumb, txt, weburl
+from .net import Client, clean, soup, thumb, txt, weburl
+
+
+def _fetch(client, url, form=None):
+    if isinstance(client, Client):
+        return client.get(url, form, retry=True)
+    return client.get(url) if form is None else client.get(url, form)
 
 
 def entries(spec, r):
@@ -133,7 +139,7 @@ def directory(k, school, spec, client):
         seen.add(u)
         if not own_domain(u, school):
             raise ValueError("Off-campus roster " + u)
-        r = client.get(u, form)
+        r = _fetch(client, u, form)
         mark = {
             "url": u,
             "status": r.status,

@@ -8,8 +8,12 @@ from urllib.parse import urlsplit
 
 from .cards import row
 from .evidence import level, normname, own_domain
-from .net import clean, soup, thumb, txt, weburl
+from .net import Client, clean, soup, thumb, txt, weburl
 from .profile_fields import same_name
+
+
+def _fetch(client, url):
+    return client.get(url, retry=True) if isinstance(client, Client) else client.get(url)
 
 
 def display_name(text):
@@ -112,7 +116,7 @@ def directory(k, school, spec, client):
         u = root
         while u and u not in seen and len(seen) < 36:
             seen.add(u)
-            r = client.get(u)
+            r = _fetch(client, u)
             mark = {"url": u, "status": r.status, "entries": 0, "parser": "ee_" + k}
             marks.append(mark)
             if not r.ok or not own_domain(r.url, school):
@@ -139,7 +143,7 @@ def directory(k, school, spec, client):
                 mark["warning"] = "pagination_limit"
             u = nxt
     for group in spec.get("groups", []):
-        r = client.get(group["url"])
+        r = _fetch(client, group["url"])
         mark = {
             "url": group["url"],
             "parser": "ee_area",
@@ -184,7 +188,7 @@ def collect(schools, specs, client, workers):
     def appointment(pair):
         k, card = pair
         if spec := specs[k].get("profile_title"):
-            reply = client.get(card["profile"])
+            reply = _fetch(client, card["profile"])
             card["title"] = profile_title(k, reply, card["name"], spec, schools[k])
             if card["title"]:
                 card["rank_source"] = card["profile"]

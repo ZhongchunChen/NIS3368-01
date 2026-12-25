@@ -375,3 +375,119 @@ class DepartmentChecks(unittest.TestCase):
         }
         public_locators(work)
         self.assertEqual(work["versions"][0]["url"], "https://doi.org/10.1234/abc")
+
+    def test_client_retries_ssl_error_and_resets_session(self):
+        import requests
+        from cs30.net import Client
+
+        sessions = []
+
+        class FakeResponse:
+            status_code = 200
+            url = URL
+            headers = {"Content-Type": "text/html"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def iter_content(self, _size):
+                yield b"<main><h1>Faculty</h1></main>"
+
+        class FakeSession:
+            def __init__(self):
+                self.closed = False
+                sessions.append(self)
+
+            def close(self):
+                self.closed = True
+
+            def request(self, *args, **kwargs):
+                if len(sessions) < 3:
+                    raise requests.exceptions.SSLError("tls handshake dropped")
+                return FakeResponse()
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            requests, "Session", FakeSession
+        ):
+            client = Client(Path(tmp) / "web", "run-ssl", timeout=5, gap=0)
+            client.retry_delays = (0, 0, 0)
+            try:
+                reply = client.get(URL, retry=True)
+                self.assertTrue(reply.ok)
+                self.assertEqual(reply.status, 200)
+                self.assertEqual(len(sessions), 3)
+                self.assertTrue(sessions[0].closed)
+                self.assertTrue(sessions[1].closed)
+                self.assertFalse(sessions[2].closed)
+            finally:
+                client.db.close()
+
+    def test_scan_recovers_missing_school_and_fails_fast(self):
+        from cs30.net import Client
+
+        html = b'<main><article><a href="/ada">Ada Jones</a><span>Professor</span></article></main>'
+        specs = {
+            "mit": {"urls": ["https://ee.mit.edu/faculty"], "card": "article", "name": "a", "title": "span"},
+            "purdue": {"urls": ["https://ee.purdue.edu/faculty"], "card": "article", "name": "a", "title": "span"},
+        }
+        schools = {
+            "mit": {"name": "MIT", "domain": "mit.edu", "school_pattern": "MIT", "short": "MIT"},
+            "purdue": {"name": "Purdue", "domain": "purdue.edu", "school_pattern": "Purdue", "short": "Purdue"},
+        }
+        calls = {"purdue": 0}
+
+        def fake_request(self, key, url, form, force=False):
+            if "purdue.edu" in url:
+                calls["purdue"] += 1
+                # Fail all attempts in the first pass (1 initial + 1 retry), succeed on recovery pass.
+                if calls["purdue"] <= 2:
+                    self.db.execute(
+                        "insert or replace into pages (key,target,etag,modified,digest,run,code,error,checked_at) values (?,?,?,?,?,?,?,?,?)",
+                        (key, url, "", "", "", self.run, 0, "SSLError", 0),
+                    )
+                    self.db.commit()
+                    return Reply(url, 0, b"", "SSLError")
+            return Reply(url, 200, html)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Client(Path(tmp) / "work/web", "run-rec", timeout=5, gap=0)
+            client.retry_delays = (0,)
+            try:
+                with (
+                    patch.object(Client, "_request", fake_request),
+                    patch.object(
+                        discipline.engine,
+                        "scan",
+                        return_value=({"mit": {}, "purdue": {}}, [], {}, {}, {}),
+                    ),
+                    patch.object(discipline.link_review, "apply", return_value={}),
+                ):
+                    state = discipline.scan(specs, schools, client, 2, "2026-12-24")
+                self.assertEqual(len(state["rosters"]["mit"]), 1)
+                self.assertEqual(len(state["rosters"]["purdue"]), 1)
+                self.assertGreaterEqual(calls["purdue"], 3)
+            finally:
+                client.db.close()
+
+        # When a school still has 0 cards after recovery, scan() fails fast naming the school.
+        def always_fail_purdue(self, key, url, form, force=False):
+            if "purdue.edu" in url:
+                return Reply(url, 0, b"", "SSLError")
+            return Reply(url, 200, html)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Client(Path(tmp) / "work/web", "run-fail", timeout=5, gap=0)
+            client.retry_delays = (0,)
+            try:
+                with (
+                    patch.object(Client, "_request", always_fail_purdue),
+                    patch.object(discipline.engine, "scan", side_effect=AssertionError("should fail before engine.scan")),
+                    self.assertRaises(RuntimeError) as ctx,
+                ):
+                    discipline.scan(specs, schools, client, 2, "2026-12-24")
+                self.assertIn("purdue", str(ctx.exception))
+            finally:
+                client.db.close()

@@ -49,12 +49,39 @@ def scan(specs, schools, client, workers, day):
     for k in schools:
         rosters[k].extend(extra[k])
         pages[k].extend(logs[k])
+    missing = [k for k in schools if not rosters[k]]
+    if missing and isinstance(client, Client):
+        retry_urls = [
+            u
+            for k in missing
+            for u in specs[k]["urls"]
+            + [a["url"] for a in specs[k].get("groups", []) + specs[k].get("programs", [])]
+        ]
+        client.clear_errors(retry_urls)
+        sub_schools = {k: schools[k] for k in missing}
+        sub_specs = {k: specs[k] for k in missing}
+        rec_rosters, rec_pages = ee_sources.collect(sub_schools, sub_specs, client, 1)
+        rec_extra, rec_logs = ee_collections.collect(
+            {k: v.get("programs", []) for k, v in sub_specs.items()},
+            sub_schools,
+            client,
+            1,
+        )
+        for k in missing:
+            rosters[k] = rec_rosters[k] + rec_extra[k]
+            pages[k].extend(rec_pages[k])
+            pages[k].extend(rec_logs[k])
+        missing = [k for k in schools if not rosters[k]]
     writejson(
         client.path.parent / "source_rosters.json", {"rosters": rosters, "pages": pages}
     )
     if not any(rosters.values()):
         raise RuntimeError("No official directories parsed")
     print("EE/ECE directory cards", {k: len(v) for k, v in rosters.items()}, flush=True)
+    if missing:
+        raise RuntimeError(
+            "Missing microelectronics directory cards: " + ", ".join(sorted(missing))
+        )
     # Register entries must never create or qualify a faculty appointment.
     pp, _events, review, linked, _metrics = engine.scan(
         schools,
