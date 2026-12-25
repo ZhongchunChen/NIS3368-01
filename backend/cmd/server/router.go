@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -33,9 +34,21 @@ type RouterDeps struct {
 }
 
 // Keep v1 callable for rollback while clients migrate to the unified catalog.
+func legacyDeprecation() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Deprecation", "true")
+		c.Next()
+	}
+}
+
 func successor(path string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Link", "<"+path+">; rel=\"successor-version\"")
+		target := path
+		if target == "" {
+			target = strings.Replace(c.Request.URL.Path, "/api/v1/", "/api/v2/", 1)
+		}
+		c.Header("Deprecation", "true")
+		c.Header("Link", "<"+target+">; rel=\"successor-version\"")
 		c.Next()
 	}
 }
@@ -95,20 +108,20 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 		}
 	}
 	if !cfg.DisableLegacyAPI {
-		apiV1 := r.Group("/api/v1")
-		apiV1.GET("/health", healthHandler.APIHealth)
+		apiV1 := r.Group("/api/v1", legacyDeprecation())
+		apiV1.GET("/health", successor("/api/v2/health"), healthHandler.APIHealth)
 
 		if deps.FilterHandler != nil {
-			apiV1.GET("/filters", deps.FilterHandler.GetFilters)
+			apiV1.GET("/filters", successor("/api/v2/disciplines"), deps.FilterHandler.GetFilters)
 		}
 		if deps.SchoolHandler != nil {
-			apiV1.GET("/snapshots", deps.SchoolHandler.ListSnapshots)
-			apiV1.GET("/schools", deps.SchoolHandler.ListSchools)
-			apiV1.GET("/schools/:school_key", deps.SchoolHandler.GetSchool)
+			apiV1.GET("/snapshots", successor("/api/v2/disciplines"), deps.SchoolHandler.ListSnapshots)
+			apiV1.GET("/schools", successor("/api/v2/disciplines"), deps.SchoolHandler.ListSchools)
+			apiV1.GET("/schools/:school_key", successor("/api/v2/disciplines"), deps.SchoolHandler.GetSchool)
 		}
 		if deps.AdvisorHandler != nil {
 			apiV1.GET("/advisors", successor("/api/v2/advisors"), deps.AdvisorHandler.ListAdvisors)
-			apiV1.GET("/advisors/:id", deps.AdvisorHandler.GetAdvisor)
+			apiV1.GET("/advisors/:id", successor("/api/v2/advisors"), deps.AdvisorHandler.GetAdvisor)
 		}
 		if deps.RankingHandler != nil {
 			apiV1.GET("/rankings", successor("/api/v2/advisors"), deps.RankingHandler.GetRankings)
@@ -125,7 +138,8 @@ func newRouter(cfg config.Config, log *zap.Logger, deps RouterDeps) *gin.Engine 
 			}
 			apiV1.POST("/drafts", successor("/api/v2/drafts"), sameOrigin, optionalAuth, genRateLimit, deps.GenerationHandler.CreateDraft)
 		}
-		registerAccounts(apiV1, cfg, deps, sameOrigin)
+		v1Accounts := apiV1.Group("", successor(""))
+		registerAccounts(v1Accounts, cfg, deps, sameOrigin)
 	}
 
 	r.NoMethod(func(c *gin.Context) {

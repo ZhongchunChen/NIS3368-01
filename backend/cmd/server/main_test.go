@@ -227,6 +227,22 @@ func TestAccountCompatibilitySharesLimitsAndDoesNotNeedSnapshots(t *testing.T) {
 		if legacy {
 			call("GET", "/api/v1/auth/recaptcha", 200)
 			call("POST", "/api/v1/auth/login", 429)
+
+			req := httptest.NewRequest("GET", "/api/v1/auth/recaptcha", nil)
+			req.Host = "127.0.0.1:8080"
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Header().Get("Deprecation") != "true" || w.Header().Get("Link") != `</api/v2/auth/recaptcha>; rel="successor-version"` {
+				t.Fatalf("expected legacy deprecation and successor headers, got Deprecation=%q Link=%q", w.Header().Get("Deprecation"), w.Header().Get("Link"))
+			}
+
+			reqV2 := httptest.NewRequest("GET", "/api/v2/auth/recaptcha", nil)
+			reqV2.Host = "127.0.0.1:8080"
+			wV2 := httptest.NewRecorder()
+			router.ServeHTTP(wV2, reqV2)
+			if wV2.Header().Get("Deprecation") != "" {
+				t.Fatalf("v2 route must not emit Deprecation header, got %q", wV2.Header().Get("Deprecation"))
+			}
 		} else {
 			call("GET", "/api/v1/auth/recaptcha", 404)
 			call("POST", "/api/v1/auth/login", 404)
