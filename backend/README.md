@@ -1,147 +1,92 @@
-# 交留后端与 AI 微服务说明
+# 交留后端、管理服务与 AI 微服务说明
 
-本文档说明交留平台的 **Go/Gin 核心后端（`backend/`）** 与 **Python/FastAPI 内部 AI 微服务（`ai/`）** 的架构职责、接口清单、配置约束、本地研发与运维操作。端到端验收脚本见 [docs/verification.md](docs/verification.md)。
+本文档说明交留平台的 **Go/Gin 三入口服务（`backend/`）** 与 **Python/FastAPI 内部 AI 微服务（`ai/`）** 的架构边界、统一 `/api/v2` 接口、管理端 `/ops/v1` 接口、配置强校验与本地研发测试方法。端到端验收见 [docs/verification.md](docs/verification.md)，独立管理站与邮件运维见 [docs/mail-admin.md](docs/mail-admin.md)。
 
 ---
 
-## 服务职责与边界
+## 服务职责与三入口架构
 
-- **`backend/`（Go 1.26 + Gin + GORM + go-redis）**
-  - 面向 Nginx 提供同源 REST API（`/api/v1/*`）与健康探针（`/healthz`、`/readyz`）。
-  - 负责 MySQL 快照解析、导师检索、榜单排序、论文与会议统计、用户注册/登录/登出/改密/软注销、RBAC 权限校验、Redis 滑窗限流、每日 AI 配额管理及快照级查询缓存。
-  - 单向调用内部 `ai/` 服务（携带 `X-Internal-Token`）；当 AI 不可用、未配置、超时或返回错误时自动降级到本地关键词匹配（`snapshot-keywords`）与核验模板草稿（`verified-template`），并退还已预扣的 AI 配额。
+- **`backend/cmd/server`（主站 API，Go 1.26 + Gin + GORM + go-redis）**
+  - 面向主站 Nginx 提供同源 REST API（统一主路径 `/api/v2/*`，可选回退 `/api/v1/*`）及存活/就绪探针（`/healthz`、`/readyz`）。
+  - 负责四学科快照校验加载（`internal/discipline`）、版本化人工修订自动叠加（`advisor_revisions`）、多学科个性化匹配与免费重排（`internal/recommendation`）、四学科双语概念关键词降级（`common.keywords.v2`）、套磁信起草、reCAPTCHA v2 账户注册/登录/换绑/重置、Redis `noeviction` 吊销与每日 AI 配额管理。
+  - 单向调用内部 `ai/` 服务并透传 `X-Request-ID` 与 `X-Internal-Token`；AI 不可用或超时时自动降级并退还已预扣的 AI 配额。
+- **`backend/cmd/admin`（独立管理 API）**
+  - 仅部署于受控管理网络，提供 `/ops/v1/*` 接口，强制密码 + TOTP 认证、CSRF 校验、独立会话 Redis 与 `jl_admin` 最小权限数据库角色。
+  - 承载五维数据质量评估与异常检测（`/ops/v1/quality`）、导师字段修订与三方冲突处理（`/ops/v1/advisors`）、勘误线索（`/ops/v1/corrections`）、学科排名审核发布（`/ops/v1/rankings`）、校园认证域名维护（`/ops/v1/campus`）、运行看板 SLO 与管道监控（`/ops/v1/runtime`）及不可变操作审计（`/ops/v1/audit`）。
+- **`backend/cmd/mail-worker`（异步邮件与回执服务）**
+  - 使用 `jl_mail` 角色轮询加密发件箱 `mail_outbox`，通过版本化 AES-256-GCM 密钥环解密投递，支持 SMTP / HTTPS 中继、退信抑制及内网 `:8090 POST /receipts` HMAC-SHA256 签名回执 Webhook（带 `X-Request-ID` 追踪）。
 - **`ai/`（Python 3.12 + FastAPI + Chroma + PyMySQL）**
-  - 仅监听容器内网（`:8000`），所有 `/internal/v1/*` 路由强制校验 `X-Internal-Token`（`hmac.compare_digest` 常量时间比对）。
-  - 提供 PII 脱敏、提示词注入防护、进程内自动 Chroma 向量同步（与两阶段语义匹配共享同一线程安全 `ChromaVectorStore` 实例）以及基于真实导师档案和 `docs/frontend/outreach_templates.md` 的套磁信生成。
+  - 仅监听容器内网 `:8000`，所有 `/internal/*` 路由强制 `hmac.compare_digest` 校验 `X-Internal-Token`。
+  - 提供 PII 脱敏、提示词注入防护、进程内自动/手动 Chroma 向量同步（使用 `jl_ai` 角色自动叠加 `advisor_revisions` 公开修订列，与 Go 目录保持一致）、`/internal/v2/recall`、`/internal/v2/explain`、`/internal/v2/drafts` 与兼容 `/internal/v1/*` 接口。
 
 ---
 
-## 核心 API 清单（`/api/v1`）
+## 核心 API 清单
 
-### 健康与只读检索
+### 主站统一接口（`/api/v2`）
+
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /healthz`、`GET /readyz` | 进程存活探针 / MySQL 与 Redis 就绪探针 |
-| `GET /api/v1/health` | 业务健康状态与当前最新 `snapshotDate` |
-| `GET /api/v1/filters` | 前端筛选字典（院校、学院、专业、领域、地区、年份窗口、`dataset`、`snapshotDate`） |
-| `GET /api/v1/snapshots` | 已导入快照列表 |
-| `GET /api/v1/schools`、`GET /api/v1/schools/:school_key` | 学校列表与分校详情（含 `coverage`、`programs`、`sources`） |
-| `GET /api/v1/advisors`、`GET /api/v1/advisors/:id` | 导师多条件检索与严格白名单详情（支持 `q`、`school`、`major`、`id`、`sort`、`page`、`role_group`、`research_q`、`evidence_kind`、`admission_*`、`venue_code`） |
-| `GET /api/v1/rankings` | 学术排名（支持 `field`、`region`、`period=all\|recent`、`sort`、`order`、`page`） |
-| `GET /api/v1/publications`、`GET /api/v1/stats/venues` | 论文检索与会议维度统计 |
+| `GET /healthz`、`GET /readyz`、`GET /api/v2/health` | 存活探针 / MySQL 与 Redis 就绪探针 / v2 业务健康检查 |
+| `GET /api/v2/disciplines` | 四学科目录元数据、`releaseId`、统计年份窗口、分面/方向字典、可用排名来源与评分预设 |
+| `GET /api/v2/advisors`、`GET /api/v2/advisors/:appointmentId` | 跨学科/单学科多条件检索与详情（支持 `discipline`、`school`、`field`、生物分面、招生硬条件、`ranking`、`q`、`period`、`sort`、`order`、`page`、`page_size`） |
+| `GET /api/v2/usage` | 查询当前主体（登录账号或访客 IP）今日 AI 配额状态，不扣减配额，并为访客下发 `jl_guest` Cookie |
+| `POST /api/v2/matches` | 多学科个性化匹配（支持 `Idempotency-Key` 幂等重放、硬条件与软偏好分离、语义召回或四学科双语关键词降级及结构化评分） |
+| `POST /api/v2/matches/reorder` | 固定候选池内免费调整权重与翻页（15 分钟会话有效，切换模式或目录更新返回 409，过期返回 410） |
+| `POST /api/v2/drafts` | 统一套磁信接口：默认免费生成核验模板；传 `useAI: true`（当前支持 CS 任职）时经同一配额与退还链路调用 `/internal/v2/drafts` |
+| `GET /api/v2/auth/recaptcha`、`POST /api/v2/auth/{register,register/confirm,login,logout,change-password,password-reset/request,password-reset/confirm,email-verification/confirm,email-change/confirm,session-reset/request,session-reset/confirm}` | 完整账户认证与邮箱确认流程（详见 [docs/frontend/api.md](../docs/frontend/api.md)） |
+| `GET/DELETE /api/v2/users/me`、`GET /api/v2/users/me/quota`、`POST /api/v2/users/me/{email,nickname}` | 个人资料、配额查询、昵称修改、30 天冷却邮箱换绑与事务软注销 |
+| `POST/GET /api/v2/feedback`、`GET /api/v2/feedback/:id` | 已验证用户意见反馈与导师数据勘误提交及会话查询 |
 
-### 智能匹配与套磁信（SameOrigin + 可选鉴权 + 限流 + 每日 AI 配额）
-| 方法与路径 | 说明 |
-| --- | --- |
-| `POST /api/v1/matches` | 接收 `{direction, summary}`（严格字段白名单，正文上限 16 KiB），返回 `{items, mode}`（`ai-semantic` 或降级 `snapshot-keywords`） |
-| `POST /api/v1/drafts` | 接收 `{advisorId, experience, variant}`，返回 `{advisorId, subject, body, mode}`（`ai-template` 或降级 `verified-template`） |
+> **旧版 `/api/v1` 兼容策略**：通过环境变量 `LEGACY_API_ENABLED` 控制（本地默认 `true`，生产模板默认 `false`）。开启时 `/api/v1/*` 共享同一认证与限流链并自动返回 `Deprecation: true` 及 `Link: </api/v2/...>; rel="successor-version"` 响应头；关闭后统一返回 404。
 
-> 响应头包含 `X-Quota-Limit`、`X-Quota-Remaining`、`X-Quota-Reset`；未登录或邮箱未验证的请求按客户端 IP 共享访客每日配额，已验证邮箱的登录用户按个人 `publicId` 与 `ai_quota_tier` 独立计费，每日 `00:00 Asia/Shanghai` 自动重置。
+### 管理后端接口（`/ops/v1`，独立部署）
 
-### 账号、JWT 与 RBAC
-| 方法与路径 | 权限 | 说明 |
+| 路径 | 角色权限 | 说明 |
 | --- | --- | --- |
-| `POST /api/v1/auth/register` | SameOrigin + 限流 | 校验 reCAPTCHA，发送注册确认邮件，仅返回 `{pending:true}` |
-| `POST /api/v1/auth/login` | SameOrigin + 限流 | 校验 reCAPTCHA、邮箱与 bcrypt 密码，记录 `last_login_ip` / `last_login_at` |
-| `POST /api/v1/auth/logout` | SameOrigin + Bearer | 将当前 JWT `jti` 写入 Redis 黑名单（TTL 对齐令牌剩余有效期） |
-| `POST /api/v1/auth/change-password` | SameOrigin + Bearer | 修改密码并递增 `token_version`，旧令牌立即全端失效 |
-| `GET /api/v1/users/me` | Bearer | 查询当前登录用户资料 |
-| `GET /api/v1/users/me/quota` | 已验证邮箱 + Bearer | 查询当前用户今日 AI 配额详情 |
-| `DELETE /api/v1/users/me` | SameOrigin + Bearer | 事务内软删除并改写邮箱释放唯一索引，同时吊销令牌 |
-| `GET /api/v1/auth/recaptcha` | 公开 | 返回 `{siteKey}` |
-| `POST /api/v1/auth/register/confirm` | SameOrigin + 限流 | 提交 `{token}` 创建已验证账户，随后手动登录 |
-| `POST /api/v1/auth/email-verification/confirm` | SameOrigin + 限流 | 提交 `{token}`，验证后按精确域名判断校园认证 |
-| `POST /api/v1/users/me/email` | SameOrigin + Bearer | 提交 `{email,currentPassword}`，向新邮箱发送换绑确认邮件 |
-| `POST /api/v1/auth/email-change/confirm` | SameOrigin + 原会话 Bearer + 限流 | 提交 `{token}`，换绑并重算学校和配额等级，保留登录 |
-| `POST /api/v1/auth/password-reset/request` | SameOrigin + 限流 | 提交 `{email,captcha}`，通过 reCAPTCHA 后统一返回受理 |
-| `POST /api/v1/auth/password-reset/confirm` | SameOrigin + 限流 | 提交 `{token,newPassword}`，重置后重新登录 |
-| `POST /api/v1/auth/session-reset/request` | SameOrigin + Bearer + 限流 | 向当前账户邮箱发送重置链接，提交 `{}` |
-| `POST /api/v1/auth/session-reset/confirm` | SameOrigin + 原会话 Bearer + 限流 | 提交 `{token,newPassword}`，重置并吊销旧会话 |
-| `POST /api/v1/feedback` | SameOrigin + Bearer + 已验证邮箱 | 提交 `{category,subject,body,appointment_id?}`，返回工单 ID |
-| `GET /api/v1/feedback`、`GET /api/v1/feedback/:id` | Bearer + 已验证邮箱 | 本人最近 50 单及公开会话 |
-
-旧跨账号查询和管理接口已移除。首次部署及旧库升级请先阅读[邮件与独立管理站手册](docs/mail-admin.md)。
-
-### 内部 AI 服务接口（仅容器内网，`X-Internal-Token` 鉴权）
-| 方法与路径 | 说明 |
-| --- | --- |
-| `GET /healthz` | 返回 `embedding_configured` 及最近一次向量同步状态（`vector_sync`） |
-| `POST /internal/v1/match` | PII 脱敏 + 向量检索 Top-20 + 可选 LLM 重排 |
-| `POST /internal/v1/draft` | 基于 MySQL 真实导师上下文生成模板约束的纯文本套磁信 |
-| `POST /internal/v1/sync-vectors` | 手动触发一次线程安全的进程内全量快照向量同步（自动清理已删除导师向量） |
+| `GET/POST/DELETE /ops/v1/session` | 公开登录 / 已认证 | 密码 + TOTP/恢复码登录、会话续期与退出 |
+| `GET /ops/v1/overview` | `support` / `accounts` / `ops` / `data` / `owner` | 概览指标、反馈进度、两期快照对比、服务心跳与校园域名统计 |
+| `GET /ops/v1/runtime` | `ops` / `owner` | 24h 服务流量与可用性 SLO、延迟分桶、MySQL 连接池、分学科向量覆盖率、7 天匹配与降级、邮件/排名/工单队列及采集事件流 |
+| `GET /ops/v1/quality` | `data` / `owner` | 五维数据质量评分（原始 vs 治理后对比）、修订状态汇总、分级异常检测中心（含样本 ID）与逐校覆盖率 |
+| `GET/POST /ops/v1/advisors` | `data` / `owner` | 按学科/学校/治理状态/缺失字段检索导师、查看原始基线与修订历史、TOTP 保护提交 `set`/`keep`/`release` 修订并可选同步关闭关联勘误工单 |
+| `GET /ops/v1/corrections` | `data` / `owner` | 按状态筛选带修订计数的导师勘误工单线索 |
+| `GET/POST /ops/v1/rankings` | `ops` / `data` / `owner` | 查看排名版本与任务队列，TOTP 保护触发更新、发布或驳回待审榜单 |
+| `GET/POST /ops/v1/campus` | `ops` / `data` / `owner` | 检索并经 TOTP 审计维护高校认证邮箱域名白名单 `campus_domains` |
+| `POST /ops/v1/users`、`POST /ops/v1/status` | `support`(查) / `accounts` / `owner` | 精确查找用户、封禁/解封并同步吊销 Redis |
+| `GET/POST /ops/v1/tickets` | `support` / `owner` | 反馈工单认领、分类、内部备注、公开邮件回复、标记待修订及待核入站邮件归档 |
+| `GET/POST /ops/v1/mail-jobs`、`suppressions` | `ops` / `owner` | 邮件发件箱查看与提前重试、抑制名单解除 |
+| `GET /ops/v1/audit`、`GET/POST /ops/v1/accounts` | `audit` / `owner` | 多维审计检索、管理员角色调整与停用 |
 
 ---
 
-## 关键环境变量与生产强校验
+## 统一日志、追踪与配置强校验
 
-完整模板见根目录 [.env.example](../.env.example)。当设置 `APP_ENV=production` 时：
-
-1. **Go 后端（`internal/config/config.go`）** 启动时强制校验以下条件，不满足直接退出：
-   - `JWT_SECRET` 不能为空、不能包含默认占位符，且长度 `>= 32`。
-   - `MYSQL_DSN` / `MYSQL_PASSWORD`、`REDIS_PASSWORD` 不能为空或占位符。
-   - `ALLOWED_HOSTS` 与 `ALLOWED_ORIGINS` 均必须显式配置。
-   - 若启用了 `AI_SERVICE_URL`，`INTERNAL_API_TOKEN` 必须为非占位符且长度 `>= 16`。
-2. **AI 服务（`ai/app/config.py`）** 启动时强制校验：
-   - `INTERNAL_API_TOKEN` 必须为非占位符且长度 `>= 16`。
-   - `MYSQL_PASSWORD` 不能为空或占位符。
-   - 不会将 `/embeddings` 请求路由至 `*.deepseek.com`；使用 DeepSeek 作为对话模型时，必须额外配置 `EMBEDDING_API_BASE_URL`、`EMBEDDING_API_KEY` 与 `EMBEDDING_MODEL`。
-3. **超时协调**：
-   - 前端对 `/matches` 和 `/drafts` 的超时为 **30 秒**；Go 默认 `AI_SERVICE_TIMEOUT_SECONDS=20`；AI 外部模型调用默认 `LLM_TIMEOUT_SECONDS=30`。如调整 `AI_SERVICE_TIMEOUT_SECONDS`，建议保持 `<= 25` 秒，确保 Go 优雅降级先于浏览器超时触发。
+- **统一结构化日志**：`backend`（Zap）、`admin` / `mail-worker`（`telemetry.ConfigureLogs` + `slog`）、`ai`（`app/logging_utils.py` + `ContextVar`）、`data-update` 与双 Nginx 网关均输出单行 JSON（统一 `ts`、`level`、`service`、`msg`、`request_id` 键），严禁输出查询词、密钥、邮箱明文或任意 URL 路径。
+- **生产强校验（`APP_ENV=production`）**：启动时校验强随机 `JWT_SECRET`（≥32）、`INTERNAL_API_TOKEN`（≥16）、非占位数据库/Redis 密码、MySQL `tls=true`、Redis TLS、`APP_PUBLIC_ORIGIN` 精确 HTTPS 来源、单 IP `TRUSTED_PROXIES` 及已注册学科白名单 `V2_DISCIPLINES`。
+- **超时层级约束**：浏览器超时 30s > Go `AI_SERVICE_TIMEOUT_SECONDS`（建议 ≤ 25s）> AI `LLM_TIMEOUT_SECONDS`（默认 7s），确保优雅降级早于浏览器超时完成；`scripts/doctor.py` 会自动校验该约束。
 
 ---
 
-## 本地开发与测试
-
-### 1. 启动本地依赖并采集数据
-
-在仓库根目录配置 `.env` 后执行。独立的 `jiaoliu-dev` 项目复用全栈的 MySQL 建表脚本，默认只启动 MySQL 和 Redis，分别绑定本机 3307 和 6379。新库不导入样本数据。旧版 mock 卷保留，不会自动挂载。
+## 本地研发与测试
 
 ```bash
+# 1. 启动本地依赖（MySQL 3307 + Redis 6379）
 docker compose -f compose.dev.yaml up -d --wait
-docker compose -f compose.dev.yaml run --rm --build data-update run cs
-```
 
-单科可替换为 `math`、`microelectronics` 或 `bio`，全部学科用 `run --all`。采集需要联网，已有快照可用 `sync cs` 重试入库。详见[统一采集说明](../data_update/README.md)。固定数据的集成测试使用[独立测试项目](../database/mock/README.md)。
-
-### 2. 运行 Go 后端测试与服务
-
-```bash
+# 2. Go 格式化、静态检查、竞态单测与三入口编译
 cd backend
+test -z "$(gofmt -l cmd internal pkg)"
 go vet ./...
-go test -race -v ./...
-go build ./...
+go test -race ./...
+go build ./cmd/server ./cmd/admin ./cmd/mail-worker
 
-# 本地直接启动（读取 .env）：
-go run ./cmd/server
+# 3. Python AI 全量单测（含修订叠加与结构化日志）
+cd ../ai
+ANONYMIZED_TELEMETRY=FALSE pytest -q tests
+
+# 4. 跨服务学科契约与部署体检单测
+cd ..
+python3 scripts/check_repo_hygiene.py
+python3 scripts/check_compose.py
+python3 -B -m unittest scripts.test_subjects scripts.test_doctor backend.evaluation.test_blind backend.evaluation.test_calibrate
 ```
-
-### 3. 运行 Python AI 服务与测试
-
-```bash
-cd ai
-
-# 离线核心管线测试（不依赖外部网络或容器）：
-pytest -o cache_dir=/tmp/ai-pytest-cache -v \
-  tests/test_pii_redactor.py \
-  tests/test_prompt_guard.py \
-  tests/test_pdf_parser.py \
-  tests/test_sync_vectors.py \
-  tests/test_llm_client.py \
-  tests/test_match_pipeline.py \
-  tests/test_draft_pipeline.py
-
-# 安装完整依赖后运行全部测试（含 FastAPI TestClient 鉴权与路由测试）：
-pip install -r requirements.txt
-pytest -o cache_dir=/tmp/ai-pytest-cache -v
-```
-
----
-
-## 运维要点：快照切换与向量同步
-
-- **零停机快照切换**：使用 `database/init_mysql.py` 导入新日期快照后，Go 后端自动解析最新 `snapshot_date`，Redis 查询缓存键带有快照日期前缀（`jiaoliu:cache:<snapshot_date>:...`），无需重启后端或清空 Redis。
-- **自动与即时向量同步**：`ai` 容器启动后自动执行首次同步并每 `VECTOR_SYNC_INTERVAL_SECONDS`（默认 300 秒）检查更新；导入新快照后如需立即生效，执行：
-  ```bash
-  sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
-  ```
-- **Redis 内存策略**：`compose.yaml` 与 `compose.dev.yaml` 均已配置 `--maxmemory-policy noeviction`，防止内存压力下驱逐 JWT 登出黑名单。

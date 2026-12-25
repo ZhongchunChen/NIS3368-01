@@ -182,3 +182,22 @@ python3 -m database.import_bio /path/to/mit_stanford_batch /path/to/profiles_ful
 
 - 生物有效快照默认可见。核验真实采集覆盖率、归属抽检与来源外传授权后，按需设置 `BIO_VECTOR_SYNC_ENABLED=true` 并重建 `ai`。
 - 回退时明确设置不含生物的子集，如 `V2_DISCIPLINES=cs,math,microelectronics` 并关闭 `BIO_VECTOR_SYNC_ENABLED`，重建服务即可，历史批次与其他学科不受影响。
+
+## 独立多榜单排名（`rankings_schema.sql` / `rankings_roles.sql`）
+
+支持 U.S. News 研究生院（`usnews_grad`）、CSRankings（`csrankings`）、OpenAlex（`openalex`）、GRAS 软科（`gras`）与 QS 学科（`qs_subject`）五类榜单按学科独立存储与审核发布：
+- `ranking_releases`：版本化发布记录（`staged` / `published` / `superseded` / `rejected`）及变更摘要。
+- `ranking_entries`：院校名次明细（支持区间与并列名次）。
+- `ranking_update_jobs`：由管理员面板触发的手动更新任务队列（`collect` 或 `csv_import`），由 `data-update rankings-poll` 消费并生成待审版本，经人工核对 Diff 后在管理端 TOTP 确认发布。
+
+## 数据治理与运行观测（`governance.sql` / `governance_roles.sql`）
+
+在 `schema.sql`、`mail_admin.sql` 与 `roles.sql` 之后对 `jiaoliu` 执行，支持幂等重复运行以完成枚举列滚动升级：
+- `advisor_revisions`：只追加版本化人工修订账本，覆盖 `name`、`title`、`officialProfile`、`portraitUrl`、`directions` 五个字段，记录 `school_key`、`source_version`、`base_value`、`manual_value`、`decision`（`set`/`keep`/`release`）、`evidence_url`、`ticket_id`、`actor` 与 `reason`。`jl_admin` 仅有 `SELECT, INSERT` 权限（不可篡改历史）；`jl_api` 与 `jl_ai` 仅获授公开叠加列（不含 `actor`/`reason`/`evidence_url`/`ticket_id`）。
+- `ops_http_windows`：5 分钟 UTC 聚合流量与延迟分桶表（`backend`、`admin`、`ai`），不含请求路径、查询词或客户端地址。
+- `ops_collection_events`：四学科采集与入库阶段只追加事件表，由 `jl_import` 及 `jl_{math,micro,bio}_import` 写入脱敏阶段标识，由 `jl_admin` 只读展示于运行看板。
+- `campus_domains`（定义于 `mail_admin.sql`）：由 `governance_roles.sql` 授予 `jl_admin` 完整读写权限，供管理端「数据维护 -> 校园域名」经 TOTP 审计维护。
+
+## 学科 SQL 接入契约
+
+所有在 `backend/internal/subjects/subjects.json` 注册的学科均须满足跨服务契约测试（`python3 -B -m unittest scripts.test_subjects`）：提供对应 `<prefix>_schema.sql`、`<prefix>_roles.sql`、`<prefix>_admin.sql`，并确保 `jl_api`、`jl_ai`、`jl_<prefix>_import`、`jl_admin` 均按最小权限授予对应快照表及 `ops_collection_events` 权限。

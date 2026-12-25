@@ -1,20 +1,20 @@
 # 交留联调 API 约定
 
-导师目录、浏览、个性化匹配和重排使用 `/api/v2`。账号、个人配额与 CS 草稿继续使用 `/api/v1`。成功响应使用 `{"data": ...}`，失败响应使用 `{"error":{"code":"…","message":"…"}}`。浏览器通过 [`frontend/public/api-client.js`](../../frontend/public/api-client.js) 访问。v1 接口前缀可在 [`frontend/public/index.html`](../../frontend/public/index.html) 的 `data-api-base` 修改。
+导师目录、浏览、个性化匹配、重排、套磁信起草、账号认证、个人配额与意见反馈已全部统一收敛至 `/api/v2`。成功响应使用 `{"data": ...}`，失败响应使用 `{"error":{"code":"…","message":"…"}}`，全链路响应头携带 `X-Request-ID`。浏览器通过 [`frontend/public/api-client.js`](../../frontend/public/api-client.js) 访问；仅在显式开启 `LEGACY_API_ENABLED=true` 时保留 `/api/v1` 回退并附带 `Deprecation: true` 与 `Link: </api/v2/...>; rel="successor-version"` 响应头。
 
-## 账户与邮箱
+## 账户与邮箱（`/api/v2`）
 
-登录、注册和找回密码表单通过 `GET /api/v1/auth/recaptcha` 获取公开站点密钥，将 reCAPTCHA v2 响应放入请求体的 `captcha` 字段。注册接口仅返回 `{pending:true}`。注册邮件中的 `#register-email/<token>` 由用户主动确认后调用 `POST /api/v1/auth/register/confirm`，成功后手动登录。旧版账户仍可通过 `#verify-email/<token>` 验证原地址。
+登录、注册和找回密码表单通过 `GET /api/v2/auth/recaptcha` 获取公开站点密钥，将 reCAPTCHA v2 响应放入请求体的 `captcha` 字段。注册接口仅返回 `{pending:true}`。注册邮件中的 `#register-email/<token>` 由用户主动确认后调用 `POST /api/v2/auth/register/confirm`，成功后手动登录。旧版账户仍可通过 `#verify-email/<token>` 验证原地址。
 
 注册、邮箱验证、换绑及密码重置均在独立页面确认，页面读取邮件令牌后立即清除地址栏中的令牌。刷新后请重新打开邮件链接。
 
 忘记密码通过 `#forgot-password` 申请，邮件链接为 `#reset-password/<token>`。账户页主动重置的邮件链接为 `#account-reset/<token>`。该流程与换绑都要求确认请求携带原会话的 Bearer 令牌。
 
-换绑链接 `#change-email/<token>` 调用 `POST /api/v1/auth/email-change/confirm`。确认前原邮箱及校园认证保持有效，成功后同步更新学校、额度等级和账户资料，保留现有会话。成功换绑间隔至少 30 天；处于冷却期时，`GET /api/v1/users/me` 返回 `emailChangeAvailableAt`（RFC3339），前端据此禁用换绑入口。
+换绑链接 `#change-email/<token>` 调用 `POST /api/v2/auth/email-change/confirm`。确认前原邮箱及校园认证保持有效，成功后同步更新学校、额度等级和账户资料，保留现有会话。成功换绑间隔至少 30 天；处于冷却期时，`GET /api/v2/users/me` 返回 `emailChangeAvailableAt`（RFC3339），前端据此禁用换绑入口。
 
-## v1 联调服务兼容接口
+## v1 联调服务兼容接口（可选开启 `LEGACY_API_ENABLED`）
 
-以下表格中的路径以 `/api/v1` 为前缀。页面不再调用其中的筛选、浏览、详情、排名或匹配接口。
+以下表格中的路径以 `/api/v1` 为前缀（生产环境默认关闭）。开启兼容时，所有已迁移接口均输出 `Deprecation: true` 与 `Link: </api/v2/...>; rel="successor-version"` 迁移头。
 
 | 方法和路径 | 输入 | 成功时的 `data` |
 |---|---|---|
@@ -73,7 +73,8 @@
 - `GET /api/v2/usage` 返回 ipMasked、quotaScope、limit、remaining、resetAt、aiEnabled。服务器识别的网络前缀只作提示。
 - `POST /api/v2/matches` 接受 disciplineIds、filters（query、schoolKeys、fieldCodes）、direction、summary、preferences（degree、entryYear、firstSchools、otherSchools）和 weights（CS 与跨学科请求使用 semantic、admission、activity、citations、school，数学单选见下文）。可带 8 至 80 位字母数字及下划线、连字符组成的 Idempotency-Key。相同主体及键重试成功响应时复用会话。处理中或异参返回 409。保留同源 Cookie。禁止自动重试。
 - `POST /api/v2/matches/reorder` 只接受 matchId、完整 weights 和 page。候选固定，最多 100 人，每页 30 人。切换研究召回模式或数据版本返回 409，过期或不可读取的个人会话返回 410。会话有效 15 分钟，每主体最多 10 个。semantic 模式成功消费 1 次，keywords、structured、重排和空结果不收费。
-- CS 起草沿用 v1 及原始导师 ID。客户端先确认顺序和最大用量，逐封提交，失败或身份变化时停止。
+- `POST /api/v2/drafts` 为统一套磁信入口：接收 `releaseId`、`appointmentId`、`experience`、`variant`（1 或 2）及可选布尔 `useAI`。默认免费生成核验模板；当 `useAI: true`（当前支持 CS 任职）时复用与旧版相同的 AI 配额扣减/退还链路并调用 `/internal/v2/drafts`。客户端先确认顺序和最大用量，逐封提交，失败或身份变化时停止。
+- `GET /api/v2/advisors` 另支持 `ranking` 参数切换已发布的院校排名口径（`usnews_grad`、`csrankings`、`openalex`、`gras`、`qs_subject`）。
 
 ### 任职与版本补充
 
@@ -106,7 +107,7 @@ CS 列表参数、匹配 filters 均接受成对的 degree 和 entryYear。勾�
 
 后端环境变量 V2_DISCIPLINES 使用逗号分隔的学科代码，默认包含 cs、math、microelectronics、bio，显式设置可限制范围。变更后重建 backend 和 ai。仅展示有有效数据的学科，单科缺表、缺数据或校验失败时跳过。多科默认不勾选任何一项，表示按姓名浏览全部。每个开放代码都要在服务端注册评分策略，拼写错误或未注册会使启动失败。v2 目录与详情、任职 ID 直查、匹配、模板及带目录摘要 的起草使用相同的可见集合。被关闭的学科不会出现在这些结果中。旧会话包含已关闭的学科时重排返回 409。
 
-这个开关控制 v2 的读取范围。库中原始记录、向量和未带目录摘要 的旧版 CS 接口有各自的生命周期。完全撤下某个来源时须同时处理旧接口、归档、缓存和索引。当前注册 cs 与 math。数学为试点，真实数据验收后按需开启。
+这个开关控制 v2 的读取范围。库中原始记录、向量和旧版 CS 接口有各自的生命周期。完全撤下某个来源时须同时处理旧接口、归档、缓存和索引。当前在 `backend/internal/subjects/subjects.json` 统一注册 `cs`、`math`、`microelectronics`、`bio` 四个学科，并由 `scripts/test_subjects.py` 与 `scripts/doctor.py` 执行跨服务配置一致性校验。
 
 ### 数学试点
 

@@ -60,7 +60,8 @@ jlmysql -e "SELECT @@hostname,@@server_uuid,VERSION(); SHOW DATABASES;"
   set -eu
   jlmysql < database/schema.sql
   for name in math_schema micro_schema bio_schema mail_admin roles \
-              math_roles micro_roles bio_roles math_admin micro_admin bio_admin; do
+              math_roles micro_roles bio_roles math_admin micro_admin bio_admin \
+              governance governance_roles; do
     jlmysql jiaoliu < "database/$name.sql"
   done
   if test -f database/rankings_schema.sql; then
@@ -137,6 +138,7 @@ jlops() {
     -f compose.admin.yaml -f deploy/admin.yaml "$@"
 }
 jlapp config -q && jlops config -q
+python3 scripts/doctor.py --production --strict
 jlapp config --services
 jlops config --services
 jlapp build
@@ -221,15 +223,17 @@ jlops logs --tail=60 admin gateway
 DNS 未切换时，可在 curl 后加 `--resolve www.example.org:443:实际入口IP`，保留域名和证书验证。管理站测试从 VPN 客户端执行。
 
 ```bash
+python3 scripts/doctor.py --production --live
 curl -fsS https://www.example.org/healthz
-curl -fsS https://www.example.org/api/v1/health
+curl -fsS https://www.example.org/api/v2/health
 curl -fsS https://www.example.org/api/v2/disciplines
+curl -sS -o /dev/null -w '%{http_code}\n' https://www.example.org/api/v1/health
 curl -sS -o /dev/null -w '%{http_code}\n' https://www.example.org/api/v1/admin/test
 curl -fsS -o /dev/null https://ops.example.org/
 curl -sS -o /dev/null -w '%{http_code}\n' https://ops.example.org/ops/v1/session
 ```
 
-- 主站存活、快照日期和学科目录符合预期，旧管理路径返回 404。逐科查看导师列表、详情和收藏。管理站首页仅 VPN 可达，未登录查询会话返回 401。
+- 主站存活、快照日期和学科目录符合预期；生产默认 `LEGACY_API_ENABLED=false` 时 `/api/v1/*` 与旧管理路径均返回 404。逐科查看导师列表、详情和收藏。管理站首页仅 VPN 可达，未登录查询会话返回 401。
 - 用自有测试邮箱注册，检查验证链接域名、验证后的额度、重置密码和旧令牌失效。提交反馈，管理员用密码与 TOTP 登录，确认内部备注不会发送，公开回复到达。若已接回执，核对退信和用户回信归档。
 - 用测试账号检查封禁、解封和审计。若吊销失败，检查两端是否连接相同应用 Redis、DB 0、jl_revoke 的 ACL 和证书。
 - 已配置向量服务时，可运行 `jlapp exec -T ai python -m worker.sync_vectors --trigger-api`。检查管理面板各学科向量数、同步时间及关键词降级占比。仅健康检查通过无法证明向量检索有效。

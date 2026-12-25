@@ -306,3 +306,49 @@ python3 -B -m unittest database.test_bio
 ```
 
 正式开启 `bio` 前，需完成 18 校真实采集、`database.import_bio` 离线对账、分面覆盖率与归属抽检，以及外部模型发送授权核准；生产环境未完成前须显式设置 `V2_DISCIPLINES=cs,math,microelectronics` 或更小子集排除生物，且 `BIO_VECTOR_SYNC_ENABLED=false`。
+
+---
+
+## 5. Preflight, Data Governance, Observability & Evaluation Verification
+
+### 5.1 Repository Hygiene, Subject Contract, Compose & Nginx Preflight
+```bash
+python3 scripts/check_repo_hygiene.py
+python3 scripts/check_compose.py
+python3 -B -m unittest scripts.test_subjects scripts.test_doctor backend.evaluation.test_blind backend.evaluation.test_calibrate
+
+# Redacted deployment preflight (add --production for deploy/*.yaml, --live against running containers):
+python3 scripts/doctor.py
+```
+
+### 5.2 Restricted-Role Governance, Campus Domains, AI Overlay & Admin Browser Tests
+Against a disposable MySQL 8.4 instance loaded with `schema.sql`, `mock/seed.sql`, `mail_admin.sql`, `roles.sql`, all subject `*_schema.sql`/`*_roles.sql`/`*_admin.sql`, `rankings_schema.sql`, `rankings_roles.sql`, `governance.sql`, and `governance_roles.sql`:
+```bash
+# Verify jl_ai can read public overlay columns of advisor_revisions but is denied private actor/reason columns.
+# Verify Go restricted-role operations, governance revisions, campus domain CRUD, and runtime SLO aggregation:
+(cd backend && OPS_DISPOSABLE=1 LOCAL_ONLY=true \
+  TEST_APP_DSN="$APP_DSN" ADMIN_DSN="$ADMIN_DSN" MAIL_DSN="$MAIL_DSN" \
+  ADMIN_REDIS_URL="$SESS_REDIS" REVOCATION_REDIS_URL="$REVOKE_REDIS" \
+  TEST_MAILPIT="$MAILPIT_SMTP" TEST_MAILPIT_HTTP="$MAILPIT_HTTP" \
+  go test -race -p 1 -count=1 ./internal/mailer ./internal/ops ./internal/service ./internal/discipline)
+
+# Verify AI governance overlay and structured JSON request tracing:
+(cd ai && ANONYMIZED_TELEMETRY=FALSE pytest -q tests)
+
+# Verify Admin Data Maintenance 5-tab UI (quality scorecards, anomaly drill-down, revisions, ticket resolution, campus CRUD, runtime alerts):
+NODE_PATH="$PLAYWRIGHT_PATH" CHROME_BIN="$CHROME_BIN" node --test admin/maintenance.test.cjs frontend/preferences.test.cjs
+```
+
+### 5.3 2026-12-25 最终交付复验记录
+
+- **完整端到端浏览器联测（隔离回环 MySQL 8.4 + 3×Redis 7 + Mailpit + Chromium）**：
+  - `go test -race -p 1 -count=1 -tags=integration ./cmd/server -run '^TestAccountAdminBrowser$'`（调用 [admin/smoke.cjs](../../admin/smoke.cjs)）：**通过**（完整覆盖注册→Mailpit 确认链接→邮箱登录→反馈工单提交→管理站 TLS 登录与 `__Host-admin` Cookie 隔离→认领工单→内部备注隔离→公开回复→登出→会话密码重置与旧令牌吊销）。
+  - 受限角色 Go 集成测试（`./internal/mailer`、`./internal/ops` 含 `TestGovernanceRestrictedRoles`、`./internal/service`）：**全部通过**。
+  - 主站与管理站 Playwright 契约测试（`frontend/preferences.test.cjs` + `admin/maintenance.test.cjs`，13 项）：**全部通过**；前端契约与回环冒烟（`frontend/test.cjs` + `frontend/smoke.cjs`，42 项）：**全部通过**。
+- **四学科数据现状与体检**：
+  - `python3 scripts/doctor.py --live`：**0 errors, 9 warnings**（全部为开发环境凭据提示、嵌入日额度为 0 及缺少 `OPENALEX_API_KEY`）。
+  - 在线目录 `/api/v2/disciplines` 四学科均已发布：CS（30 校 / 3,032 任职 / 71,029 论文）、Math（5 校 / 1,050 任职 / 1,165 论文）、Microelectronics（30 校 / 514 任职 / 10,247 论文，因未配置 `OPENALEX_API_KEY`/`S2_API_KEY` 且 Google Scholar 限流，当前引用观测为 0，排序引擎已显式置空引用维度）、Bio（16 校核验快照 `2e0f92ca...` / 840 任职 / 3,544 分面 / 7,851 研究依据 / 40 条核验招生 / 12,586 论文；UNC `HTTP 403` 与 UW `HTTP 429` 依站点访问策略未绕过、保持显式排除）。
+- **最终安全复扫与发布打包（`HEAD=e7ca590`）**：
+  - `aquasec/trivy:0.65.0` 离线代码库扫描（`vuln,secret`, `HIGH,CRITICAL`）：**0 发现**。
+  - 全部 7 个生产镜像（`backend`、`admin`、`mail-worker`、`nginx`、`admin-gateway`、`ai`、`data-update`）Trivy 扫描（`--ignore-unfixed --severity HIGH,CRITICAL`）：**0 发现**。
+  - `python3 -B -m scripts.package_release --output dist` 生成 `dist/jiaoliu-e7ca590bd52be9dfa3a9510a40acc2c560c7864e.tar.gz` 及 `.sha256`，解压后通过 SHA-256 校验、`check_compose.py` 与 `doctor.py --help`。

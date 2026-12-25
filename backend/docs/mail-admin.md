@@ -11,9 +11,11 @@
 ```sh
 mysql --login-path=migration < database/mail_admin.sql
 mysql --login-path=migration < database/roles.sql
+mysql --login-path=migration jiaoliu < database/governance.sql
+mysql --login-path=migration jiaoliu < database/governance_roles.sql
 ```
 
-已有数学、微电子、生物表时，按需执行 `database/math_admin.sql`、`database/micro_admin.sql`、`database/bio_admin.sql`。缺少的学科显示空值。另按原流程为主站和 AI 执行学科角色脚本。
+已有数学、微电子、生物及独立排名表时，按需执行 `database/math_admin.sql`、`database/micro_admin.sql`、`database/bio_admin.sql` 与 `database/rankings_schema.sql`、`database/rankings_roles.sql`。缺少的学科显示空值。另按原流程为主站和 AI 执行学科角色脚本。`governance.sql` 可安全重复执行以完成字段枚举的滚动升级。
 
 分别创建三个私网登录名，分配默认角色。以下语句假定登录名已经创建，请使用部署环境实际的主机限定符。检查 `SHOW GRANTS`，避免旧账号继承整个库的额外权限。
 
@@ -51,9 +53,9 @@ sudo docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql 
 
 ### 账户编辑与邮箱换绑
 
-- POST `/api/v1/users/me/nickname` 接收 `{"nickname":"新昵称"}`，最多 64 字符，传空字符串可清除昵称。成功返回更新后的用户资料。
-- POST `/api/v1/users/me/email` 接收 `{"email":"new@example.org","currentPassword":"当前密码"}`。校验当前密码后仅向新邮箱发送确认链接。确认前原邮箱和权限不变。
-- POST `/api/v1/auth/email-change/confirm` 接收 `{"token":"邮件中的一次性令牌"}`。链接 30 分钟内有效，重新申请或修改密码使旧换绑链接失效。确认后旧邮箱的验证和重置链接失效，待发旧邮件取消。新地址立即完成验证，按域名重新计算校园认证和额度等级，保留当日个人用量和已有登录。每次成功换绑后须等待 30 天才能再次换绑。申请、过期和失败均不计入冷却。
+- `POST /api/v2/users/me/nickname`（开启兼容时亦支持 `/api/v1`）接收 `{"nickname":"新昵称"}`，最多 64 字符，传空字符串可清除昵称。成功返回更新后的用户资料。
+- `POST /api/v2/users/me/email` 接收 `{"email":"new@example.org","currentPassword":"当前密码"}`。校验当前密码后仅向新邮箱发送确认链接。确认前原邮箱和权限不变。
+- `POST /api/v2/auth/email-change/confirm` 接收 `{"token":"邮件中的一次性令牌"}`。链接 30 分钟内有效，重新申请或修改密码使旧换绑链接失效。确认后旧邮箱的验证和重置链接失效，待发旧邮件取消。新地址立即完成验证，按域名重新计算校园认证和额度等级，保留当日个人用量和已有登录。每次成功换绑后须等待 30 天才能再次换绑。申请、过期和失败均不计入冷却。
 - 用户通过页脚进入 `#feedback`，导师信息勘误会携带任职编号。
 
 ## 2. 本机双站与 Mailpit
@@ -99,12 +101,12 @@ docker compose --env-file .env.admin -f compose.admin.yaml -f compose.admin.loca
 
 | 角色 | 权限 |
 |---|---|
-| owner | 全部页面，可调整其他管理员角色和停用账号 |
-| accounts | 精确用户查询、封禁、解封与缓存同步 |
-| support | 查询用户、处理未认领或本人认领的工单、核对待审邮件 |
-| ops | 查看运行数据、提前重试延迟任务、解除抑制 |
-| data | 只读观测及导出已标记的修订线索 |
-| audit | 按操作者、时间、目标、结果和请求 ID 查询审计 |
+| owner | 全部页面（含运行看板、数据维护五子页、管理员角色调整与停用） |
+| accounts | 概览、精确用户查询、封禁、解封与缓存同步 |
+| support | 概览、查询用户、处理未认领或本人认领的工单、核对待审邮件 |
+| ops | 概览、运行看板（SLO/向量覆盖/采集与排名管道）、提前重试延迟邮件、解除抑制、学科排名更新与校园域名维护 |
+| data | 概览及数据维护全部五子页（五维数据质量看板、异常检测与导师字段修订、修订线索闭环、学科排名发布、校园域名维护） |
+| audit | 按操作者、时间、目标、结果和请求 ID 查询不可变审计日志 |
 
 登录使用密码及六位动态口令，恢复码只能替代一次登录口令。口令每 30 秒刷新，同一步不能重复使用。高危操作需要下一枚动态口令和原因。会话空闲 15 分钟或累计 8 小时失效。每次请求重新核对启用状态和版本。
 
@@ -170,8 +172,8 @@ mail_compose run --rm --no-deps -e MAIL_TEST_TO=test@example.test mail-worker te
 
 ## 5. 验收、监控和回退
 
-- CI 的 [Backend integration](../../.github/workflows/backend.yml) 使用临时 MySQL、独立 Redis 和 Mailpit 权限测试。只在一次性环境设置 `OPS_DISPOSABLE=1`，串行执行 `go test -race -p 1 ./internal/mailer ./internal/ops`，测试会写入样本。浏览器闭环见 [admin/smoke.cjs](../../admin/smoke.cjs)，使用本地两站、运行中的 Worker、`TEST_MAILPIT_HTTP`、分别用于注册和登录的有效验证码响应 `TEST_REGISTER_CAPTCHA` 和 `TEST_LOGIN_CAPTCHA`、`TEST_OPERATOR`、`TEST_OPERATOR_PASSWORD` 和一次性 `TEST_OPERATOR_CODE`，安装 playwright-core 并指定 CHROME_BIN 后执行 `node admin/smoke.cjs`。仅学科目录使用固定响应。
-- 概览显示两期快照规模、最近一次成功同步的向量数量与文档数、当日 v2 关键词降级占比。结构化匹配不进入分母。主站每 30 秒汇总，不记录查询词。关注心跳中断、积压时长、失败和待对账任务。Worker 对终态失败、缺少密钥、未知结果记录脱敏告警，可接入现有日志监控。
+- CI 的 [Backend integration](../../.github/workflows/backend.yml) 使用临时 MySQL、独立 Redis（`noeviction`）和 Mailpit 执行受限角色集成测试，并覆盖 [admin/maintenance.test.cjs](../../admin/maintenance.test.cjs) 浏览器契约测试（五维质量看板、异常定位排查、导师冲突解决、关联工单原子关闭、校园域名维护及角色边界）。只在一次性环境设置 `OPS_DISPOSABLE=1`，串行执行 `go test -race -p 1 ./internal/mailer ./internal/ops ./internal/service ./internal/discipline`。完整双站浏览器闭环见 [admin/smoke.cjs](../../admin/smoke.cjs)。
+- 运行看板（`runtime`）汇总 24h 服务可用性 SLO、5xx 错误率、延迟分桶、MySQL 连接池、分学科向量索引覆盖率、7 天语义/关键词/结构化匹配统计（结构化匹配不进入降级分母）、邮件队列、排名更新任务、工单积压与四学科采集事件。所有服务输出统一单行 JSON 日志并透传 `X-Request-ID`（含 `/receipts` Webhook）。部署前使用 `python3 scripts/doctor.py [--production] [--live]` 完成脱敏只读体检。
 - 轮换发件箱密钥时，先让 Worker 能读新旧版本，再将写端改为 `MAIL_KEYS=v2:<新密钥>,v1:<旧密钥>`。确认旧版没有剩余密文后再移除旧密钥。数据库凭据轮换时为新登录名授予原角色，逐服务切换并确认连通后撤销旧登录名。
 - 长期未验证账号只允许人工审核。核实没有实质使用后，迁移人员在同一 MySQL 会话设置 `@release_id`、`@inactive_before` 和 `@release_reason` 并执行 [release_unverified.sql](../../database/release_unverified.sql)。该脚本只处理单个符合条件的账号，禁用批量定时清理。执行失败应立即回滚。
 - 暂停管理网关或 Worker 不影响主站检索和收藏。恢复后继续处理未过期任务，过期链接由用户重新申请。恢复收件时从适配器重放未成功回执。若需回滚，保留新表、审计、密钥与主站对旧特权路由的阻断，先在隔离库演练恢复。
