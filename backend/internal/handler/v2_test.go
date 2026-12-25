@@ -280,8 +280,8 @@ func TestStructuredEvaluationCounts(t *testing.T) {
 	h.Redis = client
 	cat := h.Source.(fakeRelease).cat
 	for i := 0; i < 120; i++ {
-		id := fmt.Sprintf("cs__extra%d", i)
-		e := d.Entry{ID: id, Discipline: "cs", School: "a", Advisor: cat.Entries[0].Advisor}
+		id := fmt.Sprintf("cs__a_extra%d", i)
+		e := d.Entry{ID: id, Discipline: "cs", School: "a", Research: "robotics", Advisor: cat.Entries[0].Advisor}
 		cat.Entries = append(cat.Entries, e)
 		cat.ByID[id] = &e
 	}
@@ -304,6 +304,16 @@ func TestStructuredEvaluationCounts(t *testing.T) {
 	if stats.EvaluatedTotal != 122 || stats.FilteredTotal != 122 || stats.CandidateCount != 100 || stats.Total != 100 || len(stats.Items) != 30 {
 		t.Fatalf("unexpected totals %d %d %d %d %d", stats.EvaluatedTotal, stats.FilteredTotal, stats.CandidateCount, stats.Total, len(stats.Items))
 	}
+	// An alphabetical cut at 100 would exclude the only preferred school.
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "/", strings.NewReader(`{"releaseId":"test","direction":"机器人","preferences":{"firstSchools":["b"]},"weights":{"semantic":1,"school":99,"activity":0,"admission":0,"citations":0}}`))
+	req.Header.Set("Content-Type", "application/json")
+	g.ServeHTTP(w, req)
+	res.Data.Items = nil
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &res) != nil || res.Data.EvaluatedTotal != 122 || res.Data.CandidateCount != 100 || len(res.Data.Items) == 0 || !strings.Contains(string(res.Data.Items[0]), "cs__b") {
+		t.Fatalf("keyword ranking: %d %.600s", w.Code, w.Body.String())
+	}
+
 }
 
 func TestExplanationBudget(t *testing.T) {

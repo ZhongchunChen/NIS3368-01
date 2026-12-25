@@ -238,6 +238,7 @@ func (dir *directory) valid(f filters, disc []string) bool {
 func (dir *directory) selectEntries(f filters, ids, subjects []string) []*d.Entry {
 	out := make([]*d.Entry, 0)
 	terms := r.Terms(f.Query)
+	query := r.NewKeywordQuery(f.Query)
 	var subset []*d.Entry
 	n := len(dir.Entries)
 	if len(ids) > 0 {
@@ -273,11 +274,8 @@ func (dir *directory) selectEntries(f filters, ids, subjects []string) []*d.Entr
 		if f.Bio != nil && !f.Bio.Empty() && !bioMatchesFilter(e, f.Bio) {
 			continue
 		}
-		if len(terms) > 0 {
-			text := strings.ToLower(e.Advisor.Name + " " + e.Advisor.School + " " + e.Research)
-			if !slices.ContainsFunc(terms, func(t string) bool { return strings.Contains(text, t) }) && r.Keywords(e, terms) <= 0 {
-				continue
-			}
+		if len(terms) > 0 && !query.MatchesName(e.Advisor.Name) && !query.MatchesName(e.Advisor.School) && query.Score(e) <= 0 {
+			continue
 		}
 		out = append(out, e)
 	}

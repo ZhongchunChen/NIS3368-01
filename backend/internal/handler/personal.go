@@ -455,6 +455,7 @@ func (h *V2) Match(c *gin.Context) {
 		s.TopicP95 = &p95
 		dir = s.scoringDirectory(dir)
 	}
+	query := r.NewKeywordQuery(text)
 	for i, e := range entries {
 		if i%128 == 0 && ctx.Err() != nil {
 			response.ServiceUnavailable(c, "match deadline reached")
@@ -469,28 +470,23 @@ func (h *V2) Match(c *gin.Context) {
 				continue
 			}
 		case "keywords":
-			research = r.Keywords(e, terms)
+			research = query.Score(e)
 			if research <= 0 {
 				continue
 			}
 		}
 		s.Rows = append(s.Rows, candidate{ID: e.ID, Values: dir.engines[e.Discipline].Observe(e, p, research)})
 	}
-	if s.Mode == "keywords" {
-		slices.SortFunc(s.Rows, func(a, b candidate) int {
-			return cmp.Or(cmp.Compare(b.Values[0], a.Values[0]), cmp.Compare(a.ID, b.ID))
-		})
-	}
-	if s.Mode == "structured" {
+	// Apply preferences and person deduplication before limiting the local pool.
+	if s.Mode != "semantic" {
 		s.Evaluated = len(s.Rows)
 		sorted := rank(s.Rows, dir, w, s.Mode)
 		s.Rows = nil
 		for _, v := range sorted[:min(100, len(sorted))] {
 			s.Rows = append(s.Rows, v.candidate)
 		}
-	}
-	s.Rows = s.Rows[:min(len(s.Rows), 100)]
-	if s.Mode != "structured" {
+	} else {
+		s.Rows = s.Rows[:min(len(s.Rows), 100)]
 		s.Evaluated = len(s.Rows)
 	}
 	if s.Mode == "semantic" && len(s.Rows) > 0 && explanationFits(ctx) {

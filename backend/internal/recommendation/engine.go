@@ -194,7 +194,7 @@ func (eng *Engine) Score(v Values, w Weights, mode string) (r Result, ok bool) {
 		p := &parts[i]
 		p.ID, p.Formula, p.Unit = k, m.formula, m.unit
 		if k == "semantic" && mode == "keywords" {
-			p.Formula = "common.keywords.v1"
+			p.Formula = "common.keywords.v2"
 		}
 		x := v[i]
 		if x < 0 || math.IsNaN(x) || math.IsInf(x, 0) {
@@ -238,24 +238,4 @@ func Terms(text string) []string {
 	fields := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 	slices.Sort(fields)
 	return slices.Compact(fields)
-}
-
-func Keywords(e *d.Entry, terms []string) float64 {
-	text := e.Research
-	for _, p := range e.Advisor.Papers {
-		if p.Kind != "other" {
-			text += " " + p.Title
-		}
-	}
-	if strings.TrimSpace(text) == "" || len(terms) == 0 {
-		return Unknown
-	}
-	text = strings.ToLower(text)
-	matches := 0
-	for _, t := range terms {
-		if strings.Contains(text, t) {
-			matches++
-		}
-	}
-	return float64(matches) / float64(len(terms))
 }
