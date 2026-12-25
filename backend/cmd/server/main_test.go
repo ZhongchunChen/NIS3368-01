@@ -20,6 +20,46 @@ type countingRateLimitStore struct {
 	counts map[string]int
 }
 
+type trafficSample []int
+
+func (s *trafficSample) Record(status int, _ time.Duration) { *s = append(*s, status) }
+
+func routerTestConfig(t *testing.T) config.Config {
+	t.Helper()
+	cfg, err := config.LoadFromEnv(func(key string) (string, bool) {
+		if key == "APP_ENV" {
+			return "test", true
+		}
+		return "", false
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestTrafficExcludesOnlyRegisteredProbes(t *testing.T) {
+	cfg := routerTestConfig(t)
+	var sample trafficSample
+	router := newRouter(cfg, zap.NewNop(), RouterDeps{Traffic: &sample})
+	for _, target := range []string{"/healthz", "/readyz", "/api/v1/health", "/api/v2/health", "/api/unknown"} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, newLocalReq(http.MethodGet, target))
+		if w.Code == http.StatusBadRequest {
+			t.Fatalf("unexpected request rejection at %s: %s", target, w.Body)
+		}
+	}
+	if len(sample) != 1 || sample[0] != 404 {
+		t.Fatalf("unexpected traffic statuses: %v", sample)
+	}
+}
+
+func newLocalReq(method, target string) *http.Request {
+	req := httptest.NewRequest(method, target, nil)
+	req.Host = "127.0.0.1:8080"
+	return req
+}
+
 func (c *countingRateLimitStore) Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, int, time.Duration, error) {
 	c.counts[key]++
 	if c.counts[key] > limit {
@@ -29,23 +69,8 @@ func (c *countingRateLimitStore) Allow(ctx context.Context, key string, limit in
 }
 
 func TestRouter_HealthSecurityAndErrors(t *testing.T) {
-	cfg, err := config.LoadFromEnv(func(key string) (string, bool) {
-		if key == "APP_ENV" {
-			return "test", true
-		}
-		return "", false
-	})
-	if err != nil {
-		t.Fatalf("LoadFromEnv: %v", err)
-	}
-
+	cfg := routerTestConfig(t)
 	r := newRouter(cfg, zap.NewNop(), RouterDeps{})
-
-	newLocalReq := func(method, target string) *http.Request {
-		req := httptest.NewRequest(method, target, nil)
-		req.Host = "127.0.0.1:8080"
-		return req
-	}
 
 	t.Run("GET /healthz returns 200 with X-Request-ID and security headers", func(t *testing.T) {
 		rec := httptest.NewRecorder()
