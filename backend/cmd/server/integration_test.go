@@ -38,6 +38,22 @@ func (fixtureCaptcha) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
+func offlineAccountFixtures(t *testing.T) *mailer.Queue {
+	t.Helper()
+	// No request in this test process should be forwarded to an external host.
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = fixtureCaptcha{}
+	t.Setenv("RECAPTCHA_SITE_KEY", "fixture")
+	t.Setenv("RECAPTCHA_SECRET_KEY", "fixture-only")
+	t.Setenv("MAIL_KEYS", "fixture:"+base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	q, err := mailer.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q
+}
+
 func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	dsn := os.Getenv("TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -95,18 +111,7 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	facultyRepo := repository.NewFacultyRepository(db)
 	publicationRepo := repository.NewPublicationRepository(db)
 	userRepo := repository.NewUserRepository(db)
-	// Exercise the actual captcha validation code against a test-only transport.
-	// No request in this test process should be forwarded to an external host.
-	transport := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = transport })
-	http.DefaultTransport = fixtureCaptcha{}
-	t.Setenv("RECAPTCHA_SITE_KEY", "fixture")
-	t.Setenv("RECAPTCHA_SECRET_KEY", "fixture-only")
-	t.Setenv("MAIL_KEYS", "fixture:"+base64.StdEncoding.EncodeToString(make([]byte, 32)))
-	userRepo.Queue, err = mailer.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	userRepo.Queue = offlineAccountFixtures(t)
 	authStateStore := repository.NewRedisAuthStateStore(redisClient)
 	rateLimiter := repository.NewRedisRateLimiter(redisClient)
 	quotaStore := repository.NewRedisQuotaStore(redisClient)
