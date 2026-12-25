@@ -116,7 +116,7 @@ def daily_window(now, start_time):
     return today, today + timedelta(days=1)
 
 
-def schedule(config, subjects=("cs",)):
+def schedule(config, subjects=("cs",), *, skip_missed=False):
     zone = ZoneInfo(config["timezone"])
     start_time = datetime.strptime(os.getenv("FACULTY_SCHEDULE_TIME", config["schedule"]["time"]), "%H:%M").time()
     interval = int(os.getenv("FACULTY_INTERVAL_DAYS", "7"))
@@ -130,22 +130,26 @@ def schedule(config, subjects=("cs",)):
             state["schedule_active_since"] = datetime.now(zone).isoformat()
             writejson(journal, state)
         active_since = datetime.fromisoformat(state["schedule_active_since"])
-    now = datetime.now(zone)
-    _, upcoming = daily_window(now, start_time)
+    started = datetime.now(zone)
+    _, upcoming = daily_window(started, start_time)
     LOG.info("Daily MySQL update at %s %s. Next scheduled time: %s", start_time.strftime("%H:%M"), zone, upcoming.isoformat())
     LOG.info("Scheduled subjects: %s, non-CS interval: %d days", subjects, interval)
     while True:
         now = datetime.now(zone)
         due, upcoming = daily_window(now, start_time)
+        # A maintenance restart can deliberately defer new upstream requests.
+        # Never advance the journal or abandon a verified import waiting for SQL.
+        defer = skip_missed and due < started
         failed = False
         for subject in subjects:
             try:
                 if subject == "cs":
                     update(config, sync_only=True)
-                    if due >= active_since:
+                    if due >= active_since and not defer:
                         update(config, cycle=due.date().isoformat())
                 elif due >= active_since:
-                    jobs.job(config, subject, "run", cycle=due.date(), interval=interval)
+                    jobs.job(config, subject, "run", cycle=due.date(), interval=interval,
+                             pending_only=defer)
             except Exception:
                 LOG.exception("%s scheduled update failed", subject)
                 failed = True
@@ -165,6 +169,8 @@ def main():
     )
     parser.add_argument("subject", nargs="?", choices=jobs.SUBJECTS)
     parser.add_argument("--all", action="store_true", help="Process all subjects sequentially (schedule honors FACULTY_SCHEDULE_SUBJECTS)")
+    parser.add_argument("--skip-missed", action="store_true",
+                        help="On schedule restart, retry pending imports but wait for the next window to crawl")
     parser.add_argument("--provider", help="Ranking provider for rankings-run")
     parser.add_argument("--discipline", choices=jobs.SUBJECTS, help="Discipline for rankings-run")
     parser.add_argument("--year", type=int, help="Edition year for rankings-run")
@@ -172,6 +178,8 @@ def main():
     parser.add_argument("--publish", action="store_true", help="Immediately publish after staging in rankings-run")
     parser.add_argument("--release", help="Staged release_id for rankings-publish")
     args = parser.parse_args()
+    if args.skip_missed and args.command != "schedule":
+        parser.error("--skip-missed is only for schedule")
 
     class _JsonLogFormatter(logging.Formatter):
         def format(self, record: logging.LogRecord) -> str:
@@ -215,7 +223,7 @@ def main():
         parser.error("Specify resume microelectronics for an interrupted manual collection")
     subjects = jobs.SUBJECTS if args.all or not args.subject else (args.subject,)
     if args.command == "schedule":
-        schedule(config, subjects if args.subject else scheduled(os.environ))
+        schedule(config, subjects if args.subject else scheduled(os.environ), skip_missed=args.skip_missed)
     elif not args.all and not args.subject and args.command in ("run", "sync"):
         # Existing scripts use the incremental CS journal and latest release.
         syncing = args.command == "sync"

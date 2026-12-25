@@ -45,6 +45,26 @@ class DatabaseUpdate(TestCase):
                 call(config, sync_only=True), call(config, sync_only=True), call(config, cycle="2026-12-11"),
             ])
 
+    def test_maintenance_restart_skips_only_the_missed_window(self):
+        zone = ZoneInfo("Asia/Shanghai")
+        before = datetime(2026, 12, 11, 23, 58, 59, tzinfo=zone)
+        boundary = datetime(2026, 12, 11, 23, 59, tzinfo=zone)
+        with TemporaryDirectory() as directory, patch("data_update.update_database.datetime", wraps=datetime) as clock:
+            config = {"history_dir": Path(directory), "schedule": {"time": "23:59"}, "timezone": zone.key}
+            journal = Path(directory) / "database-update.json"
+            journal.write_text('{"schedule_active_since":"2026-12-01T12:00:00+08:00"}')
+            clock.now.side_effect = [before, before, before, boundary, boundary]
+            with patch("data_update.update_database.update") as dispatch, \
+                    patch("data_update.update_database.jobs.job") as job, \
+                    patch("data_update.update_database.time.sleep", side_effect=[None, StopIteration]), \
+                    self.assertRaises(StopIteration):
+                schedule(config, ("cs", "bio"), skip_missed=True)
+            self.assertEqual([item.kwargs["pending_only"] for item in job.call_args_list], [True, False])
+            self.assertEqual(dispatch.call_args_list, [
+                call(config, sync_only=True), call(config, sync_only=True), call(config, cycle="2026-12-11"),
+            ])
+            self.assertEqual(read_state(journal), {"schedule_active_since": "2026-12-01T12:00:00+08:00"})
+
     def test_mysql_failure_retries_the_verified_release_without_crawling_again(self):
         with TemporaryDirectory() as directory:
             history = Path(directory).resolve()

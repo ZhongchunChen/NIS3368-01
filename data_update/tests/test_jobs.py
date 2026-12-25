@@ -114,6 +114,20 @@ class Jobs(unittest.TestCase):
             self.assertEqual(collect.call_count, 3)
             self.assertEqual(publish.call_count, 4)
 
+    def test_maintenance_restart_retries_pending_only(self):
+        day = date(2026, 12, 23)
+        with patch.object(jobs, "collect") as collect, patch.object(jobs, "validate", return_value=(1, {})), \
+                patch.object(jobs, "publish", side_effect=[OSError(), None]) as publish:
+            jobs.job(self.config, "bio", "run", cycle=day, pending_only=True)
+            self.assertFalse((self.root / "jobs/bio/schedule.json").exists())
+            with self.assertRaises(OSError), self.assertLogs(jobs.LOG, "ERROR"):
+                jobs.job(self.config, "math", "run", cycle=day)
+            jobs.job(self.config, "math", "run", cycle=day, pending_only=True)
+            jobs.job(self.config, "math", "run", cycle=day + timedelta(days=8), pending_only=True)
+            self.assertEqual(jobs.read(self.root / "jobs/math/schedule.json")["phase"], "imported")
+            self.assertEqual(collect.call_count, 1)
+            self.assertEqual(publish.call_count, 2)
+
     def test_failed_collection_and_invalid_data_cannot_import(self):
         with patch.object(jobs, "collect") as collect, patch.object(jobs, "publish") as publish:
             with self.assertRaises(ValueError):

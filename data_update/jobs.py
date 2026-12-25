@@ -200,7 +200,7 @@ def workspace(config, subject):
     return parent / "jobs" / subject
 
 
-def job(config, subject, action, *, cycle=None, interval=1):
+def job(config, subject, action, *, cycle=None, interval=1, pending_only=False):
     """Separate scheduled batches from manual ones. A failed attempt never selects an older batch."""
     base = workspace(config, subject)
     journal = base / ("schedule.json" if cycle else "manual.json")
@@ -209,6 +209,8 @@ def job(config, subject, action, *, cycle=None, interval=1):
         if cycle:
             if state.get("phase") in ("collected", "pending"):
                 action = "sync"
+            elif pending_only:
+                return
             elif state.get("cycle"):
                 elapsed = (cycle - datetime.fromisoformat(state["cycle"]).date()).days
                 if elapsed < (interval if state["phase"] == "imported" else 1):
