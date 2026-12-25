@@ -1,13 +1,54 @@
 name: Backend integration
 on:
   pull_request:
-    branches: [dev-backend]
+    branches: [main, dev-backend]
   push:
-    branches: [dev-backend]
+    branches: [main, dev-backend]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Repository hygiene, Compose contracts, subject manifest, doctor and evaluation tests
+        run: |
+          python3 scripts/check_repo_hygiene.py
+          docker compose config -q
+          python3 scripts/check_compose.py
+          python3 -B -m unittest scripts.test_subjects scripts.test_doctor backend.evaluation.test_blind backend.evaluation.test_calibrate
+      - name: Validate public and admin Nginx gateway configurations
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/certs" "$RUNNER_TEMP/nginx"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj "/CN=ops.localhost" \
+            -keyout "$RUNNER_TEMP/certs/privkey.pem" \
+            -out "$RUNNER_TEMP/certs/fullchain.pem" 2>/dev/null
+          sed 's/\${APP_EDGE_HOSTS}/localhost 127.0.0.1/g' nginx/nginx.conf > "$RUNNER_TEMP/nginx/nginx.conf"
+          sed 's/\${ADMIN_HOST}/ops.localhost/g' nginx/admin.conf > "$RUNNER_TEMP/nginx/admin.conf"
+          docker run --rm --add-host backend:127.0.0.1 \
+            -v "$RUNNER_TEMP/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            -v "$PWD/frontend/public:/usr/share/nginx/html:ro" \
+            nginx:alpine nginx -t
+          docker run --rm --add-host admin:127.0.0.1 \
+            -v "$RUNNER_TEMP/nginx/admin.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -v "$RUNNER_TEMP/certs:/certs:ro" \
+            -v "$PWD/admin/public:/usr/share/nginx/html:ro" \
+            nginx:alpine nginx -t
+
   integration:
+    needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
@@ -43,7 +84,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: |
+      - name: Initialize disposable MySQL schemas, least-privilege roles and Redis instances
+        run: |
           sudo apt-get update -q
           sudo apt-get install -y redis-server mysql-client
           redis-server --port 0 --unixsocket "$JL_TEST_REDIS_SOCKET" --daemonize yes --save ""
@@ -53,31 +95,41 @@ jobs:
           mysql -h127.0.0.1 -P3307 -uroot < database/roles.sql
           for subject in math micro bio; do
             mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${subject}_schema.sql"
+            mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${subject}_roles.sql"
             mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${subject}_admin.sql"
           done
           for component in rankings_schema rankings_roles governance governance_roles; do
             mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${component}.sql"
           done
           mysql -h127.0.0.1 -P3307 -uroot jiaoliu <<'SQL'
-          CREATE USER 'app_test' IDENTIFIED BY 'disposable-ci', 'mail_test' IDENTIFIED BY 'disposable-ci', 'admin_test' IDENTIFIED BY 'disposable-ci';
+          CREATE USER 'app_test' IDENTIFIED BY 'disposable-ci',
+                      'ai_test' IDENTIFIED BY 'disposable-ci',
+                      'mail_test' IDENTIFIED BY 'disposable-ci',
+                      'admin_test' IDENTIFIED BY 'disposable-ci';
           GRANT jl_api TO app_test;
+          GRANT jl_ai TO ai_test;
           GRANT jl_mail TO mail_test;
           GRANT jl_admin TO admin_test;
-          SET DEFAULT ROLE ALL TO app_test,mail_test,admin_test;
+          SET DEFAULT ROLE ALL TO app_test,ai_test,mail_test,admin_test;
           INSERT INTO campus_domains VALUES ('campus.test','Test Campus');
           SQL
-          redis-server --bind 127.0.0.1 --port 16382 --daemonize yes --save "" --user jl_revoke on '>disposable-ci' '%W~jiaoliu:auth:invalidate:*' +set +ping
-          redis-server --bind 127.0.0.1 --port 16383 --daemonize yes --save ""
-          docker compose config -q
-          python3 scripts/check_compose.py
-      - working-directory: backend
+          # Verify restricted jl_ai can read public revision overlay columns but not private actor/reason columns.
+          MYSQL_PWD=disposable-ci mysql -h127.0.0.1 -P3307 -uai_test jiaoliu -e "SELECT appointment_id,field_name,revision,school_key,base_value,manual_value,decision FROM advisor_revisions LIMIT 0;"
+          if MYSQL_PWD=disposable-ci mysql -h127.0.0.1 -P3307 -uai_test jiaoliu -e "SELECT reason FROM advisor_revisions LIMIT 0;" 2>/dev/null; then
+            echo "jl_ai must not read private revision annotations" >&2
+            exit 1
+          fi
+          redis-server --bind 127.0.0.1 --port 16382 --daemonize yes --save "" --maxmemory-policy noeviction --user jl_revoke on '>disposable-ci' '%W~jiaoliu:auth:invalidate:*' +set +ping
+          redis-server --bind 127.0.0.1 --port 16383 --daemonize yes --save "" --maxmemory-policy noeviction
+      - name: Go format, vet, race tests, MySQL integration and multi-binary build
+        working-directory: backend
         run: |
           test -z "$(gofmt -l cmd internal pkg)"
           go mod verify
           go vet ./...
           go test -race ./...
           go test -tags=integration ./internal/repository -run MySQLIntegration
-          go build ./...
+          go build ./cmd/server ./cmd/admin ./cmd/mail-worker
       - name: Account and operations integration with restricted service logins
         working-directory: backend
         env:
@@ -91,37 +143,46 @@ jobs:
           TEST_MAILPIT: "127.0.0.1:1025"
           TEST_MAILPIT_HTTP: "http://127.0.0.1:8025"
         run: go test -race -p 1 -count=1 ./internal/mailer ./internal/ops ./internal/service
-      - run: |
+      - name: Python AI, Database, Frontend, Admin browser and Data Update suites
+        run: |
           python -m pip install -r ai/requirements.lock
           python -m pip check
           (cd ai && python -m pytest -q tests)
-          python -m unittest database.test_bio database.test_micro database.test_snapshot_merge database.test_releases backend.evaluation.test_blind
+          python -m unittest database.test_bio database.test_micro database.test_rankings database.test_snapshot_merge database.test_releases backend.evaluation.test_blind backend.evaluation.test_calibrate
           node frontend/test.cjs
           node frontend/smoke.cjs
           npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund playwright-core@1.66.0
-          NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_BIN="$(command -v google-chrome)" node --test frontend/preferences.test.cjs
+          NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_BIN="$(command -v google-chrome)" node --test frontend/preferences.test.cjs admin/maintenance.test.cjs
           python -m unittest discover -s frontend -p 'test_*.py'
           python -m venv "$RUNNER_TEMP/crawl"
           "$RUNNER_TEMP/crawl/bin/pip" install -r data_update/requirements.lock
           "$RUNNER_TEMP/crawl/bin/pip" check
           PYTHONPATH=data_update "$RUNNER_TEMP/crawl/bin/python" -m unittest discover -s data_update/tests
           "$RUNNER_TEMP/crawl/bin/python" -m unittest database.test_math_release
+
   scan:
+    needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Scan tracked files and built service images
+      - name: Scan tracked files and all production service images
         run: |
           set -eu
           scanner=aquasec/trivy:0.65.0
           docker run --rm -v "$PWD:/src:ro" "$scanner" fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 /src
-          for service in backend ai data_update; do
-            context="$service"
-            if [ "$service" = data_update ]; then context=.; fi
-            docker build -f "$service/Dockerfile" -t "jl-ci-$service" "$context"
-            docker save -o "$RUNNER_TEMP/service.tar" "jl-ci-$service"
+          build_and_scan() {
+            tag="$1"; file="$2"; ctx="$3"; shift 3
+            docker build -f "$file" -t "$tag" "$@" "$ctx"
+            docker save -o "$RUNNER_TEMP/service.tar" "$tag"
             docker run --rm -v "$RUNNER_TEMP/service.tar:/service.tar:ro" "$scanner" image --input /service.tar --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
-          done
+            rm -f "$RUNNER_TEMP/service.tar"
+          }
+          build_and_scan jl-ci-backend backend/Dockerfile backend
+          build_and_scan jl-ci-admin backend/Dockerfile backend --build-arg COMMAND=admin
+          build_and_scan jl-ci-mail-worker backend/Dockerfile backend --build-arg COMMAND=mail-worker
+          build_and_scan jl-ci-admin-gateway admin/Dockerfile .
+          build_and_scan jl-ci-ai ai/Dockerfile ai
+          build_and_scan jl-ci-data-update data_update/Dockerfile .
