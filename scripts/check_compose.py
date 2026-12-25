@@ -18,6 +18,10 @@ def render(files, expected, *, env_file=".env.example", profile=None, **settings
     )
     model = json.loads(result)
     assert set(model["services"]) == set(expected.split()), files
+    for name, target in (("nginx", "public"), ("gateway", "admin")):
+        if name in model["services"]:
+            build = model["services"][name]["build"]
+            assert build["dockerfile"] == "nginx/Dockerfile" and build["target"] == target, files
     return model
 
 

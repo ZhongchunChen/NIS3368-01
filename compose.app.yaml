@@ -149,7 +149,7 @@ services:
 
   nginx:
     <<: *runtime
-    image: nginx:alpine
+    build: {context: ., dockerfile: nginx/Dockerfile, target: public}
     environment:
       APP_EDGE_HOSTS: ${APP_EDGE_HOSTS:-localhost 127.0.0.1}
       NGINX_ENVSUBST_FILTER: ^APP_EDGE_HOSTS$

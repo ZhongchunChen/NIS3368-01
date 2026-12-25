@@ -30,22 +30,27 @@ jobs:
       - name: Validate public and admin Nginx gateway configurations
         run: |
           set -eu
-          mkdir -p "$RUNNER_TEMP/certs" "$RUNNER_TEMP/nginx"
+          mkdir -p "$RUNNER_TEMP/certs"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
             -subj "/CN=ops.localhost" \
             -keyout "$RUNNER_TEMP/certs/privkey.pem" \
             -out "$RUNNER_TEMP/certs/fullchain.pem" 2>/dev/null
-          sed 's/\${APP_EDGE_HOSTS}/localhost 127.0.0.1/g' nginx/nginx.conf > "$RUNNER_TEMP/nginx/nginx.conf"
-          sed 's/\${ADMIN_HOST}/ops.localhost/g' nginx/admin.conf > "$RUNNER_TEMP/nginx/admin.conf"
+          docker build --target public -t jl-ci-public -f nginx/Dockerfile .
+          docker build --target admin -t jl-ci-admin-gateway -f nginx/Dockerfile .
+          docker run --rm --entrypoint sh jl-ci-public -ec '
+            for f in admin.js maintenance.js runtime.js admin.css; do test ! -e "/usr/share/nginx/html/$f"; done'
+          docker run --rm --entrypoint sh jl-ci-admin-gateway -ec '
+            for f in index.html admin.js maintenance.js runtime.js admin.css; do test -s "/usr/share/nginx/html/$f"; done'
           docker run --rm --add-host backend:127.0.0.1 \
-            -v "$RUNNER_TEMP/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            -e 'APP_EDGE_HOSTS=localhost 127.0.0.1' -e 'NGINX_ENVSUBST_FILTER=^APP_EDGE_HOSTS$' \
+            -e NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx \
+            -v "$PWD/nginx/nginx.conf:/etc/nginx/templates/nginx.conf.template:ro" \
             -v "$PWD/frontend/public:/usr/share/nginx/html:ro" \
-            nginx:alpine nginx -t
+            jl-ci-public nginx -t
           docker run --rm --add-host admin:127.0.0.1 \
-            -v "$RUNNER_TEMP/nginx/admin.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -e ADMIN_HOST=ops.localhost -e 'NGINX_ENVSUBST_FILTER=^ADMIN_HOST$' \
             -v "$RUNNER_TEMP/certs:/certs:ro" \
-            -v "$PWD/admin/public:/usr/share/nginx/html:ro" \
-            nginx:alpine nginx -t
+            jl-ci-admin-gateway nginx -t
 
   integration:
     needs: preflight
@@ -178,7 +183,8 @@ jobs:
           scanner=aquasec/trivy:0.65.0
           mkdir -p "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/source"
           git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
-          docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" "$scanner" image --download-db-only
+          docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" "$scanner" image --download-db-only \
+            --db-repository public.ecr.aws/aquasecurity/trivy-db:2 --db-repository ghcr.io/aquasecurity/trivy-db:2
           docker run --rm --network none -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
             -v "$RUNNER_TEMP/source:/src:ro" "$scanner" fs --skip-db-update --offline-scan \
             --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 /src
@@ -194,7 +200,8 @@ jobs:
           build_and_scan jl-ci-backend backend/Dockerfile backend
           build_and_scan jl-ci-admin backend/Dockerfile backend --build-arg COMMAND=admin
           build_and_scan jl-ci-mail-worker backend/Dockerfile backend --build-arg COMMAND=mail-worker
-          build_and_scan jl-ci-admin-gateway admin/Dockerfile .
+          build_and_scan jl-ci-public nginx/Dockerfile . --target public
+          build_and_scan jl-ci-admin-gateway nginx/Dockerfile . --target admin
           build_and_scan jl-ci-ai ai/Dockerfile ai
           build_and_scan jl-ci-data-update data_update/Dockerfile .
 

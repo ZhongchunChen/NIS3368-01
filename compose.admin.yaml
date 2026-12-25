@@ -1,7 +1,7 @@
 name: jiaoliu-admin
 services:
   gateway:
-    build: {context: ., dockerfile: admin/Dockerfile}
+    build: {context: ., dockerfile: nginx/Dockerfile, target: admin}
     environment:
       ADMIN_HOST: ${ADMIN_HOST:-ops.localhost}
       NGINX_ENVSUBST_FILTER: ^ADMIN_HOST$

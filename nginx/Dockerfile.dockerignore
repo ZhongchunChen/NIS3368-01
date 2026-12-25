@@ -1,0 +1,5 @@
+**
+!nginx/admin.conf
+!admin/public/*.html
+!admin/public/*.css
+!admin/public/*.js

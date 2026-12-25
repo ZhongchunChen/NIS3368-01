@@ -25,7 +25,7 @@ REQUIRED = ALLOWED_EXAMPLES | {
     "data_update/Dockerfile", "data_update/Dockerfile.dockerignore", "data_update/refresh-faculty",
     "data_update/requirements.lock", "data_update/requirements.txt", "data_update/settings.json",
     "data_update/update_database.py",
-    "admin/Dockerfile", "admin/Dockerfile.dockerignore", "database/schema.sql", "database/roles.sql",
+    "nginx/Dockerfile", "nginx/Dockerfile.dockerignore", "database/schema.sql", "database/roles.sql",
     "database/governance.sql", "database/governance_roles.sql",
     "scripts/doctor.py", "scripts/check_compose.py", "scripts/check_admin_db.py",
 }
