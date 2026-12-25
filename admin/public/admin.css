@@ -45,3 +45,11 @@ summary {cursor:pointer;color:var(--accent);font-weight:600}
 [role=alert]:not(:empty) {color:#9f2730}
 dialog textarea:disabled {color:#53676c;background:#edf1f3}
 .panel.alert {background:#fff6eb;border-color:#d9ad72;color:#753c0c}
+.badge {display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.grade-a,.sev-info {background:#e1f4ef;color:#08635c}
+.grade-b {background:#e8f0fe;color:#1a56db}
+.grade-c,.sev-warning {background:#fff4d6;color:#8a5200}
+.grade-d,.sev-critical {background:#fde8e8;color:#9f2730}
+.metrics-line {font-size:13px;margin:8px 0 0;color:#354c54}
+.stack label.inline-check {display:flex;align-items:center;gap:8px;font-size:14px}
+.stack label.inline-check input {width:auto;margin:0;display:inline-block}

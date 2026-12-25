@@ -6,15 +6,15 @@ const titles = {overview:"概览",runtime:"运行看板", users:"用户", ticket
   "mail-jobs":"邮件投递", suppressions:"抑制名单", audit:"审计", accounts:"管理员"};
 const pages = {support:["overview","users","tickets","review"], accounts:["overview","users"],
   ops:["overview","runtime","mail-jobs","suppressions","maintenance"], data:["overview","maintenance"], audit:["audit"], owner:Object.keys(titles)};
-const labels = {service:"服务",requests:"请求数",client_errors:"4xx",server_errors:"5xx",mean_ms:"平均延迟 / ms",p95:"P95",
-  hour_start:"小时",day_key:"日期",semantic:"语义匹配",keywords:"关键词降级",fallback_percent:"降级率 (%)",age_seconds:"距今 (秒)",
-  phase:"阶段",scheduled:"方式",batch:"批次",appointment_id:"任职 ID",missing:"缺失字段",field_name:"字段",revision:"版本",decision:"决定",evidence_url:"依据链接",
+const labels = {service:"服务",requests:"请求数",client_errors:"4xx",server_errors:"5xx",error_percent:"5xx 错误率 (%)",availability_percent:"可用性 (%)",mean_ms:"平均延迟 / ms",p95:"P95",
+  hour_start:"小时",day_key:"日期",semantic:"语义匹配",keywords:"关键词降级",structured:"结构化评分",fallback_percent:"语义降级率 (%)",age_seconds:"距今 (秒)",
+  phase:"阶段",scheduled:"方式",batch:"批次",appointment_id:"任职 ID",missing:"缺失字段",corrected:"已修订字段",field_name:"字段",revision:"版本",revisions:"已修订次数",decision:"决定",evidence_url:"依据链接",
   base_value:"采集基线",manual_value:"人工值",source_version:"来源版本",ticket_id:"关联反馈",id:"编号",name:"账号",role:"角色",enabled:"启用",public_id:"用户 ID",email:"邮箱",status:"状态",
   email_verified_at:"邮箱验证时间",is_edu_verified:"校园认证",ai_quota_tier:"配额等级",created_at:"创建时间",updated_at:"更新时间",
   category:"分类",subject:"主题",assignee:"负责人",advisor_appointment_id:"导师任职",correction:"待修订",body:"正文",
   template_type:"模板",masked:"收件地址",attempts:"尝试次数",failure:"投递结果",expires_at:"过期时间",next_attempt_at:"计划时间",
   reason:"原因",actor:"操作者",target:"对象",action:"动作",request_id:"请求 ID",result:"结果",before_state:"操作前",after_state:"操作后",
-  school:"学校",domains:"授权域名数",total:"总计",delay_seconds:"最久等待（秒）",metric:"指标",amount:"值",day:"日期",
+  domain:"校园域名",school:"学校",domains:"授权域名数",total:"总计",delay_seconds:"最久等待（秒）",metric:"指标",amount:"值",day:"日期",
   release_id:"版本摘要",provider:"榜单",discipline_id:"学科",edition_year:"年份",subject_label:"口径",origin:"来源",
   row_count:"院校数",diff_summary:"变更摘要",observed_at:"采集时间",published_at:"发布时间",published_by:"发布人",
   mode:"方式",requested_by:"申请人",request_reason:"申请原因",error_message:"错误",approved_by:"审核人"};
@@ -82,6 +82,7 @@ function controls(row) {
     case "advisors": return row.appointment_id?`<button data-inspect="${esc(row.appointment_id)}">核对与修订</button>`:"";
     case "corrections": return row.advisor_appointment_id?`<button data-inspect="${esc(row.advisor_appointment_id)}" data-ticket="${esc(row.id)}">核对与修订</button>`:"";
     case "rankings": return row.status==="staged" && row.release_id ? buttons(["publish","reject"],row.release_id) : "";
+    case "campus": return row.domain?`<button data-campus-edit="${esc(row.domain)}" data-campus-school="${esc(row.school||"")}">修改学校</button><button data-campus-delete="${esc(row.domain)}">移除</button>`:"";
     case "accounts": return row.name!==session.Name && Number(row.enabled) ? buttons(["role","disable"],row.name) : "";
     default: return "";
   }
@@ -94,7 +95,7 @@ function cell(k,value) {
 }
 function table(rows) {
   if(!rows.length) return "<p>暂无记录</p>";
-  const keys=Object.keys(rows[0]).filter(k=>k!=="email_hash");
+  const keys=Object.keys(rows[0]).filter(k=>!["email_hash","school_key"].includes(k));
   const edit=rows.some(controls);
   return `<div class="scroll"><table><thead><tr>${keys.map(k=>`<th>${esc(k==="name"&&page==="advisors"?"姓名":labels[k]||k)}</th>`).join("")}${edit?"<th>操作</th>":""}</tr></thead>
     <tbody>${rows.map(row=>`<tr>${keys.map(k=>`<td>${cell(k,row[k])}</td>`).join("")}${edit?`<td>${controls(row)}</td>`:""}</tr>`).join("")}</tbody></table></div>`;
@@ -119,7 +120,7 @@ function overview(data) {
     <details><summary>今日观测记录</summary>${table(data.metrics)}</details>`;
 }
 function search() {
-  if(page==="advisors")return maintenance.search();
+  if(["advisors","corrections","campus"].includes(page))return maintenance.search(page);
   const fields={users:["query"],audit:["actor","target","result","request_id","from","to"],tickets:["category","status"]}[page];
   if(!fields) return "";
   const names={query:"完整邮箱或用户 ID",from:"开始日期",to:"结束日期",...labels};
@@ -136,6 +137,8 @@ async function load() {
     main.insertAdjacentHTML("beforeend",runtimePanel(data));
   } else if(page==="advisors"||page==="quality") {
     main.insertAdjacentHTML("beforeend",page==="advisors"?maintenance.listing(data):maintenance.quality(data));
+  } else if(page==="campus") {
+    main.insertAdjacentHTML("beforeend",maintenance.campus(data));
   } else if(page==="rankings") {
     main.insertAdjacentHTML("beforeend",`<div class="tools">${buttons(["trigger-ranking"],"rankings")}</div>
       <h2>排名版本（已发布 / 待审）</h2>${table(data.releases||[])}
@@ -217,6 +220,18 @@ document.addEventListener("click",async event=>{
     if(d.page) await selectPage(d.page);
     if(d.inspect) await maintenance.inspect(d.inspect,d.ticket);
     if(d.filter) {page="advisors";offset=0;filters={state:d.filter};await load();}
+    if("drill" in d) {
+      page="advisors";offset=0;
+      filters={
+        ...(d.drillDiscipline?{discipline:d.drillDiscipline}:{}),
+        ...(d.drillSchool?{school:d.drillSchool}:{}),
+        ...(d.drillState?{state:d.drillState}:{}),
+        ...(d.drillMissing?{missing:d.drillMissing}:{})
+      };
+      await load();
+    }
+    if("campusEdit" in d) maintenance.campusForm(d.campusEdit,d.campusSchool||"");
+    if(d.campusDelete) maintenance.campusDelete(d.campusDelete);
     if(d.step) {offset+=Number(d.step);await load();}
     if(d.action) await actionForm(d.action,d.target);
   } catch(error) {report(error);}

@@ -15,6 +15,7 @@ import (
 type change struct {
 	Field, Source, SourceVersion, Evidence, Ticket string
 	Revision                                       uint32
+	ResolveTicket                                  bool
 	Target, Action, Reason, Body, Code, Value      string
 	Provider, Discipline, Mode                     string
 	Year                                           int
@@ -74,6 +75,8 @@ func (s *Server) apply(tx *gorm.DB, v session, path string, in change, out map[s
 		}
 	case "rankings":
 		return s.rankingChange(tx, v, in, out)
+	case "campus":
+		return s.campusChange(tx, in)
 	}
 	return "", "", denied
 }

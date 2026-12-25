@@ -51,7 +51,9 @@ func (c *Catalog) loadRevisions(tx *gorm.DB) error {
 	return nil
 }
 
-func EditableFields() []string { return []string{"name", "title", "officialProfile", "directions"} }
+func EditableFields() []string {
+	return []string{"name", "title", "officialProfile", "portraitUrl", "directions"}
+}
 
 func (e *Entry) SourceValue(field string) string {
 	if e == nil {
@@ -65,6 +67,10 @@ func (e *Entry) SourceValue(field string) string {
 	case "officialProfile":
 		if e.Advisor.OfficialProfile != nil {
 			return *e.Advisor.OfficialProfile
+		}
+	case "portraitUrl":
+		if e.Advisor.PortraitURL != nil {
+			return *e.Advisor.PortraitURL
 		}
 	case "directions":
 		if e.Advisor.Directions != model.FallbackDirections {
@@ -83,7 +89,7 @@ func ValidEdit(field, value string) bool {
 		return value != "" && utf8.RuneCountInString(value) <= 160
 	case "directions":
 		return value != "" && value != model.FallbackDirections && utf8.RuneCountInString(value) <= 400
-	case "officialProfile":
+	case "officialProfile", "portraitUrl":
 		return value == "" || model.SanitizeHTTPSURL(&value) != nil
 	}
 	return false
@@ -123,6 +129,8 @@ func (c *Catalog) ApplyRevisions(revisions []Revision) {
 		case "officialProfile":
 			e.Advisor.OfficialProfile = model.SanitizeHTTPSURL(&r.ManualValue)
 			e.Advisor.HasProfile = e.Advisor.OfficialProfile != nil
+		case "portraitUrl":
+			e.Advisor.PortraitURL = model.SanitizeHTTPSURL(&r.ManualValue)
 		case "directions":
 			e.Advisor.Directions = r.ManualValue
 			e.Research = r.ManualValue

@@ -2,7 +2,7 @@
 -- snapshot never updates this ledger or needs a foreign key into its history.
 CREATE TABLE IF NOT EXISTS advisor_revisions (
   appointment_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-  field_name ENUM('name','title','officialProfile','directions') NOT NULL,
+  field_name ENUM('name','title','officialProfile','portraitUrl','directions') NOT NULL,
   revision INT UNSIGNED NOT NULL,
   school_key VARCHAR(255) NOT NULL,
   source_version VARCHAR(80) NOT NULL,
@@ -18,6 +18,22 @@ CREATE TABLE IF NOT EXISTS advisor_revisions (
   INDEX (created_at),
   CHECK (revision > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Rolling upgrade for databases created before portraitUrl governance was added.
+SET @gov_ddl = IF(
+  EXISTS(
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'advisor_revisions'
+      AND column_name = 'field_name'
+      AND column_type NOT LIKE '%portraitUrl%'
+  ),
+  'ALTER TABLE advisor_revisions MODIFY COLUMN field_name ENUM(''name'',''title'',''officialProfile'',''portraitUrl'',''directions'') NOT NULL',
+  'SELECT 1'
+);
+PREPARE gov_migration FROM @gov_ddl;
+EXECUTE gov_migration;
+DEALLOCATE PREPARE gov_migration;
 
 -- Five-minute UTC buckets. Only aggregate counts cross process boundaries.
 CREATE TABLE IF NOT EXISTS ops_http_windows (

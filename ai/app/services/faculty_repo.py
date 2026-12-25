@@ -2,13 +2,82 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
+import logging
 import os
 from typing import Protocol
+import unicodedata
 
 from app.config import Settings
+
+logger = logging.getLogger("jiaoliu.ai")
+_FALLBACK_DIRECTIONS = "未收录研究方向"
+
+
+def _valid_manual_edit(field_name: str, value: str) -> bool:
+    if not isinstance(value, str) or value.strip() != value:
+        return False
+    if any(unicodedata.category(ch).startswith("C") for ch in value):
+        return False
+    if field_name in {"name", "title"}:
+        return 0 < len(value) <= 160
+    if field_name == "directions":
+        return 0 < len(value) <= 400 and value != _FALLBACK_DIRECTIONS
+    return False
+
+
+def apply_revisions_to_documents(
+    subject: str,
+    docs: list[FacultyDocument],
+    revisions: list[dict],
+    *,
+    preserved_tail_by_id: dict[str, tuple[str, ...]] | None = None,
+) -> list[FacultyDocument]:
+    """Overlay active/conflict manual revisions onto embedding documents, matching Go ApplyRevisions."""
+    if not docs or not revisions:
+        return docs
+    prefix = f"{subject}__"
+    by_fid: dict[str, list[dict]] = {}
+    for rev in revisions:
+        appt = str(rev.get("appointment_id") or "")
+        if not appt.startswith(prefix):
+            continue
+        fid = appt[len(prefix):]
+        if fid:
+            by_fid.setdefault(fid, []).append(rev)
+    if not by_fid:
+        return docs
+
+    updated: list[FacultyDocument] = []
+    for doc in docs:
+        edits = by_fid.get(doc.faculty_id)
+        if not edits:
+            updated.append(doc)
+            continue
+        current = doc
+        for rev in edits:
+            if int(rev.get("revision") or 0) <= 0 or rev.get("decision") == "release":
+                continue
+            if rev.get("school_key") != current.school_key:
+                continue  # orphan (appointment changed school): stop applying overlay
+            field_name = str(rev.get("field_name") or "")
+            manual_value = str(rev.get("manual_value") or "")
+            if not _valid_manual_edit(field_name, manual_value):
+                continue
+            if field_name == "name":
+                current = replace(current, name=manual_value)
+            elif field_name == "title":
+                current = replace(current, title=manual_value)
+            elif field_name == "directions":
+                if subject == "cs":
+                    current = replace(current, topics=(manual_value,), statements=())
+                else:
+                    tail = (preserved_tail_by_id or {}).get(current.faculty_id, ())
+                    current = replace(current, topics=(manual_value, *tail))
+        updated.append(current)
+    return updated
 
 
 @dataclass(frozen=True)
@@ -114,6 +183,28 @@ class MySQLFacultyRepository:
         finally:
             conn.close()
 
+    @staticmethod
+    def _load_revisions(cur, subject: str) -> list[dict]:
+        try:
+            cur.execute(
+                "SELECT r.appointment_id, r.field_name, r.revision, r.school_key, "
+                "r.base_value, r.manual_value, r.decision "
+                "FROM advisor_revisions r "
+                "JOIN (SELECT appointment_id, field_name, MAX(revision) AS revision "
+                "      FROM advisor_revisions WHERE appointment_id LIKE %s "
+                "      GROUP BY appointment_id, field_name) latest "
+                "USING(appointment_id, field_name, revision) "
+                "ORDER BY r.appointment_id, r.field_name",
+                (f"{subject}__%",),
+            )
+            return list(cur.fetchall())
+        except Exception as exc:
+            # Rolling upgrade from pre-governance schema (MySQL 1146: table doesn't exist).
+            if getattr(exc, "args", None) and exc.args[0] == 1146:
+                logger.warning("advisor_revisions table missing; skipping governance overlay")
+                return []
+            raise
+
     def bio_documents(self):
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute("SELECT snapshot_id, observed_on FROM bio_snapshots "
@@ -138,13 +229,18 @@ class MySQLFacultyRepository:
                 group = titles.setdefault(work["faculty_id"], [])
                 if len(group) < 5:
                     group.append(work["title"])
-        return sid, [
+            revisions = self._load_revisions(cur, "bio")
+        tails = {
+            row["faculty_id"]: (*facets.get(row["faculty_id"], []), *titles.get(row["faculty_id"], []))
+            for row in people
+        }
+        docs = [
             FacultyDocument(str(batch["observed_on"]), row["faculty_id"], row["school_key"],
                             "", "", "", "bio",
-                            topics=(row["research"], *facets.get(row["faculty_id"], []),
-                                    *titles.get(row["faculty_id"], [])))
+                            topics=(row["research"], *tails[row["faculty_id"]]))
             for row in people
         ]
+        return sid, apply_revisions_to_documents("bio", docs, revisions, preserved_tail_by_id=tails)
 
     def micro_documents(self):
         with self._connect() as conn, conn.cursor() as cur:
@@ -165,12 +261,15 @@ class MySQLFacultyRepository:
                 group = titles.setdefault(work["faculty_id"], [])
                 if len(group) < 5:
                     group.append(work["title"])
-        return sid, [
+            revisions = self._load_revisions(cur, "microelectronics")
+        tails = {row["faculty_id"]: tuple(titles.get(row["faculty_id"], [])) for row in people}
+        docs = [
             FacultyDocument(str(batch["observed_on"]), row["faculty_id"], row["school_key"],
                             "", "", "", "microelectronics",
-                            topics=(row["research"], *titles.get(row["faculty_id"], [])))
+                            topics=(row["research"], *tails[row["faculty_id"]]))
             for row in people
         ]
+        return sid, apply_revisions_to_documents("microelectronics", docs, revisions, preserved_tail_by_id=tails)
 
     def math_documents(self):
         with self._connect() as conn, conn.cursor() as cur:
@@ -191,15 +290,18 @@ class MySQLFacultyRepository:
             for work in cur.fetchall():
                 for owner in json.loads(work["pilot_matches"]).items():
                     papers.setdefault(owner, []).append(work["title"])
+            revisions = self._load_revisions(cur, "math")
         docs = []
+        tails: dict[str, tuple[str, ...]] = {}
         for a in appointments:
             key = compute_content_hash(json.dumps([a["program_key"], a["person_key"]]))
             labels = [i["label"] for i in json.loads(a["research_interests"])]
-            if a["roster_role"] == "core":
-                labels.extend(papers.get((a["school_key"], a["person_key"]), [])[:5])
+            core_papers = tuple(papers.get((a["school_key"], a["person_key"]), [])[:5]) if a["roster_role"] == "core" else ()
+            tails[key] = core_papers
+            labels.extend(core_papers)
             docs.append(FacultyDocument(str(row["observed_on"]), key, a["school_key"], "", "", "",
                                         a["roster_role"], topics=tuple(labels)))
-        return sid, docs
+        return sid, apply_revisions_to_documents("math", docs, revisions, preserved_tail_by_id=tails)
 
     def load_snapshot_documents(self, snapshot_date: str) -> list[FacultyDocument]:
         conn = self._connect()
@@ -236,8 +338,10 @@ class MySQLFacultyRepository:
                     (snapshot_date,),
                 )
                 pub_rows = cur.fetchall()
+                revisions = self._load_revisions(cur, "cs")
 
-            return _assemble_documents(snapshot_date, faculty_rows, evidence_rows, pub_rows)
+            docs = _assemble_documents(snapshot_date, faculty_rows, evidence_rows, pub_rows)
+            return apply_revisions_to_documents("cs", docs, revisions)
         finally:
             conn.close()
 
@@ -281,8 +385,9 @@ class MySQLFacultyRepository:
                     params,
                 )
                 pub_rows = cur.fetchall()
+                revisions = self._load_revisions(cur, "cs")
 
-            docs = _assemble_documents(snapshot_date, faculty_rows, evidence_rows, pub_rows)
+            docs = apply_revisions_to_documents("cs", _assemble_documents(snapshot_date, faculty_rows, evidence_rows, pub_rows), revisions)
             return {doc.faculty_id: doc for doc in docs}
         finally:
             conn.close()

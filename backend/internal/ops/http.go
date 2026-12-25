@@ -152,7 +152,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400)
 		return
 	}
-	high := path == "status" || path == "suppressions" || path == "accounts" || path == "rankings" || path == "advisors"
+	high := path == "status" || path == "suppressions" || path == "accounts" || path == "rankings" || path == "advisors" || path == "campus"
 	if high && (strings.TrimSpace(in.Reason) == "" || !s.limit(r.Context(), "factor:"+v.Name, 10)) {
 		fail(w, 403)
 		return

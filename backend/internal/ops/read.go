@@ -58,8 +58,17 @@ func (s *Server) read(db *gorm.DB, v session, path string, r *http.Request) (any
 		return rows(db, "SELECT id,template_type,masked,status,failure,attempts,next_attempt_at,expires_at FROM mail_outbox ORDER BY id DESC LIMIT 50 OFFSET ?", offset)
 	case "suppressions":
 		return rows(db, "SELECT masked,email_hash,reason,created_at FROM mail_suppressions WHERE released_at IS NULL ORDER BY created_at DESC LIMIT 50 OFFSET ?", offset)
+	case "campus":
+		return s.readCampus(db, r, offset)
 	case "corrections":
-		return rows(db, "SELECT id,advisor_appointment_id,subject,category,status,updated_at FROM feedback_tickets WHERE correction=1 ORDER BY updated_at DESC,id LIMIT 50 OFFSET ?", offset)
+		st := strings.TrimSpace(p.Get("status"))
+		if st != "" && st != "open" && st != "processing" && st != "waiting" && st != "resolved" {
+			return nil, denied
+		}
+		return rows(db, `SELECT f.id,f.advisor_appointment_id,f.subject,f.category,f.status,
+ (SELECT COUNT(*) FROM advisor_revisions r WHERE r.ticket_id=f.id) revisions,f.updated_at
+ FROM feedback_tickets f WHERE f.correction=1 AND (?='' OR f.status=?)
+ ORDER BY f.updated_at DESC,f.id LIMIT 50 OFFSET ?`, st, st, offset)
 	case "rankings":
 		releases, err := rows(db, `SELECT release_id,provider,discipline_id,edition_year,subject_label,status,origin,row_count,
  CAST(diff_summary AS CHAR) diff_summary,observed_at,published_at,published_by
@@ -121,6 +130,14 @@ func lookup(db *gorm.DB, v session, query, id string) (any, error) {
 	})
 	return result, err
 }
+
+var overviewSnapshotsSQL = map[string]string{
+	"cs":               `SELECT snapshot_date day,(SELECT COUNT(*) FROM faculty f WHERE f.snapshot_date=s.snapshot_date AND COALESCE(f.profile->>'$.mock','false')<>'true') total FROM faculty_snapshots s WHERE COALESCE(manifest->>'$.mock','false')<>'true' ORDER BY snapshot_date DESC LIMIT 2`,
+	"math":             `SELECT observed_on day,(SELECT COUNT(*) FROM math_appointments f WHERE f.snapshot_id=s.snapshot_id) total FROM math_snapshots s WHERE method_version='journal-fractional-v1' ORDER BY captured_at DESC,snapshot_id DESC LIMIT 2`,
+	"microelectronics": `SELECT observed_on day,(SELECT COUNT(*) FROM micro_faculty f WHERE f.snapshot_id=s.snapshot_id) total FROM micro_snapshots s ORDER BY observed_on DESC,batch_no DESC LIMIT 2`,
+	"bio":              `SELECT observed_on day,(SELECT COUNT(*) FROM bio_faculty f WHERE f.snapshot_id=s.snapshot_id) total FROM bio_snapshots s ORDER BY observed_on DESC,batch_no DESC LIMIT 2`,
+}
+
 func (s *Server) overview(db *gorm.DB, v session, r *http.Request) (any, error) {
 	tickets, err := rows(db, "SELECT status,COUNT(*) total FROM feedback_tickets GROUP BY status")
 	if err != nil {
@@ -146,12 +163,7 @@ func (s *Server) overview(db *gorm.DB, v session, r *http.Request) (any, error) 
 		out[name] = items
 	}
 	snapshots := data{}
-	for name, sql := range map[string]string{
-		"cs":               `SELECT snapshot_date day,(SELECT COUNT(*) FROM faculty f WHERE f.snapshot_date=s.snapshot_date AND COALESCE(f.profile->>'$.mock','false')<>'true') total FROM faculty_snapshots s WHERE COALESCE(manifest->>'$.mock','false')<>'true' ORDER BY snapshot_date DESC LIMIT 2`,
-		"math":             `SELECT observed_on day,(SELECT COUNT(*) FROM math_appointments f WHERE f.snapshot_id=s.snapshot_id) total FROM math_snapshots s WHERE method_version='journal-fractional-v1' ORDER BY captured_at DESC,snapshot_id DESC LIMIT 2`,
-		"microelectronics": `SELECT observed_on day,(SELECT COUNT(*) FROM micro_faculty f WHERE f.snapshot_id=s.snapshot_id) total FROM micro_snapshots s ORDER BY observed_on DESC,batch_no DESC LIMIT 2`,
-		"bio":              `SELECT observed_on day,(SELECT COUNT(*) FROM bio_faculty f WHERE f.snapshot_id=s.snapshot_id) total FROM bio_snapshots s ORDER BY observed_on DESC,batch_no DESC LIMIT 2`,
-	} {
+	for name, sql := range overviewSnapshotsSQL {
 		items, err := rows(db, sql)
 		if err != nil {
 			snapshots[name] = nil

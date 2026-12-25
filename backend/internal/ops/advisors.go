@@ -38,31 +38,48 @@ type reviewItem struct {
 	ID         string   `json:"appointment_id"`
 	Name       string   `json:"name"`
 	School     string   `json:"school"`
+	SchoolKey  string   `json:"school_key"`
 	Discipline string   `json:"discipline_id"`
 	Status     string   `json:"status"`
 	Missing    []string `json:"missing"`
+	Corrected  []string `json:"corrected"`
 }
 
 func reviewItemFor(id string, e *discipline.Entry, edits map[string]discipline.Revision) reviewItem {
 	subject, _, _ := strings.Cut(id, "__")
-	item := reviewItem{ID: id, Discipline: subject, Status: "source", Missing: []string{}}
+	item := reviewItem{ID: id, Discipline: subject, Status: "source", Missing: []string{}, Corrected: []string{}}
 	if e != nil {
-		item.Name, item.School = e.Advisor.Name, e.Advisor.School
+		item.Name, item.School, item.SchoolKey = e.Advisor.Name, e.Advisor.School, e.School
 		for _, field := range discipline.EditableFields() {
 			if e.SourceValue(field) == "" {
 				item.Missing = append(item.Missing, field)
 			}
 		}
 	}
-	for _, edit := range edits {
-		switch edit.State(e) {
+	for _, field := range discipline.EditableFields() {
+		edit, ok := edits[field]
+		if !ok {
+			continue
+		}
+		if item.SchoolKey == "" && edit.SchoolKey != "" {
+			item.SchoolKey = edit.SchoolKey
+		}
+		if item.School == "" && edit.SchoolKey != "" {
+			item.School = edit.SchoolKey
+		}
+		st := edit.State(e)
+		if st == "active" || st == "conflict" {
+			item.Corrected = append(item.Corrected, field)
+		}
+		switch st {
 		case "orphan":
 			item.Status = "orphan"
-			return item
 		case "conflict":
-			item.Status = "conflict"
+			if item.Status != "orphan" {
+				item.Status = "conflict"
+			}
 		case "active":
-			if item.Status != "conflict" {
+			if item.Status != "orphan" && item.Status != "conflict" {
 				item.Status = "active"
 			}
 		case "aligned":
@@ -116,10 +133,29 @@ func (s *Server) readAdvisors(db *gorm.DB, r *http.Request, offset int) (any, er
 		return data{"item": item, "version": sourceVersion(catalog, item.Discipline), "fields": reviewFields(e, edits[id]), "history": history}, nil
 	}
 	query := strings.ToLower(strings.TrimSpace(p.Get("q")))
-	if len(query) > 255 {
+	schoolFilter := strings.ToLower(strings.TrimSpace(p.Get("school")))
+	missingField := strings.TrimSpace(p.Get("missing"))
+	if len(query) > 255 || len(schoolFilter) > 128 {
+		return nil, denied
+	}
+	if missingField != "" && !slices.Contains(discipline.EditableFields(), missingField) {
 		return nil, denied
 	}
 	subject, state := p.Get("discipline"), p.Get("state")
+	schoolNames := map[string]string{}
+	for i := range catalog.Entries {
+		e := &catalog.Entries[i]
+		if subject == "" || e.Discipline == subject {
+			if e.School != "" && schoolNames[e.School] == "" {
+				label := e.Advisor.School
+				if label == "" {
+					label = e.School
+				}
+				schoolNames[e.School] = label
+			}
+		}
+	}
+
 	items := []reviewItem{}
 	add := func(id string, e *discipline.Entry) {
 		if subject != "" && !strings.HasPrefix(id, subject+"__") {
@@ -129,10 +165,16 @@ func (s *Server) readAdvisors(db *gorm.DB, r *http.Request, offset int) (any, er
 		if e == nil && item.Status == "source" {
 			return
 		}
+		if schoolFilter != "" && strings.ToLower(item.SchoolKey) != schoolFilter && !strings.Contains(strings.ToLower(item.School), schoolFilter) {
+			return
+		}
 		if state != "" && state != item.Status && !(state == "missing" && len(item.Missing) > 0) {
 			return
 		}
-		if query != "" && !strings.Contains(strings.ToLower(id+" "+item.Name+" "+item.School), query) {
+		if missingField != "" && !slices.Contains(item.Missing, missingField) {
+			return
+		}
+		if query != "" && !strings.Contains(strings.ToLower(id+" "+item.Name+" "+item.School+" "+item.SchoolKey), query) {
 			found := false
 			for _, edit := range edits[id] {
 				if edit.FieldName == "name" && edit.Decision != "release" && strings.Contains(strings.ToLower(edit.ManualValue), query) {
@@ -156,7 +198,11 @@ func (s *Server) readAdvisors(db *gorm.DB, r *http.Request, offset int) (any, er
 	slices.SortFunc(items, func(a, b reviewItem) int {
 		return cmp.Or(cmp.Compare(a.School, b.School), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 	})
-	return data{"items": items[min(offset, len(items)):min(offset+50, len(items))], "total": len(items)}, nil
+	return data{
+		"items":   items[min(offset, len(items)):min(offset+50, len(items))],
+		"total":   len(items),
+		"schools": schoolNames,
+	}, nil
 }
 
 // A decision always re-reads the raw source, never the displayed overlay.
@@ -170,7 +216,11 @@ func (s *Server) reviseAdvisor(tx *gorm.DB, v session, in change) (string, strin
 	}
 	c, err := discipline.ReadSource(tx, subject, s.Catalog.AllowFixtures)
 	if err != nil {
-		return "", "", err
+		if errors.Is(err, gorm.ErrRecordNotFound) && in.Action == "release" {
+			c = &discipline.Catalog{Sources: map[string]discipline.Window{}, ByID: map[string]*discipline.Entry{}}
+		} else {
+			return "", "", err
+		}
 	}
 	e := c.ByID[in.Target]
 	var old discipline.Revision
@@ -215,8 +265,19 @@ func (s *Server) reviseAdvisor(tx *gorm.DB, v session, in change) (string, strin
 	if in.Evidence != "" && model.SanitizeHTTPSURL(&in.Evidence) == nil {
 		return "", "", denied
 	}
-	err = changed(tx.Exec(`INSERT INTO advisor_revisions
+	if err := changed(tx.Exec(`INSERT INTO advisor_revisions
   (appointment_id,field_name,revision,school_key,source_version,base_value,manual_value,decision,evidence_url,ticket_id,actor,reason)
-  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, in.Target, in.Field, old.Revision+1, school, in.SourceVersion, in.Source, in.Value, in.Action, in.Evidence, in.Ticket, v.Name, strings.TrimSpace(in.Reason)))
-	return fmt.Sprintf("%s#%d %s", in.Field, old.Revision, state), fmt.Sprintf("%s#%d %s", in.Field, old.Revision+1, in.Action), err
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, in.Target, in.Field, old.Revision+1, school, in.SourceVersion, in.Source, in.Value, in.Action, in.Evidence, in.Ticket, v.Name, strings.TrimSpace(in.Reason))); err != nil {
+		return "", "", err
+	}
+	if in.Ticket != "" && in.ResolveTicket {
+		note := fmt.Sprintf("数据维护已完成字段 %s 修订（版本 #%d，动作 %s）。", in.Field, old.Revision+1, in.Action)
+		if err := tx.Exec("INSERT INTO feedback_messages(ticket_id,source,body) VALUES(?,'note',?)", in.Ticket, note).Error; err != nil {
+			return "", "", err
+		}
+		if err := tx.Exec("UPDATE feedback_tickets SET status='resolved',assignee=COALESCE(assignee,?),updated_at=NOW() WHERE id=?", v.Name, in.Ticket).Error; err != nil {
+			return "", "", err
+		}
+	}
+	return fmt.Sprintf("%s#%d %s", in.Field, old.Revision, state), fmt.Sprintf("%s#%d %s", in.Field, old.Revision+1, in.Action), nil
 }

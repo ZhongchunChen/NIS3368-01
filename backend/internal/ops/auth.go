@@ -54,10 +54,10 @@ var nameOK = regexp.MustCompile("^[a-zA-Z0-9_.-]{1,64}$")
 var permissions = map[string]string{
 	"support":  "overview users tickets",
 	"accounts": "overview users status",
-	"ops":      "overview runtime mail-jobs suppressions rankings",
-	"data":     "overview corrections rankings advisors quality",
+	"ops":      "overview runtime mail-jobs suppressions rankings campus",
+	"data":     "overview corrections rankings advisors quality campus",
 	"audit":    "audit",
-	"owner":    "overview runtime users status tickets corrections mail-jobs suppressions rankings audit accounts advisors quality",
+	"owner":    "overview runtime users status tickets corrections mail-jobs suppressions rankings audit accounts advisors quality campus",
 }
 
 func allowed(role, permission string) bool {
