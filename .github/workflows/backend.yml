@@ -156,6 +156,7 @@ jobs:
           node frontend/smoke.cjs
           npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund playwright-core@1.66.0
           NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_BIN="$(command -v google-chrome)" node --test frontend/preferences.test.cjs admin/maintenance.test.cjs
+          OPS_DISPOSABLE=1 NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_BIN="$(command -v google-chrome)" python -B -m scripts.smoke_v2
           python -m unittest discover -s frontend -p 'test_*.py'
           python -m venv "$RUNNER_TEMP/crawl"
           "$RUNNER_TEMP/crawl/bin/pip" install -r data_update/requirements.lock

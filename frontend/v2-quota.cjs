@@ -19,10 +19,17 @@ async function run() {
   const remaining = async () => (await call("/api/v2/usage")).data.remaining;
   const initial = await remaining();
   const { data: catalog } = await call("/api/v2/disciplines");
-  const first = await call("/api/v2/matches", { direction: "robotics" });
+  if (catalog.items.some((item) => item.id === "microelectronics")) {
+    // Partial indexing cannot charge the guest or imply semantic coverage of both subjects.
+    const mixed = await call("/api/v2/matches", { direction: "robotics", releaseId: catalog.releaseId });
+    assert.equal(mixed.data.mode, "keywords");
+    assert.equal(await remaining(), initial);
+  }
+  const cs = { disciplineIds: ["cs"], direction: "robotics", releaseId: catalog.releaseId };
+  const first = await call("/api/v2/matches", cs);
   assert.equal(first.data.mode, "semantic");
   const headers = { Cookie: first.cookie, "Idempotency-Key": require("node:crypto").randomUUID() };
-  const profile = { direction: "robotics", filters: { schoolKeys: ["stanford"] } };
+  const profile = { ...cs, filters: { schoolKeys: ["stanford"] } };
   const match = await call("/api/v2/matches", profile, headers);
   assert.equal(match.data.items.length, 2);
   assert.equal((await call("/api/v2/matches", profile, headers)).data.matchId, match.data.matchId);
@@ -33,12 +40,14 @@ async function run() {
   await call("/api/v2/matches/reorder", reorder, headers);
   const empty = await call("/api/v2/matches", { ...profile, filters: { query: "unmatched" } });
   assert.equal(empty.data.total, 0);
-  const draft = { advisorId: "stanford-bob-lee", experience: "Synthetic research", variant: 1 };
-  const release = { "X-Release-ID": catalog.releaseId };
-  await call("/api/v1/drafts", draft, { "X-Release-ID": "wrong" }, 409);
-  for (const advisorId of ["stanford-alice-chen", "stanford-bob-lee", "mit-carol-wang"]) {
-    const { data } = await call("/api/v1/drafts", { ...draft, experience: "Synthetic research refund", advisorId }, release);
-    assert.equal(data.mode, advisorId === draft.advisorId ? "verified-template" : "ai-template");
+  const draft = { appointmentId: "cs__stanford-bob-lee", releaseId: catalog.releaseId,
+    experience: "Synthetic research", variant: 1, useAI: true };
+  await call("/api/v2/drafts", { ...draft, releaseId: "wrong" }, {}, 409);
+  await call("/api/v2/drafts", { ...draft, useAI: false });
+  assert.equal(initial - (await remaining()), 2, "template, rejected drafts and reorder must be free");
+  for (const appointmentId of ["cs__stanford-alice-chen", "cs__stanford-bob-lee", "cs__mit-carol-wang"]) {
+    const { data } = await call("/api/v2/drafts", { ...draft, experience: "Synthetic research refund", appointmentId });
+    assert.equal(data.mode, appointmentId === draft.appointmentId ? "verified-template" : "ai-template");
   }
   assert.equal(initial - (await remaining()), 4);
   console.log("Verified two matches, isolated guest sessions, replay, stale release and middle draft refund");

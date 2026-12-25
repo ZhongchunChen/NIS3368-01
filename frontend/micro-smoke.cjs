@@ -1,6 +1,6 @@
 // Local test server only. Uses database.test_micro.fixture and an isolated Redis.
 const assert = require("node:assert/strict");
-const { join } = require("node:path");
+const fixturePage = require("./fixture-page.cjs");
 const { chromium } = require("playwright-core");
 
 async function run() {
@@ -13,13 +13,7 @@ async function run() {
     const errors = [];
     p.on("pageerror", (err) => errors.push(err.message));
     p.on("dialog", (d) => d.accept());
-    await p.route("**/*", async (route) => {
-      const req = new URL(route.request().url());
-      if (req.origin !== url.origin) return route.abort();
-      if (req.pathname.startsWith("/api/")) return route.continue();
-      if (!["/", "/app.css", "/api-client.js", "/workspace.js", "/app.js"].includes(req.pathname)) return route.abort();
-      return route.fulfill({path:join(__dirname,"public",req.pathname === "/" ? "index.html" : req.pathname)});
-    });
+    await fixturePage(p, url);
     const el = (key) => p.locator(key);
     await p.goto(url.href);
     await el(".v2-row").first().waitFor();

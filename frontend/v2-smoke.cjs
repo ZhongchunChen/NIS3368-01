@@ -1,6 +1,7 @@
 // Run only against a disposable v2 test release with three robotics advisors and AI disabled or the isolated offline_server.py fixture.
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
+const fixturePage = require("./fixture-page.cjs");
 
 async function run() {
   const localAI = process.env.JL_LOCAL_MODEL === "1";
@@ -9,6 +10,7 @@ async function run() {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   try {
     const p = await browser.newPage();
+    await fixturePage(p, url);
     p.setDefaultTimeout(4500);
     const errors = [],
       calls = [];
@@ -24,6 +26,9 @@ async function run() {
     assert.equal(await el('[data-action="write"]').count(), 0);
     const usage = await (await p.request.get(url + "api/v2/usage")).json();
     assert.equal(usage.data.aiEnabled, localAI);
+    // Only the CS fixture has a semantic index.
+    const cs = el('[data-form="discipline"][value="cs"]');
+    if (await cs.count()) await cs.check();
     await el('[data-form="ai"]').check();
     await el("#v2-search .primary:enabled").waitFor();
     await el("[data-add-filter]").selectOption("direction");
