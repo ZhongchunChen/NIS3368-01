@@ -18,6 +18,15 @@ KEY = base64.b64encode(b"m" * 32).decode()
 
 
 class Checks(unittest.TestCase):
+    def test_gateway_requires_readable_assets_even_if_nginx_config_passes(self):
+        report = doctor.Report()
+        with patch.object(doctor, "run", side_effect=["", None]) as run:
+            doctor.probe_gateway(["docker", "compose"], "gateway", ["admin.js"], report)
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("-u") + 1], "nginx")
+        self.assertEqual(command[-3:], ["index.html", "assets/logo.svg", "admin.js"])
+        self.assertEqual(report.errors, ["gateway worker cannot read all required static assets"])
+
     def test_key_validation_and_rotation(self):
         self.assertTrue(doctor.keyring(f"v2:{KEY},v1:{KEY}"))
         for bad in ("v1:", "v1: ", "no-key", f"v1:{KEY},v1:{KEY}", ":bad", "v1:YWJj"):

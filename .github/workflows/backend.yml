@@ -39,8 +39,9 @@ jobs:
           docker build --target admin -t jl-ci-admin-gateway -f nginx/Dockerfile .
           docker run --rm --entrypoint sh jl-ci-public -ec '
             for f in admin.js maintenance.js runtime.js admin.css; do test ! -e "/usr/share/nginx/html/$f"; done'
-          docker run --rm --entrypoint sh jl-ci-admin-gateway -ec '
-            for f in index.html admin.js maintenance.js runtime.js admin.css assets/logo.svg; do test -s "/usr/share/nginx/html/$f"; done'
+          docker run --rm --user nginx --entrypoint sh jl-ci-admin-gateway -ec '
+            cd /usr/share/nginx/html
+            for f in index.html admin.js maintenance.js runtime.js admin.css assets/logo.svg; do test -r "$f" && test -s "$f" || exit 1; done'
           docker run --rm --add-host backend:127.0.0.1 \
             -e 'APP_EDGE_HOSTS=localhost 127.0.0.1' -e 'NGINX_ENVSUBST_FILTER=^APP_EDGE_HOSTS$' \
             -e NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx \

@@ -473,6 +473,17 @@ def check_certs(services, production, report):
         report.require(Path("/etc/jiaoliu/ca.pem").is_file(), "Missing production CA bundle")
 
 
+def probe_gateway(command, service, assets, report):
+    report.require(run([*command, "exec", "-T", service, "nginx", "-t"]) is not None,
+                   f"{service} nginx configuration test failed")
+    # nginx -t runs as root. The worker must also be able to read the mounted
+    # public site or the admin assets copied from the build context.
+    check = 'cd /usr/share/nginx/html; for file do test -s "$file"; test -r "$file"; done'
+    result = run([*command, "exec", "-T", "-u", "nginx", service, "sh", "-ec", check, "sh",
+                  "index.html", "assets/logo.svg", *assets])
+    report.require(result is not None, f"{service} worker cannot read all required static assets")
+
+
 def probe_live_endpoints(app_cmd, ops_cmd, services, management, live_app, live_ops, prod, report):
     env_app = environment(services)
     env_ops = environment(management)
@@ -487,16 +498,14 @@ def probe_live_endpoints(app_cmd, ops_cmd, services, management, live_app, live_
                         "import json,urllib.request; d=json.loads(urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=3).read()); assert d['data']['status']=='ok'"])
         report.require(ai_probe is not None, "AI /healthz probe failed")
     if "nginx" in live_app:
-        report.require(run([*app_cmd, "exec", "-T", "nginx", "nginx", "-t"]) is not None,
-                       "Application nginx configuration test failed")
+        probe_gateway(app_cmd, "nginx", ["404.html", "app.css", "api-client.js", "workspace.js", "app.js"], report)
     if "admin" in live_ops:
         admin_host = url(env_ops["admin"].get("ADMIN_PUBLIC_ORIGIN", "")).netloc
         admin_probe = run([*ops_cmd, "exec", "-T", "admin", "wget", "-qO-", "--header=Host: " + admin_host,
                            "http://127.0.0.1:8080/healthz"])
         report.require(admin_probe is not None, "Admin /healthz probe failed")
     if "gateway" in live_ops:
-        report.require(run([*ops_cmd, "exec", "-T", "gateway", "nginx", "-t"]) is not None,
-                       "Admin gateway nginx configuration test failed")
+        probe_gateway(ops_cmd, "gateway", ["admin.css", "admin.js", "maintenance.js", "runtime.js"], report)
     if not prod and "redis" in live_app:
         local_redis_probe(app_cmd, env_app.get("redis", {}).get("REDIS_PASSWORD", ""), report)
 
