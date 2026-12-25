@@ -4,8 +4,10 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,11 +21,22 @@ import (
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/config"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/handler"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
 	"github.com/ZhongchunChen/NIS3368-01/backend/pkg/response"
 )
+
+type fixtureCaptcha struct{}
+
+func (fixtureCaptcha) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodPost || req.URL.String() != "https://www.recaptcha.net/recaptcha/api/siteverify" || req.ParseForm() != nil || req.PostForm.Get("secret") != "fixture-only" {
+		return nil, fmt.Errorf("unexpected request in offline captcha fixture")
+	}
+	body := fmt.Sprintf(`{"success":%t,"hostname":"127.0.0.1"}`, req.PostForm.Get("response") == "test-response")
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
 
 func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	dsn := os.Getenv("TEST_MYSQL_DSN")
@@ -32,7 +45,7 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	}
 	redisAddr := os.Getenv("TEST_REDIS_ADDR")
 	if redisAddr == "" {
-		redisAddr = "127.0.0.1:6379"
+		t.Skip("set TEST_REDIS_ADDR for a disposable Redis")
 	}
 	redisPassword := os.Getenv("TEST_REDIS_PASSWORD")
 	if redisPassword == "" {
@@ -82,6 +95,18 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 	facultyRepo := repository.NewFacultyRepository(db)
 	publicationRepo := repository.NewPublicationRepository(db)
 	userRepo := repository.NewUserRepository(db)
+	// Exercise the actual captcha validation code against a test-only transport.
+	// No request in this test process should be forwarded to an external host.
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = fixtureCaptcha{}
+	t.Setenv("RECAPTCHA_SITE_KEY", "fixture")
+	t.Setenv("RECAPTCHA_SECRET_KEY", "fixture-only")
+	t.Setenv("MAIL_KEYS", "fixture:"+base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	userRepo.Queue, err = mailer.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
 	authStateStore := repository.NewRedisAuthStateStore(redisClient)
 	rateLimiter := repository.NewRedisRateLimiter(redisClient)
 	quotaStore := repository.NewRedisQuotaStore(redisClient)
@@ -547,20 +572,84 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		}
 	})
 
-	t.Run("POST /api/v1/auth/register and /login enforce SameOrigin and clean up only created users", func(t *testing.T) {
-		testEmail := fmt.Sprintf("test-commit8-%d@example.test", time.Now().UnixNano())
-		var createdPublicIDs []string
-		defer func() {
-			for _, id := range createdPublicIDs {
-				_ = authStateStore.DeleteUserAuthState(context.Background(), id)
+	// Scope the pending message lookup to this registration. Never drain another
+	// worker's queue or send mail from an HTTP integration test.
+	registerAndLogin := func(t *testing.T, email, password, nickname string) service.AuthResultDTO {
+		t.Helper()
+		post := func(path, body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, "/api/v2/auth/"+path, strings.NewReader(body))
+			req.Host = "127.0.0.1:8080"
+			req.RemoteAddr = "127.0.0.1:41001"
+			req.Header.Set("Origin", "http://127.0.0.1:8080")
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			return rec
+		}
+		hash := mailer.AddressHash(email)
+		t.Cleanup(func() {
+			if err := db.Exec("DELETE FROM mail_outbox WHERE user_id=0 AND recipient_hash=?", hash).Error; err != nil {
+				t.Error(err)
 			}
-			if len(createdPublicIDs) > 0 {
-				_ = db.Unscoped().Where("public_id IN ?", createdPublicIDs).Delete(&model.User{}).Error
-			} else {
-				_ = db.Unscoped().Where("email = ?", testEmail).Delete(&model.User{}).Error
+			if err := db.Exec("DELETE FROM pending_registrations WHERE email=?", email).Error; err != nil {
+				t.Error(err)
 			}
-		}()
+		})
+		register := fmt.Sprintf(`{"email":%q,"password":%q,"nickname":%q,"captcha":"test-response"}`, email, password, nickname)
+		login := fmt.Sprintf(`{"email":%q,"password":%q,"captcha":"test-response"}`, email, password)
+		rec := post("register", register)
+		var pending struct {
+			Data struct {
+				Pending bool `json:"pending"`
+			} `json:"data"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &pending) != nil || !pending.Data.Pending || strings.Contains(rec.Body.String(), "accessToken") || len(rec.Result().Cookies()) != 0 {
+			t.Fatalf("expected a pending registration without a session, got status %d", rec.Code)
+		}
+		var n int64
+		if err := db.Model(&model.User{}).Where("email=?", email).Count(&n).Error; err != nil || n != 0 {
+			t.Fatalf("account exists before confirmation or lookup failed: count=%d err=%v", n, err)
+		}
+		if got := post("login", login).Code; got != http.StatusUnauthorized {
+			t.Fatalf("unconfirmed login returned %d", got)
+		}
+		var job mailer.Job
+		result := db.Raw(`SELECT id,user_id,business_key,template_type,recipient_hash,key_version,payload_ciphertext
+			FROM mail_outbox WHERE user_id=0 AND recipient_hash=? AND status='pending' ORDER BY id DESC LIMIT 1`, hash).Scan(&job)
+		if result.Error != nil || result.RowsAffected != 1 || job.TemplateType != mailer.Verify {
+			t.Fatalf("registration outbox lookup failed: %v", result.Error)
+		}
+		message, err := userRepo.Queue.Open(job)
+		if err != nil || message.To != email || len(message.Text) != 64 {
+			t.Fatal("missing confirmation in the encrypted message")
+		}
+		confirm := fmt.Sprintf(`{"token":%q}`, message.Text)
+		rec = post("register/confirm", confirm)
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "accessToken") || len(rec.Result().Cookies()) != 0 {
+			t.Fatalf("confirmation must create the account without login, status %d", rec.Code)
+		}
+		if got := post("register/confirm", confirm).Code; got != http.StatusBadRequest {
+			t.Fatalf("confirmation replay returned %d", got)
+		}
+		rec = post("login", login)
+		var body struct {
+			Data service.AuthResultDTO `json:"data"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil || len(body.Data.User.PublicID) != 36 || body.Data.AccessToken == "" || body.Data.User.EmailVerifiedAt == nil {
+			t.Fatalf("verified login failed, status %d", rec.Code)
+		}
+		id := body.Data.User.PublicID
+		t.Cleanup(func() {
+			_ = authStateStore.DeleteUserAuthState(context.Background(), id)
+			if err := db.Unscoped().Where("public_id = ?", id).Delete(&model.User{}).Error; err != nil {
+				t.Error(err)
+			}
+		})
+		return body.Data
+	}
 
+	t.Run("registration requires same origin, captcha and single-use email confirmation", func(t *testing.T) {
+		testEmail := fmt.Sprintf("test-%d@example.test", time.Now().UnixNano())
 		doAuthPost := func(path, body, origin string) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 			req.Host = "127.0.0.1:8080"
@@ -582,61 +671,38 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 			t.Fatalf("missing-origin login status = %d, want 403", got)
 		}
 
-		// Register succeeds (201) with same-origin header
-		rec := doAuthPost("/api/v1/auth/register", `{"email":"`+testEmail+`","password":"TestPassword123!","nickname":"Commit8 Tester"}`, "http://127.0.0.1:8080")
-		if rec.Code != http.StatusCreated {
-			t.Fatalf("register status = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+		for challenge, want := range map[string]int{"": http.StatusBadRequest, "invalid": http.StatusForbidden} {
+			got := doAuthPost("/api/v2/auth/register", fmt.Sprintf(`{"email":%q,"password":"TestPassword123!","captcha":%q}`, testEmail, challenge), "http://127.0.0.1:8080").Code
+			if got != want {
+				t.Fatalf("invalid challenge returned %d, want %d", got, want)
+			}
 		}
-		var regRes struct {
-			Data service.AuthResultDTO `json:"data"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &regRes); err != nil {
-			t.Fatalf("unmarshal register: %v", err)
-		}
-		createdPublicIDs = append(createdPublicIDs, regRes.Data.User.PublicID)
-		if len(regRes.Data.User.PublicID) != 36 || regRes.Data.AccessToken == "" {
-			t.Fatalf("unexpected register payload: %+v", regRes.Data)
+		verified := registerAndLogin(t, testEmail, "TestPassword123!", "Tester")
+		claims, err := jwtMgr.Verify(verified.AccessToken, time.Now())
+		if err != nil || claims.Sub != verified.User.PublicID || claims.TokenVersion != 1 || claims.Role != model.UserRoleStudent {
+			t.Fatal("unexpected login claims")
 		}
 
 		// Duplicate registration returns 409
-		recDup := doAuthPost("/api/v1/auth/register", `{"email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
+		recDup := doAuthPost("/api/v1/auth/register", `{"captcha":"test-response","email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
 		if recDup.Code != http.StatusConflict {
 			t.Errorf("duplicate register status = %d, want 409", recDup.Code)
 		}
 
-		// Login succeeds (200), verifies JWT claims, and updates last_login_at
-		recLogin := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
-		if recLogin.Code != http.StatusOK {
-			t.Fatalf("login status = %d, want 200 (body=%s)", recLogin.Code, recLogin.Body.String())
-		}
-		var loginRes struct {
-			Data service.AuthResultDTO `json:"data"`
-		}
-		if err := json.Unmarshal(recLogin.Body.Bytes(), &loginRes); err != nil {
-			t.Fatalf("unmarshal login: %v", err)
-		}
-		claims, err := jwtMgr.Verify(loginRes.Data.AccessToken, time.Now())
-		if err != nil {
-			t.Fatalf("verify login JWT: %v", err)
-		}
-		if claims.Sub != regRes.Data.User.PublicID || claims.TokenVersion != 1 || claims.Role != model.UserRoleStudent {
-			t.Errorf("unexpected JWT claims: %+v", claims)
-		}
-
 		// Blocking account causes login to return 403 forbidden
-		if err := db.Model(&model.User{}).Where("public_id = ?", regRes.Data.User.PublicID).Update("status", model.UserStatusBlocked).Error; err != nil {
+		if err := db.Model(&model.User{}).Where("public_id = ?", verified.User.PublicID).Update("status", model.UserStatusBlocked).Error; err != nil {
 			t.Fatalf("block test user: %v", err)
 		}
-		recBlocked := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
+		recBlocked := doAuthPost("/api/v1/auth/login", `{"captcha":"test-response","email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
 		if recBlocked.Code != http.StatusForbidden {
 			t.Errorf("blocked user login status = %d, want 403", recBlocked.Code)
 		}
 
 		// Soft-deleting account causes login to return 401 unauthorized
-		if err := db.Where("public_id = ?", regRes.Data.User.PublicID).Delete(&model.User{}).Error; err != nil {
+		if err := db.Where("public_id = ?", verified.User.PublicID).Delete(&model.User{}).Error; err != nil {
 			t.Fatalf("soft delete test user: %v", err)
 		}
-		recDeleted := doAuthPost("/api/v1/auth/login", `{"email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
+		recDeleted := doAuthPost("/api/v1/auth/login", `{"captcha":"test-response","email":"`+testEmail+`","password":"TestPassword123!"}`, "http://127.0.0.1:8080")
 		if recDeleted.Code != http.StatusUnauthorized {
 			t.Errorf("soft-deleted user login status = %d, want 401", recDeleted.Code)
 		}
@@ -646,16 +712,6 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		nonce := time.Now().UnixNano()
 		emailA := fmt.Sprintf("test-commit9-a-%d@example.test", nonce)
 		emailB := fmt.Sprintf("test-commit9-b-%d@example.test", nonce)
-		var createdPublicIDs []string
-		defer func() {
-			for _, id := range createdPublicIDs {
-				_ = authStateStore.DeleteUserAuthState(context.Background(), id)
-			}
-			if len(createdPublicIDs) > 0 {
-				_ = db.Unscoped().Where("public_id IN ?", createdPublicIDs).Delete(&model.User{}).Error
-			}
-		}()
-
 		doReq := func(method, path, body, token string) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(method, path, strings.NewReader(body))
 			req.Host = "127.0.0.1:8080"
@@ -680,60 +736,50 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 			t.Fatalf("/readyz unexpected: status=%d body=%s", recReady.Code, recReady.Body.String())
 		}
 
-		// Register A and B
-		recA := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"`+emailA+`","password":"PasswordA123!","nickname":"User A"}`, "")
-		recB := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"`+emailB+`","password":"PasswordB123!","nickname":"User B"}`, "")
-		if recA.Code != http.StatusCreated || recB.Code != http.StatusCreated {
-			t.Fatalf("register A/B failed: %d / %d", recA.Code, recB.Code)
-		}
-		var authA, authB struct {
-			Data service.AuthResultDTO `json:"data"`
-		}
-		_ = json.Unmarshal(recA.Body.Bytes(), &authA)
-		_ = json.Unmarshal(recB.Body.Bytes(), &authB)
-		createdPublicIDs = append(createdPublicIDs, authA.Data.User.PublicID, authB.Data.User.PublicID)
+		authA := registerAndLogin(t, emailA, "PasswordA123!", "User A")
+		authB := registerAndLogin(t, emailB, "PasswordB123!", "User B")
 
 		// /users/me and /users/me/quota succeed for A
-		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusOK {
+		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.AccessToken).Code; got != http.StatusOK {
 			t.Fatalf("/users/me status = %d, want 200", got)
 		}
-		recQuota := doReq(http.MethodGet, "/api/v1/users/me/quota", "", authA.Data.AccessToken)
+		recQuota := doReq(http.MethodGet, "/api/v1/users/me/quota", "", authA.AccessToken)
 		if recQuota.Code != http.StatusOK || !strings.Contains(recQuota.Body.String(), `"limit":3`) {
 			t.Fatalf("/users/me/quota unexpected: status=%d body=%s", recQuota.Code, recQuota.Body.String())
 		}
 
 		// Horizontal & vertical escalation blocked (404)
-		if got := doReq(http.MethodGet, "/api/v1/users/"+authB.Data.User.PublicID, "", authA.Data.AccessToken).Code; got != http.StatusNotFound {
+		if got := doReq(http.MethodGet, "/api/v1/users/"+authB.User.PublicID, "", authA.AccessToken).Code; got != http.StatusNotFound {
 			t.Errorf("horizontal escalation status = %d, want 404", got)
 		}
-		if got := doReq(http.MethodPost, "/api/v1/admin/users/"+authB.Data.User.PublicID+"/status", `{"status":2}`, authA.Data.AccessToken).Code; got != http.StatusNotFound {
+		if got := doReq(http.MethodPost, "/api/v1/admin/users/"+authB.User.PublicID+"/status", `{"status":2}`, authA.AccessToken).Code; got != http.StatusNotFound {
 			t.Errorf("vertical escalation status = %d, want 404", got)
 		}
 
 		// Logout blacklists jti in Redis -> subsequent call returns 401
-		if got := doReq(http.MethodPost, "/api/v1/auth/logout", "", authA.Data.AccessToken).Code; got != http.StatusOK {
+		if got := doReq(http.MethodPost, "/api/v1/auth/logout", "", authA.AccessToken).Code; got != http.StatusOK {
 			t.Fatalf("logout status = %d, want 200", got)
 		}
-		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.Data.AccessToken).Code; got != http.StatusUnauthorized {
+		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authA.AccessToken).Code; got != http.StatusUnauthorized {
 			t.Errorf("logged-out token status = %d, want 401", got)
 		}
 
 		// Change password increments token_version + writes monotonically to Redis
-		if got := doReq(http.MethodPost, "/api/v1/auth/change-password", `{"currentPassword":"PasswordB123!","newPassword":"NewPasswordB456!"}`, authB.Data.AccessToken).Code; got != http.StatusOK {
+		if got := doReq(http.MethodPost, "/api/v1/auth/change-password", `{"currentPassword":"PasswordB123!","newPassword":"NewPasswordB456!"}`, authB.AccessToken).Code; got != http.StatusOK {
 			t.Fatalf("change-password status = %d, want 200", got)
 		}
 		// Attempt a stale cache fill with tv=1 against live Redis -> monotonic Lua script rejects it
-		_ = authStateStore.SetUserAuthState(context.Background(), authB.Data.User.PublicID, repository.CachedUserAuthState{
+		_ = authStateStore.SetUserAuthState(context.Background(), authB.User.PublicID, repository.CachedUserAuthState{
 			Status:       model.UserStatusActive,
 			TokenVersion: 1,
 			Role:         model.UserRoleStudent,
 		}, 5*time.Minute)
-		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authB.Data.AccessToken).Code; got != http.StatusUnauthorized {
+		if got := doReq(http.MethodGet, "/api/v1/users/me", "", authB.AccessToken).Code; got != http.StatusUnauthorized {
 			t.Errorf("pre-change-password token after stale Redis fill status = %d, want 401", got)
 		}
 
 		// Login with new password -> DELETE /users/me -> re-register same email succeeds
-		recLoginB := doReq(http.MethodPost, "/api/v1/auth/login", `{"email":"`+emailB+`","password":"NewPasswordB456!"}`, "")
+		recLoginB := doReq(http.MethodPost, "/api/v2/auth/login", `{"captcha":"test-response","email":"`+emailB+`","password":"NewPasswordB456!"}`, "")
 		if recLoginB.Code != http.StatusOK {
 			t.Fatalf("login B after password change status = %d, want 200", recLoginB.Code)
 		}
@@ -748,15 +794,10 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		if got := doReq(http.MethodGet, "/api/v1/users/me", "", loginB.Data.AccessToken).Code; got != http.StatusUnauthorized {
 			t.Errorf("deleted user token status = %d, want 401", got)
 		}
-		recReReg := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"`+emailB+`","password":"ReRegistered123!"}`, "")
-		if recReReg.Code != http.StatusCreated {
-			t.Fatalf("re-registering soft-deleted email status = %d, want 201", recReReg.Code)
+		reRegistered := registerAndLogin(t, emailB, "ReRegistered123!", "")
+		if reRegistered.User.PublicID == authB.User.PublicID {
+			t.Fatal("old identity reused after deletion")
 		}
-		var reRegRes struct {
-			Data service.AuthResultDTO `json:"data"`
-		}
-		_ = json.Unmarshal(recReReg.Body.Bytes(), &reRegRes)
-		createdPublicIDs = append(createdPublicIDs, reRegRes.Data.User.PublicID)
 
 		// Live Redis rate limiter verification (isolated test key)
 		rlKey := fmt.Sprintf("test-rl-%d", nonce)
@@ -771,14 +812,14 @@ func TestHTTPIntegration_SnapshotsFiltersAndSchools(t *testing.T) {
 		}
 
 		// Live Redis daily quota Consume + Refund verification
-		stConsume, err := quotaSvc.Consume(context.Background(), authA.Data.User.PublicID, model.AIQuotaTierBasic)
+		stConsume, err := quotaSvc.Consume(context.Background(), authA.User.PublicID, model.AIQuotaTierBasic)
 		if err != nil || stConsume.Used != 1 || stConsume.Remaining != 2 {
 			t.Errorf("live quota Consume = (%+v, %v), want used=1 remaining=2", stConsume, err)
 		}
 		if err := quotaSvc.Refund(context.Background(), stConsume); err != nil {
 			t.Errorf("live quota Refund err = %v", err)
 		}
-		stAfter, err := quotaSvc.Status(context.Background(), authA.Data.User.PublicID, model.AIQuotaTierBasic)
+		stAfter, err := quotaSvc.Status(context.Background(), authA.User.PublicID, model.AIQuotaTierBasic)
 		if err != nil || stAfter.Used != 0 || stAfter.Remaining != 3 {
 			t.Errorf("live quota after Refund = (%+v, %v), want used=0 remaining=3", stAfter, err)
 		}

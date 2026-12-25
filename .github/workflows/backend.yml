@@ -68,6 +68,8 @@ jobs:
       MYSQL_PWD: disposable-ci
       MYSQL_TEST_COMMAND: '["mysql","--host=127.0.0.1","--port=3307","--user=root","--default-character-set=utf8mb4"]'
       TEST_MYSQL_DSN: "root:disposable-ci@tcp(127.0.0.1:3307)/jiaoliu"
+      TEST_REDIS_ADDR: "127.0.0.1:16381"
+      TEST_REDIS_PASSWORD: disposable-ci
       JL_TEST_REDIS_SOCKET: /tmp/jl-test.sock
       ANONYMIZED_TELEMETRY: "FALSE"
     steps:
@@ -89,6 +91,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y redis-server mysql-client
           redis-server --port 0 --unixsocket "$JL_TEST_REDIS_SOCKET" --daemonize yes --save ""
+          redis-server --bind 127.0.0.1 --port 16381 --requirepass "$TEST_REDIS_PASSWORD" --daemonize yes --save "" --maxmemory-policy noeviction
           mysql -h127.0.0.1 -P3307 -uroot < database/schema.sql
           mysql -h127.0.0.1 -P3307 -uroot < database/mock/seed.sql
           mysql -h127.0.0.1 -P3307 -uroot < database/mail_admin.sql
@@ -128,7 +131,7 @@ jobs:
           go mod verify
           go vet ./...
           go test -race ./...
-          go test -tags=integration ./internal/repository -run MySQLIntegration
+          go test -race -p 1 -count=1 -tags=integration ./cmd/server ./internal/repository -run 'HTTPIntegration|MySQLIntegration'
           go build ./cmd/server ./cmd/admin ./cmd/mail-worker
       - name: Account and operations integration with restricted service logins
         working-directory: backend
