@@ -220,15 +220,28 @@ def job(config, subject, action, *, cycle=None, interval=1):
             if action in ("run", "sync"):
                 record_event(subject, state["batch"], state["phase"], cycle)
 
-        if action in ("collect", "run"):
+        if action == "resume":
+            require(subject == "microelectronics" and not cycle
+                    and state.get("phase") in ("collecting", "collection_failed")
+                    and re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{8}", state.get("batch", "")),
+                    "Only an interrupted manual microelectronics batch can be resumed")
+            root = base / state["batch"]
+            require(root.resolve().parent == base.resolve() and not root.is_symlink()
+                    and not (root / "verified.json").exists(), "Invalid interrupted batch")
+        elif action in ("collect", "run"):
             batch = datetime.now(ZoneInfo(config["timezone"])).strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:8]
             state = {"batch": batch, "phase": "collecting", "cycle": cycle.isoformat() if cycle else None}
-            checkpoint()
             root = base / batch
             root.mkdir()
+        if action in ("collect", "run", "resume"):
+            state["phase"] = "collecting"
+            checkpoint()
             LOG.info("%s collecting in %s", subject, root)
             try:
-                collect(config, subject, root)
+                if action == "resume":
+                    discipline.run(config, root / "export", CODE / "microelectronics_sources.json", resume=True)
+                else:
+                    collect(config, subject, root)
             except Exception:
                 state["phase"] = "collection_failed"
                 checkpoint()

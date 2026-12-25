@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
+import sqlite3
+import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from . import (
@@ -233,23 +237,48 @@ def collect_data(specs, schools, client, day, workers, *, profiles_only=False):
     return state, works, details, bib, decisions
 
 
-def run(s, output, source_file, baseline=None, profiles_only=False):
+def interrupted_run(output):
+    """Identify a single interrupted full crawl without touching any published output."""
+    cache = output / "work" / "web" / "http.sqlite"
+    if (not cache.is_file() or cache.resolve() != cache.absolute()
+            or (output / "微电子导师库").exists() or (output / "微电子导师库").is_symlink()):
+        raise ValueError("Expected an interrupted microelectronics cache without an export")
+    db = sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True)
+    try:
+        runs = db.execute("SELECT run, MIN(checked_at) FROM pages GROUP BY run LIMIT 2").fetchall()
+        if len(runs) != 1 or not re.fullmatch(r"micro-[a-f0-9]{32}", runs[0][0] or ""):
+            raise ValueError("Expected a single microelectronics run")
+        if not 0 <= time.time() - runs[0][1] <= 86400:
+            raise ValueError("Start a fresh collection for cached observations older than one day")
+        paused = {urlsplit(key.partition(" POST ")[0]).netloc
+                  for (key,) in db.execute("SELECT key FROM pages WHERE code=429")}
+        return runs[0][0], paused
+    finally:
+        db.close()
+
+
+def run(s, output, source_file, baseline=None, profiles_only=False, *, resume=False):
     from uuid import uuid4
 
     from .micro_archive import archive
     from .micro_export import publish
 
     specs, schools = sources(source_file)
-    output = output.expanduser().resolve()
-    if output.exists():
+    output = output.expanduser().absolute()
+    if resume:
+        if profiles_only or baseline:
+            raise ValueError("Only the full manual collection can be resumed")
+        run_id, paused = interrupted_run(output)
+    elif output.exists():
         raise FileExistsError(
             "Choose a new output directory. Existing runs are preserved."
         )
     if baseline and not (baseline / "覆盖与来源.json").is_file():
         raise ValueError("Expected the extracted CS dataset as --compare-cs")
     today = datetime.now(ZoneInfo(s["timezone"])).date().isoformat()
-    output.mkdir(parents=True, exist_ok=False)
-    run_id = "micro-" + uuid4().hex
+    if not resume:
+        output.mkdir(parents=True, exist_ok=False)
+        run_id = "micro-" + uuid4().hex
     client = Client(
         output / "work" / "web",
         run_id,
@@ -257,6 +286,11 @@ def run(s, output, source_file, baseline=None, profiles_only=False):
         gap=max(0.35, s["per_host_interval_seconds"]),
     )
     try:
+        if resume:
+            # Keep the run ID so that responses and explicit denials are reused.
+            # The process-local Retry-After timers were lost at interruption.
+            client.limited.update({host: float("inf") for host in paused})
+            client.clear_errors()
         state, works, details, bib, decisions = collect_data(
             specs, schools, client, today, s["workers"], profiles_only=profiles_only
         )

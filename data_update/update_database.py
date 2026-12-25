@@ -160,7 +160,7 @@ def main():
     parser.add_argument("--config", type=Path, default=CODE / "settings.json")
     parser.add_argument(
         "command",
-        choices=("schedule", "run", "collect", "verify", "sync", "status",
+        choices=("schedule", "run", "collect", "resume", "verify", "sync", "status",
                  "rankings-run", "rankings-poll", "rankings-publish"),
     )
     parser.add_argument("subject", nargs="?", choices=jobs.SUBJECTS)
@@ -211,6 +211,8 @@ def main():
     config = settings(args.config.resolve())
     if args.all and args.subject:
         parser.error("Choose one subject or --all")
+    if args.command == "resume" and args.subject != "microelectronics":
+        parser.error("Specify resume microelectronics for an interrupted manual collection")
     subjects = jobs.SUBJECTS if args.all or not args.subject else (args.subject,)
     if args.command == "schedule":
         schedule(config, subjects if args.subject else scheduled(os.environ))
