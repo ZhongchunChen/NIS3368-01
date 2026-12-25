@@ -10,6 +10,7 @@ __pycache__/
 *.zip
 *.pyz
 *.gz
+/dist/
 *.sqlite*
 包版本.txt
 .导师脚本安装锁

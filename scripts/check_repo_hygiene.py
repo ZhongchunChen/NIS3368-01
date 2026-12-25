@@ -6,7 +6,6 @@ contain syntax errors. Never prints environment variables or secret file content
 from __future__ import annotations
 
 import pathlib
-import py_compile
 import re
 import subprocess
 import sys
@@ -23,10 +22,10 @@ FORBIDDEN_EXACT = {
 }
 
 FORBIDDEN_PATTERNS = (
-    re.compile(r"(^|/)\.env(\.[^.]+)?$"),
+    re.compile(r"(^|/)[^/]*\.env(?:\.[^/]*)?$", re.I),
     re.compile(r"\.tex$", re.I),
     re.compile(r"\.(?:pem|key|p12|pfx)$", re.I),
-    re.compile(r"^certs/"),
+    re.compile(r"(^|/)(?:certs|faculty_data|math_data)/"),
     re.compile(r"^faculty-catalog.*\.local\.json$"),
 )
 
@@ -41,16 +40,15 @@ ALLOWED_EXAMPLES = {
 PYTHON_DIRS = ("ai", "backend/evaluation", "database", "data_update", "scripts")
 
 
+def forbidden(path: str) -> bool:
+    return path not in ALLOWED_EXAMPLES and (
+        path in FORBIDDEN_EXACT or any(p.search(path) for p in FORBIDDEN_PATTERNS)
+    )
+
+
 def check_tracked_files() -> list[str]:
-    out = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True)
-    errors: list[str] = []
-    for raw in out.splitlines():
-        path = raw.strip()
-        if not path or path in ALLOWED_EXAMPLES:
-            continue
-        if path in FORBIDDEN_EXACT or any(p.search(path) for p in FORBIDDEN_PATTERNS):
-            errors.append(f"Forbidden file tracked in Git: {path}")
-    return errors
+    out = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT, text=True)
+    return [f"Forbidden file tracked in Git: {path!r}" for path in out.split("\0") if forbidden(path)]
 
 
 def check_python_syntax() -> list[str]:
@@ -63,8 +61,8 @@ def check_python_syntax() -> list[str]:
             if "__pycache__" in py_file.parts or ".venv" in py_file.parts:
                 continue
             try:
-                py_compile.compile(str(py_file), doraise=True)
-            except py_compile.PyCompileError as exc:
+                compile(py_file.read_bytes(), str(py_file), "exec", dont_inherit=True)
+            except SyntaxError as exc:
                 errors.append(f"Python syntax error in {py_file.relative_to(ROOT)}: {exc.msg}")
     return errors
 

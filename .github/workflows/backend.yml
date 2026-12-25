@@ -26,7 +26,7 @@ jobs:
           python3 scripts/check_repo_hygiene.py
           docker compose config -q
           python3 scripts/check_compose.py
-          python3 -B -m unittest scripts.test_subjects scripts.test_doctor backend.evaluation.test_blind backend.evaluation.test_calibrate
+          python3 -B -m unittest scripts.test_subjects scripts.test_doctor scripts.test_package_release backend.evaluation.test_blind backend.evaluation.test_calibrate
       - name: Validate public and admin Nginx gateway configurations
         run: |
           set -eu
@@ -172,12 +172,19 @@ jobs:
         run: |
           set -eu
           scanner=aquasec/trivy:0.65.0
-          docker run --rm -v "$PWD:/src:ro" "$scanner" fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 /src
+          mkdir -p "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/source"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
+          docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" "$scanner" image --download-db-only
+          docker run --rm --network none -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+            -v "$RUNNER_TEMP/source:/src:ro" "$scanner" fs --skip-db-update --offline-scan \
+            --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 /src
           build_and_scan() {
             tag="$1"; file="$2"; ctx="$3"; shift 3
             docker build -f "$file" -t "$tag" "$@" "$ctx"
             docker save -o "$RUNNER_TEMP/service.tar" "$tag"
-            docker run --rm -v "$RUNNER_TEMP/service.tar:/service.tar:ro" "$scanner" image --input /service.tar --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
+            docker run --rm --network none -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+              -v "$RUNNER_TEMP/service.tar:/service.tar:ro" "$scanner" image --skip-db-update --offline-scan \
+              --input /service.tar --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
             rm -f "$RUNNER_TEMP/service.tar"
           }
           build_and_scan jl-ci-backend backend/Dockerfile backend
@@ -186,3 +193,32 @@ jobs:
           build_and_scan jl-ci-admin-gateway admin/Dockerfile .
           build_and_scan jl-ci-ai ai/Dockerfile ai
           build_and_scan jl-ci-data-update data_update/Dockerfile .
+
+  package:
+    needs: [integration, scan]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the deployable source archive outside the checkout
+        run: |
+          set -eu
+          python3 -B -m scripts.package_release --output "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          sha256sum -c "jiaoliu-$GITHUB_SHA.tar.gz.sha256"
+          tar -xzf "jiaoliu-$GITHUB_SHA.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/jiaoliu-$GITHUB_SHA"
+          python3 -B scripts/check_compose.py
+          python3 -B scripts/doctor.py --help >/dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jiaoliu-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/release/*.tar.gz
+            ${{ runner.temp }}/release/*.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
