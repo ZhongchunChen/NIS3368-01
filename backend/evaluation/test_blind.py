@@ -25,7 +25,9 @@ class BlindTests(unittest.TestCase):
         self.assertFalse({r["token"] for r in first["rows"]} & {r["token"] for r in second["rows"]})
         second["rows"][0]["grade"] = int(not second["rows"][0]["grade"])
         report = compare(self.source, first, second)
-        self.assertEqual(report["repeat"], {"labels": 3, "disagreements": 1})
+        self.assertEqual(report["repeat"]["labels"], 3)
+        self.assertEqual(report["repeat"]["disagreements"], 1)
+        self.assertLess(report["repeat"]["cohenKappa"], 1)
         rows = report["groups"]["研究方向"]
         self.assertEqual(rows["v1"]["hit@5"], 0)
         self.assertEqual(rows["v1"]["recall@10"], .5)

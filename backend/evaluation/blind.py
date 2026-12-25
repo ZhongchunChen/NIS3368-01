@@ -99,49 +99,201 @@ def grades(source, labels):
     return {mapping[row["token"]]: row["grade"] for row in labels["rows"]}
 
 
-def dcg(values):
-    return sum((2 ** v - 1) / math.log2(i + 2) for i, v in enumerate(values[:10]))
+def dcg(values, limit=10):
+    return sum((2 ** v - 1) / math.log2(i + 2) for i, v in enumerate(values[:limit]))
+
+
+def reciprocal_rank(values, threshold=2):
+    for idx, val in enumerate(values[:10]):
+        if val >= threshold:
+            return 1.0 / (idx + 1)
+    return 0.0
+
+
+def expected_reciprocal_rank(values, max_grade=3):
+    """Cascade graded relevance metric ERR@10 where R(g) = (2^g - 1) / 2^max_grade."""
+    denom = float(2 ** max_grade)
+    p_stop = 1.0
+    total = 0.0
+    for idx, val in enumerate(values[:10]):
+        rel = (2 ** val - 1) / denom
+        total += p_stop * rel / (idx + 1)
+        p_stop *= 1.0 - rel
+    return total
+
+
+def cohen_kappa(pairs, categories, quadratic=False):
+    """Compute unweighted or quadratic-weighted Cohen's kappa over paired integer ratings."""
+    if not pairs:
+        return None
+    n = len(pairs)
+    k = len(categories)
+    if k <= 1:
+        return 1.0
+    index = {cat: i for i, cat in enumerate(categories)}
+    matrix = [[0] * k for _ in range(k)]
+    row_totals = [0] * k
+    col_totals = [0] * k
+    for a, b in pairs:
+        ia, ib = index[a], index[b]
+        matrix[ia][ib] += 1
+        row_totals[ia] += 1
+        col_totals[ib] += 1
+
+    span = float((k - 1) ** 2) if quadratic else 1.0
+    obs_disagree = 0.0
+    exp_disagree = 0.0
+    for i in range(k):
+        for j in range(k):
+            if i == j:
+                continue
+            weight = ((i - j) ** 2) / span if quadratic else 1.0
+            obs_disagree += weight * (matrix[i][j] / n)
+            exp_disagree += weight * (row_totals[i] * col_totals[j]) / (n * n)
+    if exp_disagree == 0.0:
+        return 1.0 if obs_disagree == 0.0 else 0.0
+    return round(1.0 - obs_disagree / exp_disagree, 6)
+
+
+def exact_sign_test_pvalue(wins: int, losses: int) -> float:
+    """Two-sided exact binomial sign-test p-value without external dependencies."""
+    trials = wins + losses
+    if trials == 0:
+        return 1.0
+    tail = min(wins, losses)
+    prob = sum(math.comb(trials, k) for k in range(tail + 1)) / (2 ** trials)
+    return round(min(1.0, 2.0 * prob), 6)
+
+
+def paired_bootstrap(deltas: list[float], seed: str, resamples: int = 1000) -> dict:
+    if not deltas:
+        return {
+            "pairs": 0, "meanDelta": None, "ci95": [None, None],
+            "pValue": None, "wins": 0, "losses": 0, "ties": 0,
+        }
+    wins = sum(1 for d in deltas if d > 1e-12)
+    losses = sum(1 for d in deltas if d < -1e-12)
+    ties = len(deltas) - wins - losses
+    rng = random.Random(seed)
+    n = len(deltas)
+    means = sorted(
+        sum(deltas[rng.randrange(n)] for _ in range(n)) / n
+        for _ in range(resamples)
+    )
+    low = means[max(0, int(0.025 * resamples))]
+    high = means[min(resamples - 1, int(0.975 * resamples))]
+    return {
+        "pairs": n,
+        "meanDelta": round(mean(deltas), 6),
+        "ci95": [round(low, 6), round(high, 6)],
+        "pValue": exact_sign_test_pvalue(wins, losses),
+        "wins": wins,
+        "losses": losses,
+        "ties": ties,
+    }
+
+
+def _summarize_cases(cases, method, scored):
+    hits, ndcg10, ndcg5, mrr10, err10, prec5, recall, supported = [], [], [], [], [], [], [], []
+    per_case_ndcg10 = {}
+    per_case_hit5 = {}
+    shown, available = Counter(), Counter()
+    for case in cases:
+        key = case["id"]
+        rows = case["rankings"][method][:10]
+        full = case["rankings"]["full"][:10]
+        values = [scored[key, ident, ""] for ident in rows]
+        pool = set().union(*(ids[:10] for ids in case["rankings"].values()))
+        pooled_sorted = sorted((scored[key, ident, ""] for ident in pool), reverse=True)
+        ideal10 = dcg(pooled_sorted, 10)
+        ideal5 = dcg(pooled_sorted, 5)
+        if ideal10:
+            val10 = dcg(values, 10) / ideal10
+            ndcg10.append(val10)
+            per_case_ndcg10[key] = val10
+        if ideal5:
+            ndcg5.append(dcg(values, 5) / ideal5)
+        if full:
+            recall.append(len(set(rows).intersection(full)) / len(full))
+        hit = any(v >= 2 for v in values[:5])
+        hits.append(hit)
+        per_case_hit5[key] = float(hit)
+        mrr10.append(reciprocal_rank(values))
+        err10.append(expected_reciprocal_rank(values))
+        prec5.append(sum(1 for v in values[:5] if v >= 2) / 5.0)
+        supported.extend(scored[key, ident, method]
+                         for ident in case.get("reasons", {}).get(method, {}))
+        items = case["candidates"]
+        available.update({v["discipline"] for v in items.values() if v["eligible"]})
+        shown.update({items[i]["discipline"] for i in rows})
+    summary = {
+        "cases": len(cases),
+        "hit@5": mean(hits),
+        "precision@5": mean(prec5),
+        "mrr@10": mean(mrr10),
+        "err@10": mean(err10),
+        "ndcg@5": mean(ndcg5) if ndcg5 else None,
+        "ndcg@10": mean(ndcg10) if ndcg10 else None,
+        "ndcgCases": len(ndcg10),
+        "recall@10": mean(recall) if recall else None,
+        "recallCases": len(recall),
+        "reasonAccuracy": mean(supported) if supported else None,
+        "reasons": len(supported),
+        "disciplineCoverage": {k: shown[k] / n for k, n in sorted(available.items())},
+    }
+    return summary, per_case_ndcg10, per_case_hit5
 
 
 def compare(source, labels, repeat=None):
     scored = grades(source, labels)
+    fingerprint = digest(source)
     groups = defaultdict(list)
     for case in source["cases"]:
         groups[case["group"]].append(case)
-    report = {"releaseId": source["releaseId"], "fingerprint": digest(source), "groups": {}}
+    report = {"releaseId": source["releaseId"], "fingerprint": fingerprint, "groups": {}, "overall": {}, "significance": {}}
     if repeat is not None:
         check(labels["round"] != repeat["round"], "use a different repeat round")
         again = grades(source, repeat)
-        report["repeat"] = {"labels": len(scored), "disagreements": sum(
-            grade != again[key] for key, grade in scored.items())}
+        disagreements = sum(grade != again[key] for key, grade in scored.items())
+        rel_pairs = [(grade, again[key]) for key, grade in scored.items() if not key[2]]
+        reason_pairs = [(grade, again[key]) for key, grade in scored.items() if key[2]]
+        report["repeat"] = {
+            "labels": len(scored),
+            "disagreements": disagreements,
+            "agreementRate": round(1.0 - disagreements / len(scored), 6) if scored else 1.0,
+            "cohenKappa": cohen_kappa(rel_pairs, [0, 1, 2, 3], quadratic=False),
+            "weightedKappa": cohen_kappa(rel_pairs, [0, 1, 2, 3], quadratic=True),
+            "reasonKappa": cohen_kappa(reason_pairs, [0, 1], quadratic=False),
+        }
+
+    all_methods = sorted(source["cases"][0]["rankings"])
+    overall_ndcg = {}
+    overall_hits = {}
+    for method in all_methods:
+        summary, case_ndcg, case_hit = _summarize_cases(source["cases"], method, scored)
+        report["overall"][method] = summary
+        overall_ndcg[method] = case_ndcg
+        overall_hits[method] = case_hit
+
     for group, cases in groups.items():
         by_method = report["groups"][group] = {}
-        for method in sorted(cases[0]["rankings"]):
-            hits, ndcg, recall, supported = [], [], [], []
-            shown, available = Counter(), Counter()
-            for case in cases:
-                key = case["id"]
-                rows = case["rankings"][method][:10]
-                full = case["rankings"]["full"][:10]
-                values = [scored[key, ident, ""] for ident in rows]
-                pool = set().union(*(ids[:10] for ids in case["rankings"].values()))
-                ideal = dcg(sorted((scored[key, ident, ""] for ident in pool), reverse=True))
-                if ideal:
-                    ndcg.append(dcg(values) / ideal)
-                if full:
-                    recall.append(len(set(rows).intersection(full)) / len(full))
-                hits.append(any(v >= 2 for v in values[:5]))
-                supported.extend(scored[key, ident, method]
-                                 for ident in case.get("reasons", {}).get(method, {}))
-                items = case["candidates"]
-                available.update({v["discipline"] for v in items.values() if v["eligible"]})
-                shown.update({items[i]["discipline"] for i in rows})
-            by_method[method] = {
-                "cases": len(cases), "hit@5": mean(hits),
-                "ndcg@10": mean(ndcg) if ndcg else None, "ndcgCases": len(ndcg),
-                "recall@10": mean(recall) if recall else None, "recallCases": len(recall),
-                "reasonAccuracy": mean(supported) if supported else None, "reasons": len(supported),
-                "disciplineCoverage": {k: shown[k] / n for k, n in sorted(available.items())},
+        for method in all_methods:
+            summary, _, _ = _summarize_cases(cases, method, scored)
+            by_method[method] = summary
+
+    if "v1" in overall_ndcg:
+        base_ndcg = overall_ndcg["v1"]
+        base_hit = overall_hits["v1"]
+        for method in all_methods:
+            if method == "v1":
+                continue
+            shared_ndcg = sorted(set(base_ndcg).intersection(overall_ndcg[method]))
+            ndcg_deltas = [overall_ndcg[method][k] - base_ndcg[k] for k in shared_ndcg]
+            shared_hits = sorted(set(base_hit).intersection(overall_hits[method]))
+            hit_deltas = [overall_hits[method][k] - base_hit[k] for k in shared_hits]
+            report["significance"][f"{method}_vs_v1"] = {
+                "ndcg@10": paired_bootstrap(ndcg_deltas, f"{fingerprint}:ndcg:{method}"),
+                "hit@5": paired_bootstrap(hit_deltas, f"{fingerprint}:hit:{method}"),
             }
     return report
 
