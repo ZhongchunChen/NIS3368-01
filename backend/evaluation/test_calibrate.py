@@ -2,7 +2,11 @@
 cross-validated adaptive weight calibration, PII guards, and promotion gates."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import tempfile
+from copy import deepcopy
 from pathlib import Path
 import unittest
 
@@ -11,6 +15,8 @@ from backend.evaluation.calibrate import (
     GatePolicy,
     calibrate_weights,
     evaluate_promotion_gate,
+    evaluate_ranked_cases,
+    main,
     rank_case_go_parity,
     render_markdown_summary,
     score_candidate_go_parity,
@@ -91,7 +97,7 @@ class ScientificEvaluationTests(unittest.TestCase):
                     f"cand_target_{idx}": {
                         "eligible": True,
                         "grade": 3,
-                        "metrics": {"semantic": 0.75, "school": 1.0, "citations": 0.15},
+                        "metrics": {"semantic": 0.75 + idx / 100, "school": 1.0, "citations": 0.15},
                     },
                     f"cand_high_cite_{idx}": {
                         "eligible": True,
@@ -128,7 +134,7 @@ class ScientificEvaluationTests(unittest.TestCase):
                     "id": f"q{i}",
                     "releaseId": "gate-01",
                     "group": "研究方向" if i % 2 == 0 else "招生",
-                    "profile": "研究多模态推理与视觉语言导航。",
+                    "profile": ["多模态推理", "语言导航", "图像问答", "机器人定位", "视听融合", "室内路径规划"][i],
                     "candidates": {
                         "a": {"discipline": "cs", "eligible": True, "evidence": ["研究视觉语言导航与具身推理。"]},
                         "b": {"discipline": "cs", "eligible": True, "evidence": ["研究数据库事务调度。"]},
@@ -146,6 +152,13 @@ class ScientificEvaluationTests(unittest.TestCase):
         promoted = evaluate_promotion_gate(multi_source, r1, repeat=r2)
         self.assertEqual(promoted["verdict"], "promote")
         self.assertIn("PASS", render_markdown_summary(promoted))
+
+        duplicates = deepcopy(multi_source)
+        for case in duplicates["cases"]:
+            case["profile"] = "研究多模态推理与视觉语言导航。"
+        same = evaluate_promotion_gate(duplicates, self._grade(duplicates))
+        self.assertEqual(same["verdict"], "hold")
+        self.assertFalse(same["checks"][0]["observed"]["uniqueObservations"])
 
         # 2. Unfaithful LLM explanations -> reject
         bad_reasons = self._grade(multi_source, 1, relevant_id="a", reason_ok=0)
@@ -166,6 +179,94 @@ class ScientificEvaluationTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 verify_privacy(json.loads(json.dumps(leaked)))
+
+
+    def test_zero_relevance_or_insufficient_pairs_hold(self):
+        for positive in ("missing", "a"):
+            labels = self._grade(self.source, relevant_id=positive)
+            result = evaluate_promotion_gate(self.source, labels)
+            self.assertEqual(result["verdict"], "hold")
+            check = next(c for c in result["checks"] if c["gate"] == "overall_ndcg10")
+            self.assertFalse(check["passed"])
+            self.assertEqual(check["observed"]["pairs"], int(positive == "a"))
+            if positive == "missing":
+                self.assertIsNone(check["observed"]["delta"])
+                self.assertIsNone(check["observed"]["ci95Low"])
+        self.assertIsNone(cohen_kappa([(3, 3), (3, 3)], [0, 1, 2, 3], quadratic=True))
+
+    def test_paired_comparison_uses_selected_baseline(self):
+        first = self._grade(self.source)
+        report = compare(self.source, first, baseline="full")
+        self.assertEqual(report["baseline"], "full")
+        self.assertEqual(report["significance"]["v2_vs_full"]["ndcg@10"]["ci95"], [0.0, 0.0])
+        self.assertEqual(report["significance"]["v1_vs_full"]["ndcg@10"]["ci95"], [-1.0, -1.0])
+        result = evaluate_promotion_gate(self.source, first, baseline="full")
+        self.assertEqual(result["verdict"], "hold")
+        self.assertEqual(result["checks"][0]["observed"]["ci95Low"], 0)
+        for name in ("unknown", "v2"):
+            with self.assertRaises(ValueError):
+                evaluate_promotion_gate(self.source, first, baseline=name)
+
+    def test_gate_command_hold_is_not_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            form = Path(temp) / "labels.json"
+            form.write_text(json.dumps(self._grade(self.source)))
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                status = main(["gate", str(Path(__file__).with_name("example.json")), str(form)])
+            self.assertEqual(status, 3)
+            self.assertEqual(json.loads(output.getvalue())["verdict"], "hold")
+
+    def dataset(self):
+        return {"releaseId": "set-1", "metrics": ["semantic", "school"],
+                "incumbentWeights": {"semantic": 90, "school": 10},
+                "cases": [{"id": key, "candidates": {
+                    "a": {"metrics": {"semantic": value, "school": 1}, "grade": 3},
+                    "b": {"metrics": {"semantic": 1, "school": 0}, "grade": 0},
+                }} for key, value in (("q1", .1), ("q2", .2), ("q3", .3))]}
+
+    def test_calibration_never_promotes_tiny_or_ungraded_sets(self):
+        data = self.dataset()
+        result = calibrate_weights(data)
+        self.assertGreater(result["outOfFoldVsIncumbent"]["meanDelta"], 0)
+        self.assertEqual(result["verdict"], "hold")
+        for case in data["cases"]:
+            case["candidates"]["a"]["grade"] = 0
+        result = calibrate_weights(data)
+        self.assertIsNone(result["outOfFoldMetrics"]["ndcg@10"])
+        self.assertEqual(result["outOfFoldVsIncumbent"]["pairs"], 0)
+        self.assertEqual(result["verdict"], "hold")
+
+    def test_calibration_rejects_leaky_or_malformed_inputs(self):
+        for change in (
+            lambda d: d.pop("releaseId"),
+            lambda d: d["cases"][0].update(releaseId="other"),
+            lambda d: d["cases"][0].update(id="q2"),
+            lambda d: d["cases"][0].update(candidates=deepcopy(d["cases"][1]["candidates"])),
+            lambda d: d["metrics"].append("semantic"),
+            lambda d: d.update(incumbentWeights={"semantic": -1, "school": 101}),
+            lambda d: d["cases"][0]["candidates"]["a"].update(eligible="False"),
+            lambda d: d["cases"][0]["candidates"]["a"].update(grade=True),
+            lambda d: d["cases"][0]["candidates"]["a"]["metrics"].update(typo=.5),
+            lambda d: d["cases"][0]["candidates"]["a"]["metrics"].update(semantic=float("nan")),
+            lambda d: d["cases"][0]["candidates"]["a"]["metrics"].update(semantic=130),
+        ):
+            data = self.dataset()
+            change(data)
+            with self.assertRaises(ValueError):
+                calibrate_weights(data)
+        for flag in (dict(step=0), dict(folds=1), dict(min_semantic=110)):
+            with self.assertRaises(ValueError):
+                calibrate_weights(self.dataset(), **flag)
+
+    def test_ideal_ranking_respects_identity_and_eligibility(self):
+        data = self.dataset()
+        for case in data["cases"]:
+            candidate = case["candidates"]["a"]
+            candidate["personId"] = "same"
+            case["candidates"]["alias"] = deepcopy(candidate)
+            case["candidates"]["excluded"] = dict(candidate, eligible=False, personId="other")
+        ev = evaluate_ranked_cases(data["cases"], {"semantic": 10, "school": 90}, tuple(data["metrics"]))
+        self.assertEqual(ev["ndcg@10"], 1.0)
 
 
 if __name__ == "__main__":

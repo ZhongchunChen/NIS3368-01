@@ -43,7 +43,8 @@ def tasks(source):
     for case in source["cases"]:
         key, group = case["id"], case["group"]
         check(isinstance(case["profile"], str) and case["profile"].strip(), "invalid profile")
-        check(key and key not in seen and group, "missing group or duplicate case")
+        check(isinstance(key, str) and key.strip() == key and key and key not in seen
+              and isinstance(group, str) and group.strip(), "missing group or duplicate case")
         seen.add(key)
         check(case["releaseId"] == source["releaseId"], "mixed releases")
         items, rankings = case["candidates"], case["rankings"]
@@ -151,7 +152,7 @@ def cohen_kappa(pairs, categories, quadratic=False):
             obs_disagree += weight * (matrix[i][j] / n)
             exp_disagree += weight * (row_totals[i] * col_totals[j]) / (n * n)
     if exp_disagree == 0.0:
-        return 1.0 if obs_disagree == 0.0 else 0.0
+        return None  # No variation in the labels, chance-corrected agreement is undefined.
     return round(1.0 - obs_disagree / exp_disagree, 6)
 
 
@@ -244,7 +245,7 @@ def _summarize_cases(cases, method, scored):
     return summary, per_case_ndcg10, per_case_hit5
 
 
-def compare(source, labels, repeat=None):
+def compare(source, labels, repeat=None, *, baseline='v1'):
     scored = grades(source, labels)
     fingerprint = digest(source)
     groups = defaultdict(list)
@@ -281,20 +282,16 @@ def compare(source, labels, repeat=None):
             summary, _, _ = _summarize_cases(cases, method, scored)
             by_method[method] = summary
 
-    if "v1" in overall_ndcg:
-        base_ndcg = overall_ndcg["v1"]
-        base_hit = overall_hits["v1"]
-        for method in all_methods:
-            if method == "v1":
-                continue
-            shared_ndcg = sorted(set(base_ndcg).intersection(overall_ndcg[method]))
-            ndcg_deltas = [overall_ndcg[method][k] - base_ndcg[k] for k in shared_ndcg]
-            shared_hits = sorted(set(base_hit).intersection(overall_hits[method]))
-            hit_deltas = [overall_hits[method][k] - base_hit[k] for k in shared_hits]
-            report["significance"][f"{method}_vs_v1"] = {
-                "ndcg@10": paired_bootstrap(ndcg_deltas, f"{fingerprint}:ndcg:{method}"),
-                "hit@5": paired_bootstrap(hit_deltas, f"{fingerprint}:hit:{method}"),
-            }
+    check(baseline in overall_ndcg, "unknown baseline method")
+    report["baseline"] = baseline
+    for method in all_methods:
+        if method == baseline:
+            continue
+        comparison = report["significance"][f"{method}_vs_{baseline}"] = {}
+        for metric, values in (("ndcg@10", overall_ndcg), ("hit@5", overall_hits)):
+            shared = sorted(values[baseline].keys() & values[method].keys())
+            deltas = [values[method][k] - values[baseline][k] for k in shared]
+            comparison[metric] = paired_bootstrap(deltas, digest([fingerprint, metric, baseline, method]))
     return report
 
 
@@ -308,6 +305,7 @@ def main():
     report = command.add_parser("report")
     report.add_argument("labels", type=Path)
     report.add_argument("--repeat", type=Path)
+    report.add_argument("--baseline", default="v1")
     args = parser.parse_args()
     source = read(args.source)
     if args.mode == "prepare":
@@ -315,7 +313,7 @@ def main():
         with args.output.open("x", encoding="utf-8") as handle:
             json.dump(bundle, handle, ensure_ascii=False, indent=2)
     else:
-        result = compare(source, read(args.labels), read(args.repeat) if args.repeat else None)
+        result = compare(source, read(args.labels), read(args.repeat) if args.repeat else None, baseline=args.baseline)
         print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

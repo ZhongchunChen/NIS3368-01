@@ -6,7 +6,6 @@ Enforces privacy redaction invariants before running calibration or promotion ch
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
 from dataclasses import dataclass
 import itertools
 import json
@@ -138,11 +137,14 @@ def evaluate_ranked_cases(cases: list[dict], weights: dict[str, float], metric_o
         candidates = case["candidates"]
         ranked = rank_case_go_parity(candidates, weights, metric_order)[:10]
         rel = [int(candidates[i]["grade"]) for i in ranked]
-        eligible_grades = sorted(
-            (int(v["grade"]) for v in candidates.values() if v.get("eligible", True)),
-            reverse=True,
-        )
-        ideal = dcg(eligible_grades, 10)
+        # The ranked result contains at most one appointment per known person.
+        # The ideal list must be attainable under the same constraint.
+        best = {}
+        for ident, item in candidates.items():
+            if item.get("eligible", True):
+                key = ("person", item["personId"]) if item.get("personId") else ("appointment", ident)
+                best[key] = max(best.get(key, 0), item["grade"])
+        ideal = dcg(sorted(best.values(), reverse=True), 10)
         if ideal > 0:
             val = dcg(rel, 10) / ideal
             ndcgs.append(val)
@@ -158,7 +160,8 @@ def evaluate_ranked_cases(cases: list[dict], weights: dict[str, float], metric_o
     objective = 0.70 * mean_ndcg + 0.20 * mean_mrr + 0.10 * mean_hit
     return {
         "cases": len(cases),
-        "ndcg@10": round(mean_ndcg, 6),
+        "ndcg@10": round(mean_ndcg, 6) if ndcgs else None,
+        "ndcgCases": len(ndcgs),
         "mrr@10": round(mean_mrr, 6),
         "err@10": round(mean_err, 6),
         "hit@5": round(mean_hit, 6),
@@ -169,7 +172,11 @@ def evaluate_ranked_cases(cases: list[dict], weights: dict[str, float], metric_o
 
 def simplex_grid(keys: tuple[str, ...], step: int = 10, min_semantic: int = 10) -> list[dict[str, int]]:
     """Generate integer weight vectors on the 100-point simplex."""
-    check(1 <= step <= 50 and 100 % step == 0, "step must divide 100")
+    check(type(step) is int and 1 <= step <= 50 and 100 % step == 0, "step must divide 100")
+    check(type(min_semantic) is int and 0 <= min_semantic <= 100, "invalid semantic floor")
+    check(2 <= len(keys) <= 10 and len(set(keys)) == len(keys), "invalid or duplicate metrics")
+    check(math.comb(100 // step + len(keys) - 1, len(keys) - 1) <= 100000,
+          "weight grid is too large, increase step")
     units = 100 // step
     k = len(keys)
     vectors: list[dict[str, int]] = []
@@ -188,6 +195,62 @@ def simplex_grid(keys: tuple[str, ...], step: int = 10, min_semantic: int = 10) 
     return vectors
 
 
+def validate_calibration(dataset):
+    release = dataset.get("releaseId")
+    check(isinstance(release, str) and release.strip(), "missing calibration releaseId")
+    metrics = dataset.get("metrics")
+    check(isinstance(metrics, list) and all(isinstance(k, str) and k.strip() == k and k for k in metrics)
+          and len(set(metrics)) == len(metrics) >= 2, "invalid or duplicate metrics")
+    incumbent = dataset.get("incumbentWeights")
+    check(isinstance(incumbent, dict) and set(incumbent) == set(metrics)
+          and all(type(w) is int and 0 <= w <= 100 for w in incumbent.values())
+          and sum(incumbent.values()) == 100, "invalid incumbentWeights")
+    cases = dataset.get("cases")
+    check(isinstance(cases, list) and len(cases) >= 2, "need at least two calibration cases")
+    seen, observations = set(), set()
+    for case in cases:
+        key = case.get("id")
+        check(isinstance(key, str) and key.strip() == key and key and key not in seen,
+              "missing or duplicate calibration case ID")
+        seen.add(key)
+        check(case.get("releaseId", release) == release, "mixed calibration releases")
+        candidates = case.get("candidates")
+        check(isinstance(candidates, dict) and candidates, "missing calibration candidates")
+        for ident, item in candidates.items():
+            check(isinstance(ident, str) and ident.strip() and isinstance(item, dict), "invalid candidate")
+            check(type(item.get("eligible", True)) is bool and isinstance(item.get("personId", ""), str),
+                  "invalid eligibility or person ID")
+            g = item.get("grade")
+            check(type(g) is int and 0 <= g <= 3, "candidate grade must be int in 0..3")
+            values = item.get("metrics")
+            check(isinstance(values, dict) and values.keys() <= set(metrics), "unexpected candidate metrics")
+            for value in values.values():
+                check(value is None or (type(value) in (float, int) and (value == -1 or 0 <= value <= 1)),
+                      "metrics must be normalized scores or unknown")
+        # A renamed copy of the same query and observations is not independent.
+        profile = case.get("profile", "")
+        check(isinstance(profile, str), "invalid profile")
+        observations_key = sorted(digest([item.get("eligible", True),
+                                          [item["metrics"].get(k) for k in metrics]])
+                                  for item in candidates.values())
+        fingerprint = digest([" ".join(profile.casefold().split()), observations_key])
+        check(fingerprint not in observations, "duplicate calibration observations")
+        observations.add(fingerprint)
+    return tuple(metrics), cases, incumbent
+
+
+# Six non-tied pairs are the minimum for a two-sided exact sign test to
+# reach 5% even when every comparison favors the same method.
+MIN_PAIRS = 6
+MAX_P_VALUE = 0.05
+
+
+def sufficient_evidence(stat, minimum=MIN_PAIRS, max_p=MAX_P_VALUE):
+    return (stat["pairs"] >= minimum and stat["meanDelta"] is not None
+            and stat["ci95"][0] is not None and stat["pValue"] is not None
+            and stat["pValue"] <= max_p and stat["wins"] > stat["losses"])
+
+
 def calibrate_weights(
     dataset: dict,
     *,
@@ -197,20 +260,12 @@ def calibrate_weights(
 ) -> dict:
     """Cross-validated offline weight calibration preventing overfitting on small label sets."""
     verify_privacy(dataset)
-    metric_order = tuple(dataset["metrics"])
-    cases = list(dataset["cases"])
-    incumbent = {k: int(dataset["incumbentWeights"][k]) for k in metric_order}
-    check(len(metric_order) >= 2 and len(cases) >= 2, "need >=2 metrics and >=2 cases")
-    check(sum(incumbent.values()) == 100, "incumbentWeights must sum to 100")
-
-    for case in cases:
-        check(case.get("id") and case.get("candidates"), "invalid calibration case")
-        for item in case["candidates"].values():
-            g = item.get("grade")
-            check(type(g) is int and 0 <= g <= 3, "candidate grade must be int in 0..3")
-
+    metric_order, cases, incumbent = validate_calibration(dataset)
+    check(type(folds) is int and folds >= 2, "folds must be at least two")
     grid = simplex_grid(metric_order, step=step, min_semantic=min_semantic)
-    k_folds = min(max(2, folds), len(cases))
+    k_folds = min(folds, len(cases))
+    if incumbent not in grid and incumbent.get("semantic", min_semantic) >= min_semantic:
+        grid.append(incumbent)
 
     # Deterministic stratified assignment across groups so every fold stays balanced.
     ordered_cases = sorted(cases, key=lambda c: (str(c.get("group", "")), str(c["id"])))
@@ -248,8 +303,8 @@ def calibrate_weights(
         for cid, val in val_eval["perCaseNdcg"].items():
             oof_by_case[cid] = val
             oof_ndcgs.append(val)
-        oof_mrrs.append(val_eval["mrr@10"])
-        oof_hits.append(val_eval["hit@5"])
+        oof_mrrs.extend([val_eval["mrr@10"]] * len(val_cases))
+        oof_hits.extend([val_eval["hit@5"]] * len(val_cases))
 
     recommended = pick_best(ordered_cases)
     incumbent_eval = evaluate_ranked_cases(ordered_cases, incumbent, metric_order)
@@ -259,16 +314,18 @@ def calibrate_weights(
     oof_deltas = [oof_by_case[cid] - incumbent_eval["perCaseNdcg"][cid] for cid in shared_ids]
     bootstrap = paired_bootstrap(oof_deltas, digest([dataset.get("releaseId", ""), "calibrate"]))
 
-    oof_mean_ndcg = round(mean(oof_ndcgs), 6) if oof_ndcgs else 0.0
+    oof_mean_ndcg = round(mean(oof_ndcgs), 6) if oof_ndcgs else None
     verdict = "hold"
     if recommended != incumbent:
-        if bootstrap["meanDelta"] is not None and bootstrap["meanDelta"] > 0 and (bootstrap["ci95"][0] or 0) >= -0.01:
+        if (sufficient_evidence(bootstrap) and bootstrap["meanDelta"] > 0
+                and bootstrap["ci95"][0] >= -0.01):
             verdict = "promote"
         elif bootstrap["meanDelta"] is not None and bootstrap["meanDelta"] < -0.01:
             verdict = "reject"
 
     return {
-        "releaseId": dataset.get("releaseId", "offline"),
+        "releaseId": dataset["releaseId"],
+        "fingerprint": digest(dataset),
         "discipline": dataset.get("discipline", "mixed"),
         "folds": k_folds,
         "gridSize": len(grid),
@@ -278,6 +335,7 @@ def calibrate_weights(
         "inSampleMetrics": {k: v for k, v in full_fit_eval.items() if k != "perCaseNdcg"},
         "outOfFoldMetrics": {
             "ndcg@10": oof_mean_ndcg,
+            "ndcgCases": len(oof_ndcgs),
             "mrr@10": round(mean(oof_mrrs), 6) if oof_mrrs else 0.0,
             "hit@5": round(mean(oof_hits), 6) if oof_hits else 0.0,
         },
@@ -295,6 +353,8 @@ class GatePolicy:
     max_hit5_drop: float = 0.02
     min_reason_accuracy: float = 0.85
     min_weighted_kappa: float = 0.60
+    min_pairs: int = MIN_PAIRS
+    max_p_value: float = MAX_P_VALUE
 
 
 def evaluate_promotion_gate(
@@ -312,7 +372,8 @@ def evaluate_promotion_gate(
     if repeat is not None:
         verify_privacy(repeat)
 
-    report = compare(source, labels, repeat)
+    check(candidate != baseline, "candidate and baseline must differ")
+    report = compare(source, labels, repeat, baseline=baseline)
     check(candidate in report["overall"] and baseline in report["overall"], "unknown candidate or baseline method")
 
     cand_overall = report["overall"][candidate]
@@ -324,7 +385,7 @@ def evaluate_promotion_gate(
     # 1. Annotation reliability gate (when repeat round is supplied)
     if "repeat" in report:
         w_kappa = report["repeat"]["weightedKappa"]
-        passed = w_kappa is None or w_kappa >= policy.min_weighted_kappa
+        passed = w_kappa is not None and w_kappa >= policy.min_weighted_kappa
         if not passed:
             needs_hold = True
         checks_out.append({
@@ -335,23 +396,26 @@ def evaluate_promotion_gate(
         })
 
     # 2. Overall NDCG@10 non-inferiority / improvement & CI gate
-    cand_ndcg = cand_overall["ndcg@10"]
-    base_ndcg = base_overall["ndcg@10"]
-    ndcg_delta = (cand_ndcg - base_ndcg) if (cand_ndcg is not None and base_ndcg is not None) else 0.0
-    sig_key = f"{candidate}_vs_{baseline}"
-    ci_low = None
-    if sig_key in report["significance"]:
-        ci_low = report["significance"][sig_key]["ndcg@10"]["ci95"][0]
-    ndcg_ok = ndcg_delta >= policy.min_ndcg_delta and (ci_low is None or ci_low >= policy.ci95_lower_tolerance)
-    if ndcg_delta < -abs(policy.ci95_lower_tolerance):
+    comparison = report["significance"][f"{candidate}_vs_{baseline}"]["ndcg@10"]
+    ndcg_delta = comparison["meanDelta"]
+    ci_low = comparison["ci95"][0]
+    independent = {digest([" ".join(c["profile"].casefold().split()),
+                           sorted(digest(item) for item in c["candidates"].values())])
+                   for c in source["cases"]}
+    unique = len(independent) == len(source["cases"])
+    ndcg_ok = (unique and sufficient_evidence(comparison, policy.min_pairs, policy.max_p_value)
+               and ndcg_delta >= policy.min_ndcg_delta and ci_low >= policy.ci95_lower_tolerance)
+    if ndcg_delta is not None and ndcg_delta < -abs(policy.ci95_lower_tolerance):
         hard_fail = True
     elif not ndcg_ok:
         needs_hold = True
     checks_out.append({
         "gate": "overall_ndcg10",
         "passed": ndcg_ok,
-        "observed": {"delta": round(ndcg_delta, 6), "ci95Low": ci_low},
-        "threshold": f"delta >= {policy.min_ndcg_delta} and ci95Low >= {policy.ci95_lower_tolerance}",
+        "observed": {"delta": ndcg_delta, "ci95Low": ci_low, "pairs": comparison["pairs"],
+                     "pValue": comparison["pValue"], "uniqueObservations": unique},
+        "threshold": (f"unique pairs >= {policy.min_pairs}, wins > losses, p <= {policy.max_p_value}, "
+                      f"delta >= {policy.min_ndcg_delta}, ci95Low >= {policy.ci95_lower_tolerance}"),
     })
 
     # 3. Top-5 Hit gate
@@ -369,6 +433,7 @@ def evaluate_promotion_gate(
     # 4. Per-stratum non-regression guardrail
     worst_group = None
     worst_drop = 0.0
+    unmeasured = []
     for group_name, by_method in report["groups"].items():
         g_cand = by_method[candidate]["ndcg@10"]
         g_base = by_method[baseline]["ndcg@10"]
@@ -377,13 +442,17 @@ def evaluate_promotion_gate(
             if drop > worst_drop:
                 worst_drop = drop
                 worst_group = group_name
-    stratum_ok = worst_drop <= policy.max_group_ndcg_drop
-    if not stratum_ok:
+        else:
+            unmeasured.append(group_name)
+    stratum_ok = not unmeasured and worst_drop <= policy.max_group_ndcg_drop
+    if worst_drop > policy.max_group_ndcg_drop:
         hard_fail = True
+    if unmeasured:
+        needs_hold = True
     checks_out.append({
         "gate": "stratum_non_regression",
         "passed": stratum_ok,
-        "observed": {"worstGroup": worst_group, "maxDrop": round(worst_drop, 6)},
+        "observed": {"worstGroup": worst_group, "maxDrop": round(worst_drop, 6), "unmeasured": unmeasured},
         "threshold": f"maxDrop <= {policy.max_group_ndcg_drop}",
     })
 
@@ -478,7 +547,7 @@ def main(argv: list[str] | None = None) -> int:
             baseline=args.baseline,
         )
         print(render_markdown_summary(out) if args.markdown else json.dumps(out, ensure_ascii=False, indent=2))
-        return 0 if out["verdict"] != "reject" else 1
+        return {"promote": 0, "hold": 3, "reject": 1}[out["verdict"]]
     out = calibrate_weights(
         read(args.dataset),
         step=args.step,
