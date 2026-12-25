@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -67,7 +68,7 @@ func (h *V2) catalog(c *gin.Context) *directory {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.current != nil && h.current.ID == cat.ID {
+	if h.current != nil && h.current.ID == cat.ID && maps.Equal(h.current.Unavailable, cat.Unavailable) {
 		return h.current
 	}
 	registry := h.Registry
@@ -221,7 +222,29 @@ func distinct(values []string, valid func(string) bool) bool {
 	return true
 }
 
-func (dir *directory) valid(f filters, disc []string) bool {
+// Explicit selections must resolve in full. An unfiltered request can still
+// use the other available subjects during a first import or a read failure.
+func (dir *directory) checkSubjects(c *gin.Context, ids []string) bool {
+	if !distinct(ids, func(id string) bool { return dir.engines[id] != nil || dir.Unavailable[id] != 0 }) {
+		bad(c)
+		return false
+	}
+	var issue d.SnapshotIssue
+	for _, id := range ids {
+		issue = max(issue, dir.Unavailable[id])
+	}
+	switch issue {
+	case d.UnreadableSnapshot:
+		response.ServiceUnavailable(c, "所选学科的导师数据加载失败，请稍后重试。")
+	case d.MissingSnapshot:
+		response.Error(c, http.StatusServiceUnavailable, response.CodeNoSnapshot, "所选学科暂无可用的导师数据。")
+	default:
+		return true
+	}
+	return false
+}
+
+func (dir *directory) validFilters(f filters, disc []string) bool {
 	active := disc
 	if len(active) == 0 {
 		active = dir.subjects
@@ -232,7 +255,7 @@ func (dir *directory) valid(f filters, disc []string) bool {
 	if f.Bio != nil && !f.Bio.Empty() && (!slices.Contains(active, d.Bio) || !f.Bio.Valid()) {
 		return false
 	}
-	return validDegree(f.Degree, f.Year) && distinct(disc, func(id string) bool { return dir.engines[id] != nil }) && distinct(f.Schools, func(k string) bool { return dir.schools[k] != "" }) && distinct(f.Fields, func(k string) bool { return slices.Contains(dir.fields, k) }) && len([]rune(f.Query)) <= 200
+	return validDegree(f.Degree, f.Year) && distinct(f.Schools, func(k string) bool { return dir.schools[k] != "" }) && distinct(f.Fields, func(k string) bool { return slices.Contains(dir.fields, k) }) && len([]rune(f.Query)) <= 200
 }
 
 func (dir *directory) selectEntries(f filters, ids, subjects []string) []*d.Entry {
@@ -428,7 +451,10 @@ func (h *V2) Advisors(c *gin.Context) {
 		bad(c)
 		return
 	}
-	if !dir.valid(f, q["discipline"]) || !distinct(q["id"], func(k string) bool {
+	if !dir.checkSubjects(c, q["discipline"]) {
+		return
+	}
+	if !dir.validFilters(f, q["discipline"]) || !distinct(q["id"], func(k string) bool {
 		prefix, id, ok := strings.Cut(k, "__")
 		return ok && dir.engines[prefix] != nil && IsValidSlug(id)
 	}) {

@@ -14,11 +14,17 @@ async function run() {
     });
     const payload = await res.json();
     assert.equal(res.status, status, JSON.stringify(payload.error));
-    return { data: payload.data, cookie: res.headers.get("set-cookie")?.split(";")[0] };
+    return { data: payload.data, error: payload.error, cookie: res.headers.get("set-cookie")?.split(";")[0] };
   };
   const remaining = async () => (await call("/api/v2/usage")).data.remaining;
   const initial = await remaining();
   const { data: catalog } = await call("/api/v2/disciplines");
+  assert.ok(!catalog.items.some((item) => item.id === "bio"));
+  assert.equal((await call("/api/v2/advisors?discipline=bio", null, {}, 503)).error.code, "no_snapshot");
+  await call("/api/v2/advisors?discipline=math", null, {}, 400);
+  const absent = { disciplineIds: ["cs", "bio"], direction: "robotics", releaseId: catalog.releaseId };
+  assert.equal((await call("/api/v2/matches", absent, {}, 503)).error.code, "no_snapshot");
+  assert.equal(await remaining(), initial);
   if (catalog.items.some((item) => item.id === "microelectronics")) {
     // Partial indexing cannot charge the guest or imply semantic coverage of both subjects.
     const mixed = await call("/api/v2/matches", { direction: "robotics", releaseId: catalog.releaseId });

@@ -41,16 +41,26 @@ type Entry struct {
 	Research   string                  `json:"research"`
 }
 
+// SnapshotIssue is kept outside the public catalog and its release hash.
+// No SQL or source error details are retained.
+type SnapshotIssue uint8
+
+const (
+	MissingSnapshot SnapshotIssue = iota + 1
+	UnreadableSnapshot
+)
+
 type Catalog struct {
-	Sources          map[string]Window     `json:"sources,omitempty"`
-	RankingProviders []RankingProviderInfo `json:"rankingProviders,omitempty"`
-	ID               string                `json:"-"`
-	Date             string                `json:"snapshotDate"`
-	Version          string                `json:"rankingVersion"`
-	First            int                   `json:"firstYear"`
-	Last             int                   `json:"lastYear"`
-	Entries          []Entry               `json:"entries"`
-	ByID             map[string]*Entry     `json:"-"`
+	Unavailable      map[string]SnapshotIssue `json:"-"`
+	Sources          map[string]Window        `json:"sources,omitempty"`
+	RankingProviders []RankingProviderInfo    `json:"rankingProviders,omitempty"`
+	ID               string                   `json:"-"`
+	Date             string                   `json:"snapshotDate"`
+	Version          string                   `json:"rankingVersion"`
+	First            int                      `json:"firstYear"`
+	Last             int                      `json:"lastYear"`
+	Entries          []Entry                  `json:"entries"`
+	ByID             map[string]*Entry        `json:"-"`
 }
 
 type Store struct {
@@ -140,6 +150,7 @@ func (c *Catalog) validate() error {
 func loadAvailable(ctx context.Context, enabled []string, load func(string, *Catalog) error) (*Catalog, error) {
 	var combined *Catalog
 	var loadErr error
+	unavailable := make(map[string]SnapshotIssue)
 	for _, id := range IDs() {
 		if !slices.Contains(enabled, id) {
 			continue
@@ -156,7 +167,10 @@ func loadAvailable(ctx context.Context, enabled []string, load func(string, *Cat
 			err = part.validate()
 		}
 		if err != nil {
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				unavailable[id] = MissingSnapshot
+			} else {
+				unavailable[id] = UnreadableSnapshot
 				loadErr = err
 				slog.Warn("skipping unavailable snapshot", "discipline", id, "error_type", fmt.Sprintf("%T", err))
 			}
@@ -185,5 +199,6 @@ func loadAvailable(ctx context.Context, enabled []string, load func(string, *Cat
 			return nil, err
 		}
 	}
+	combined.Unavailable = unavailable
 	return combined, nil
 }

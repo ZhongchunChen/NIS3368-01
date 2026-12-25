@@ -118,6 +118,22 @@ func TestAvailableDisciplines(t *testing.T) {
 	if err != nil || len(c.ByID) != 2 || len(c.Sources) != 2 || c.ByID["cs__a"] != &c.Entries[0] || c.ByID["bio__a"] != &c.Entries[1] || c.WindowFor("cs").First != 2022 || c.WindowFor(Bio).First != 2021 {
 		t.Fatalf("bad mixed catalog: %+v, %v", c, err)
 	}
+	if len(c.Unavailable) != 2 || c.Unavailable["math"] != UnreadableSnapshot || c.Unavailable[Micro] != UnreadableSnapshot {
+		t.Fatal(c.Unavailable)
+	}
+	c, err = loadAvailable(context.Background(), []string{"cs", Bio}, func(id string, c *Catalog) error {
+		if id == Bio {
+			return gorm.ErrRecordNotFound
+		}
+		return load(id, c)
+	})
+	if err != nil || len(c.Unavailable) != 1 || c.Unavailable[Bio] != MissingSnapshot {
+		t.Fatal(err, c)
+	}
+	public, err := json.Marshal(c)
+	if err != nil || strings.Contains(string(public), `"bio"`) {
+		t.Fatal("missing snapshot status leaked into release", err, string(public))
+	}
 	c, err = loadAvailable(context.Background(), []string{"math", Bio}, load)
 	if err != nil || len(c.ByID) != 1 || c.First != 2021 {
 		t.Fatal(c, err)

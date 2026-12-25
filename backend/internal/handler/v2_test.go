@@ -82,6 +82,48 @@ func TestV2Catalog(t *testing.T) {
 	}
 }
 
+func TestV2PartialCatalog(t *testing.T) {
+	h := fixtureV2()
+	cat := h.Source.(fakeRelease).cat
+	cat.Unavailable = map[string]d.SnapshotIssue{d.Bio: d.MissingSnapshot, "math": d.UnreadableSnapshot}
+	router := gin.New()
+	router.GET("/advisors", h.Advisors)
+	router.GET("/disciplines", h.Disciplines)
+	router.POST("/matches", h.Match)
+	check := func(url, body string, status int, expect string) {
+		t.Helper()
+		method := "GET"
+		if body != "" {
+			method = "POST"
+		}
+		req := httptest.NewRequest(method, url, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != status || !strings.Contains(w.Body.String(), expect) {
+			t.Fatalf("%s %s: %d %s", url, body, w.Code, w.Body)
+		}
+	}
+	check("/disciplines", "", 200, `"id":"cs"`)
+	check("/advisors", "", 200, "cs__a")
+	check("/advisors?discipline=cs", "", 200, "cs__a")
+	check("/advisors?discipline=bio", "", 503, "no_snapshot")
+	check("/advisors?discipline=cs&discipline=bio", "", 503, "no_snapshot")
+	check("/advisors?discipline=bio&discipline=math", "", 503, "service_unavailable")
+	for _, invalid := range []string{"bio", "incorrect", d.Micro} {
+		check("/advisors?discipline=bio&discipline="+invalid, "", 400, "invalid_parameter")
+	}
+	check("/matches", `{"direction":"test","disciplineIds":["bio"]}`, 503, "no_snapshot")
+	check("/matches", `{"direction":"test","disciplineIds":["math"]}`, 503, "service_unavailable")
+	check("/matches", `{"direction":"test","disciplineIds":["unknown"]}`, 400, "invalid_parameter")
+
+	// The release ID stays stable when only an unavailable source changes.
+	next := *cat
+	next.Unavailable = map[string]d.SnapshotIssue{d.Bio: d.UnreadableSnapshot}
+	h.Source = fakeRelease{&next}
+	check("/advisors?discipline=bio", "", 503, "service_unavailable")
+}
+
 type testRetrieval struct{ calls int }
 
 func (m *testRetrieval) RecallV2(ctx context.Context, release, text string, ids []string, snapshots map[string]string, requestID string) (map[string]float64, error) {

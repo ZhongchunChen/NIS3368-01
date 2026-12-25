@@ -81,7 +81,7 @@ def main():
         subprocess.run(["go", "build", "-o", executable, "./cmd/server"], cwd=ROOT / "backend", check=True)
         ai = port()
         test_env = dict(base, APP_ENV="test", INTERNAL_API_TOKEN=secrets.token_hex(24),
-                        V2_DISCIPLINES="cs,microelectronics", AI_SERVICE_PORT=ai)
+                        V2_DISCIPLINES="cs,microelectronics,bio", AI_SERVICE_PORT=ai)
         stack.enter_context(server([sys.executable, "-B", "tests/offline_server.py"], ROOT / "ai",
                                    dict(test_env, PYTHONPATH=str(ROOT / "ai")), ai, "/healthz"))
         web = port()

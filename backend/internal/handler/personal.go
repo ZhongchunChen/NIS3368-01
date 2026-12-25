@@ -280,6 +280,9 @@ func (h *V2) Match(c *gin.Context) {
 		return
 	}
 	subjects := req.Disciplines
+	if !dir.checkSubjects(c, subjects) {
+		return
+	}
 	if len(subjects) == 0 {
 		subjects = dir.subjects
 	}
@@ -304,7 +307,7 @@ func (h *V2) Match(c *gin.Context) {
 		}
 	}
 	w := req.Weights
-	if !w.ValidFor(metrics) || !dir.valid(req.Filters, req.Disciplines) || !distinct(append(slices.Clone(p.First), p.Other...), func(k string) bool { return dir.schools[k] != "" }) || !validDegree(p.Degree, p.Year) {
+	if !w.ValidFor(metrics) || !dir.validFilters(req.Filters, req.Disciplines) || !distinct(append(slices.Clone(p.First), p.Other...), func(k string) bool { return dir.schools[k] != "" }) || !validDegree(p.Degree, p.Year) {
 		bad(c)
 		return
 	}
