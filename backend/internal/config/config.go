@@ -503,14 +503,12 @@ func buildMySQLDSN(user, password, host, port, database, tz string) string {
 }
 
 // NewLogger creates a structured zap logger configured for the current environment
-// and timezone.
+// and timezone with unified JSON field keys (ts, level, msg, caller) across all services.
 func NewLogger(cfg Config) (*zap.Logger, error) {
-	var zapCfg zap.Config
-	if cfg.AppEnv == "production" {
-		zapCfg = zap.NewProductionConfig()
-	} else {
-		zapCfg = zap.NewDevelopmentConfig()
-		zapCfg.Encoding = "json"
+	zapCfg := zap.NewProductionConfig()
+	if cfg.AppEnv != "production" {
+		zapCfg.Development = true
+		zapCfg.Sampling = nil
 	}
 
 	level, err := zapcore.ParseLevel(cfg.Log.Level)
@@ -524,6 +522,10 @@ func NewLogger(cfg Config) (*zap.Logger, error) {
 		loc = time.UTC
 	}
 	zapCfg.EncoderConfig.TimeKey = "ts"
+	zapCfg.EncoderConfig.LevelKey = "level"
+	zapCfg.EncoderConfig.MessageKey = "msg"
+	zapCfg.EncoderConfig.CallerKey = "caller"
+	zapCfg.EncoderConfig.EncodeLevel = zapcore.LowercaseLevelEncoder
 	zapCfg.EncoderConfig.EncodeTime = func(t time.Time, enc zapcore.PrimitiveArrayEncoder) {
 		enc.AppendString(t.In(loc).Format(time.RFC3339Nano))
 	}

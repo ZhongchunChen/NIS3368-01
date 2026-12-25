@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/mail"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +18,8 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
+
+var webhookReqIDOK = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // Event is normalized by the trusted mail gateway. Authenticated denotes a
 // validated sender at that gateway, never a client-supplied email header.
@@ -30,16 +34,30 @@ type Webhook struct {
 }
 
 func (h Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	reqID := strings.TrimSpace(r.Header.Get("X-Request-ID"))
+	if !webhookReqIDOK.MatchString(reqID) {
+		reqID = Random(16)
+	}
+	w.Header().Set("X-Request-ID", reqID)
+	status := http.StatusNoContent
+	kind := "unknown"
+	defer func() {
+		slog.Info("http request completed", "request_id", reqID, "route", "/receipts", "method", r.Method, "kind", kind, "status", status, "latency_ms", time.Since(started).Milliseconds())
+	}()
+
 	stamp := r.Header.Get("X-Mail-Time")
 	t, err := strconv.ParseInt(stamp, 10, 64)
 	now := time.Now().Unix()
 	if len(h.Key) < 32 || err != nil || t < now-300 || t > now+300 {
-		w.WriteHeader(401)
+		status = http.StatusUnauthorized
+		w.WriteHeader(status)
 		return
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 65536))
 	if err != nil {
-		w.WriteHeader(413)
+		status = http.StatusRequestEntityTooLarge
+		w.WriteHeader(status)
 		return
 	}
 	mac := hmac.New(sha256.New, h.Key)
@@ -47,19 +65,23 @@ func (h Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	mac.Write(data)
 	sig, err := hex.DecodeString(r.Header.Get("X-Mail-Signature"))
 	if err != nil || !hmac.Equal(sig, mac.Sum(nil)) {
-		w.WriteHeader(401)
+		status = http.StatusUnauthorized
+		w.WriteHeader(status)
 		return
 	}
 	var e Event
 	if json.Unmarshal(data, &e) != nil || !e.valid() {
-		w.WriteHeader(400)
+		status = http.StatusBadRequest
+		w.WriteHeader(status)
 		return
 	}
+	kind = e.Kind
 	if err := h.DB.WithContext(r.Context()).Transaction(e.apply); err != nil {
-		w.WriteHeader(503)
+		status = http.StatusServiceUnavailable
+		w.WriteHeader(status)
 		return
 	}
-	w.WriteHeader(204)
+	w.WriteHeader(status)
 }
 func (e Event) valid() bool {
 	a, err := mail.ParseAddress(e.Address)

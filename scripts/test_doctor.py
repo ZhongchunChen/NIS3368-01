@@ -122,3 +122,24 @@ class Checks(unittest.TestCase):
             errors = str(json.loads(out.getvalue())["errors"])
             for name in ("tls=true", "MAIL_KEYS", "gateway", "AI settings", "MATH_MYSQL"):
                 self.assertIn(name, errors)
+
+    def test_timeout_hierarchy_and_redis_noeviction_probes(self):
+        report = doctor.Report()
+        doctor.check_sql_assets(report)
+        self.assertFalse(report.errors, report.errors)
+
+        doctor.check_timeouts({"AI_SERVICE_TIMEOUT_SECONDS": "28"}, {"LLM_TIMEOUT_SECONDS": "28"}, report)
+        self.assertEqual(len(report.warnings), 2)
+        self.assertIn("<= 25", report.warnings[0])
+        self.assertIn("LLM_TIMEOUT_SECONDS", report.warnings[1])
+
+        def fake_redis(command, *, data=None):
+            self.assertNotIn(SENSITIVE, repr(command))
+            self.assertEqual(data, SENSITIVE + "\n")
+            return "maxmemory-policy\nallkeys-lru\n"
+
+        redis_report = doctor.Report()
+        with patch.object(doctor, "run", side_effect=fake_redis):
+            doctor.local_redis_probe(["docker", "compose"], SENSITIVE, redis_report)
+        self.assertIn("noeviction", str(redis_report.errors))
+        self.assertNotIn(SENSITIVE, str(redis_report))

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -39,7 +39,7 @@ func (w *Worker) Sweep(ctx context.Context) error {
  WHERE expires_at<=NOW() AND status IN ('pending','unknown','sending')`,
 		`UPDATE mail_outbox SET status='unknown',failure='lease_expired',lease_until=NULL WHERE status='sending' AND lease_until<NOW()`,
 		`DELETE FROM account_action_tokens WHERE expires_at<NOW()-INTERVAL 1 DAY LIMIT 1000`,
-		`INSERT INTO ops_metrics(day_key,metric,amount) VALUES(CURDATE(),'worker',1) ON DUPLICATE KEY UPDATE amount=amount+1`,
+		`INSERT INTO ops_metrics(day_key,metric,amount) VALUES(CURDATE(),'worker',1) ON DUPLICATE KEY UPDATE amount=amount+1,updated_at=NOW()`,
 	} {
 		if err := db.Exec(q).Error; err != nil {
 			return err
@@ -188,7 +188,7 @@ func (w *Worker) RunOne(ctx context.Context) error {
 		status = "failed"
 	}
 	if status == "failed" || status == "unknown" || failure == "key_error" {
-		log.Printf("mail alert job=%d class=%s", j.ID, failure)
+		slog.Warn("mail delivery alert", "job_id", j.ID, "status", status, "class", failure)
 	}
 	return db.Exec(`UPDATE mail_outbox SET status=?,failure=?,lease_until=NULL,
  payload_ciphertext=IF(? IN ('pending','unknown'),payload_ciphertext,NULL),
@@ -199,7 +199,7 @@ func (w *Worker) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		if time.Now().After(next) {
 			if w.Sweep(ctx) != nil {
-				log.Print("mail sweep failed")
+				slog.Warn("mail sweep failed")
 			}
 			next = time.Now().Add(30 * time.Second)
 		}
@@ -208,7 +208,7 @@ func (w *Worker) Run(ctx context.Context) {
 			continue
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			log.Print("mail queue unavailable")
+			slog.Warn("mail queue unavailable")
 		}
 		select {
 		case <-ctx.Done():

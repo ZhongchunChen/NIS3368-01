@@ -115,6 +115,24 @@ class Login:
     database: str
 
 
+def check_sql_assets(report: Report) -> None:
+    """Ensure all schema and least-privilege role SQL files exist on disk before deployment."""
+    sql_dir = ROOT / "database"
+    required = [
+        "schema.sql", "mail_admin.sql", "roles.sql",
+        "rankings_schema.sql", "rankings_roles.sql",
+        "governance.sql", "governance_roles.sql",
+    ]
+    for subject, spec in SPECS.items():
+        if subject == "cs":
+            continue
+        prefix = spec["prefix"].lower()
+        required.extend([f"{prefix}_schema.sql", f"{prefix}_roles.sql", f"{prefix}_admin.sql"])
+    for filename in required:
+        path = sql_dir / filename
+        report.require(path.is_file() and path.stat().st_size > 0, f"Missing SQL asset database/{filename}")
+
+
 def database_logins(env, production, report):
     """Derive effective Compose logins, including per-subject overrides."""
     jobs = env["data-update"]
@@ -265,6 +283,19 @@ def check_redis(env, production, report):
                        "ADMIN_REDIS_URL differs from the local sessions service")
 
 
+def check_timeouts(app, ai, report):
+    ai_timeout_raw = app.get("AI_SERVICE_TIMEOUT_SECONDS", "")
+    llm_timeout_raw = ai.get("LLM_TIMEOUT_SECONDS", "")
+    if integer(ai_timeout_raw, 1, 60):
+        ai_timeout = int(ai_timeout_raw)
+        report.warn(ai_timeout <= 25, "Keep AI_SERVICE_TIMEOUT_SECONDS <= 25 so backend fallback completes before browser 30s timeout")
+        if llm_timeout_raw:
+            report.require(integer(llm_timeout_raw, 1, 60), "Invalid LLM_TIMEOUT_SECONDS")
+            if integer(llm_timeout_raw, 1, 60):
+                report.warn(int(llm_timeout_raw) < ai_timeout,
+                            "Keep LLM_TIMEOUT_SECONDS below AI_SERVICE_TIMEOUT_SECONDS for clean AI degradation")
+
+
 def check_services(services, production, report):
     env = environment(services)
     required = {"backend", "ai", "nginx", "data-update", "mail-worker", "admin", "gateway"}
@@ -298,6 +329,7 @@ def check_services(services, production, report):
                                     ("RATE_LIMIT_GENERATION_PER_MIN", 1, 2**31-1), ("RATE_LIMIT_AUTH_PER_MIN", 1, 2**31-1),
                                     ("AI_QUOTA_TIER1_DAILY", 1, 2**31-1), ("AI_QUOTA_TIER2_DAILY", 1, 2**31-1)):
         report.require(integer(app.get(name, ""), minimum, maximum), f"Invalid {name}")
+    check_timeouts(app, ai, report)
     credential(report, app.get("JWT_SECRET", ""), "JWT_SECRET", production, 32)
     credential(report, app.get("INTERNAL_API_TOKEN", ""), "INTERNAL_API_TOKEN", production, 16)
     report.require(app.get("INTERNAL_API_TOKEN") == ai.get("INTERNAL_API_TOKEN"),
@@ -376,17 +408,30 @@ def mysql_probe(command, login, statements):
                data=login.password + "\nSTART TRANSACTION READ ONLY;\n" + statements + "\nROLLBACK;\n")
 
 
+def local_redis_probe(command, password: str, report: Report) -> None:
+    if not password or re.search(r"[\r\n\0]", password):
+        return
+    shell = 'IFS= read -r REDISCLI_AUTH; export REDISCLI_AUTH; exec redis-cli --raw CONFIG GET maxmemory-policy'
+    out = run([*command, "exec", "-T", "redis", "sh", "-ec", shell], data=password + "\n")
+    if out is None:
+        report.warnings.append("Could not inspect local Redis maxmemory-policy")
+    else:
+        lines = [line.strip() for line in out.splitlines() if line.strip()]
+        report.require("noeviction" in lines, "Application Redis must enforce maxmemory-policy noeviction")
+
+
 def local_database(command, logins, report):
     checks = {
-        "backend": "SELECT public_id FROM users LIMIT 0; SELECT email FROM pending_registrations LIMIT 0;",
+        "backend": "SELECT public_id FROM users LIMIT 0; SELECT email FROM pending_registrations LIMIT 0; SELECT domain FROM campus_domains LIMIT 0;",
         "mail-worker": "SELECT id FROM mail_outbox LIMIT 0; SELECT email FROM pending_registrations LIMIT 0;",
-        "admin": "SELECT name FROM jl_management.admin_accounts LIMIT 0; SELECT id FROM mail_outbox LIMIT 0;",
+        "admin": "SELECT name FROM jl_management.admin_accounts LIMIT 0; SELECT id FROM mail_outbox LIMIT 0; SELECT domain FROM campus_domains LIMIT 0;",
         "data-update": "SELECT snapshot_date FROM faculty_snapshots LIMIT 0;",
         "ai": "SELECT snapshot_date FROM faculty_snapshots LIMIT 0;",
     }
     governance = {
-        "backend": "SELECT appointment_id,revision,decision FROM advisor_revisions LIMIT 0; SELECT bucket FROM ops_http_windows LIMIT 0;",
-        "admin": "SELECT reason FROM advisor_revisions LIMIT 0; SELECT bucket FROM ops_http_windows LIMIT 0; SELECT phase FROM ops_collection_events LIMIT 0;",
+        "backend": "SELECT appointment_id,revision,decision FROM advisor_revisions LIMIT 0; SELECT bucket FROM ops_http_windows LIMIT 0; SELECT release_id FROM ranking_releases LIMIT 0;",
+        "admin": "SELECT reason FROM advisor_revisions LIMIT 0; SELECT bucket FROM ops_http_windows LIMIT 0; SELECT phase FROM ops_collection_events LIMIT 0; SELECT id FROM ranking_update_jobs LIMIT 0;",
+        "ai": "SELECT appointment_id,revision,decision FROM advisor_revisions LIMIT 0;",
     }
     for name, login in logins.items():
         sql = checks.get(name)
@@ -400,7 +445,7 @@ def local_database(command, logins, report):
         report.info.append(f"{name} MySQL login and core reads passed")
         if name in governance:
             report.require(mysql_probe(command, login, governance[name]) is not None,
-                           f"{name} cannot read governance tables. Check governance.sql and governance_roles.sql")
+                           f"{name} cannot read governance or ranking tables. Check governance.sql, rankings_schema.sql and role grants")
         if name == "backend":
             for subject, spec in SPECS.items():
                 table = spec["snapshots"]
@@ -428,6 +473,34 @@ def check_certs(services, production, report):
         report.require(Path("/etc/jiaoliu/ca.pem").is_file(), "Missing production CA bundle")
 
 
+def probe_live_endpoints(app_cmd, ops_cmd, services, management, live_app, live_ops, prod, report):
+    env_app = environment(services)
+    env_ops = environment(management)
+    if "backend" in live_app:
+        host = url(env_app["backend"].get("APP_PUBLIC_ORIGIN", "")).netloc
+        for route in ("/readyz", "/api/v2/health"):
+            result = run([*app_cmd, "exec", "-T", "backend", "wget", "-qO-", "--header=Host: " + host,
+                          "http://127.0.0.1:8080" + route])
+            report.require(result is not None, f"Backend probe failed for {route}")
+    if "ai" in live_app:
+        ai_probe = run([*app_cmd, "exec", "-T", "ai", "python", "-c",
+                        "import json,urllib.request; d=json.loads(urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=3).read()); assert d['data']['status']=='ok'"])
+        report.require(ai_probe is not None, "AI /healthz probe failed")
+    if "nginx" in live_app:
+        report.require(run([*app_cmd, "exec", "-T", "nginx", "nginx", "-t"]) is not None,
+                       "Application nginx configuration test failed")
+    if "admin" in live_ops:
+        admin_host = url(env_ops["admin"].get("ADMIN_PUBLIC_ORIGIN", "")).netloc
+        admin_probe = run([*ops_cmd, "exec", "-T", "admin", "wget", "-qO-", "--header=Host: " + admin_host,
+                           "http://127.0.0.1:8080/healthz"])
+        report.require(admin_probe is not None, "Admin /healthz probe failed")
+    if "gateway" in live_ops:
+        report.require(run([*ops_cmd, "exec", "-T", "gateway", "nginx", "-t"]) is not None,
+                       "Admin gateway nginx configuration test failed")
+    if not prod and "redis" in live_app:
+        local_redis_probe(app_cmd, env_app.get("redis", {}).get("REDIS_PASSWORD", ""), report)
+
+
 def arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--production", action="store_true", help="check the deploy overlays and private TLS settings")
@@ -445,6 +518,7 @@ def arguments(argv):
 def main(argv=None):
     args = arguments(argv)
     report = Report()
+    check_sql_assets(report)
     prod = args.production
     app_env = args.app_env or ROOT / ("/etc/jiaoliu/app.env" if prod else ".env")
     mail_env = args.mail_env or (None if prod else ROOT / ".env.mail")
@@ -477,15 +551,10 @@ def main(argv=None):
         logins = check_services({**services, **management}, prod, report)
         if args.live:
             check_certs({**services, **management}, prod, report)
-            live = running(app, services, "application", report)
-            running(ops, management, "admin", report)
-            if "backend" in live:
-                host = url(environment(services)["backend"].get("APP_PUBLIC_ORIGIN", "")).netloc
-                for route in ("/readyz", "/api/v2/health"):
-                    result = run([*app, "exec", "-T", "backend", "wget", "-qO-", "--header=Host: " + host,
-                                  "http://127.0.0.1:8080" + route])
-                    report.require(result is not None, f"Backend probe failed for {route}")
-            if not prod and "mysql" in live:
+            live_app = running(app, services, "application", report)
+            live_ops = running(ops, management, "admin", report)
+            probe_live_endpoints(app, ops, services, management, live_app, live_ops, prod, report)
+            if not prod and "mysql" in live_app:
                 local_database(app, logins, report)
             if prod:
                 report.info.append("Remote database grants require verification on the database host")

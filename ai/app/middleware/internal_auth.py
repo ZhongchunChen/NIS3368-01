@@ -16,6 +16,8 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
+from app.logging_utils import request_id_var
+
 REQUEST_ID_HEADER = "X-Request-ID"
 INTERNAL_TOKEN_HEADER = "X-Internal-Token"
 
@@ -48,6 +50,7 @@ class InternalAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         request_id = sanitize_request_id(request.headers.get(REQUEST_ID_HEADER))
         request.state.request_id = request_id
+        token_ctx = request_id_var.set(request_id)
 
         started = monotonic()
         status = 500
@@ -56,14 +59,19 @@ class InternalAuthMiddleware(BaseHTTPMiddleware):
             status = response.status_code
             return response
         finally:
-            if request.url.path != "/healthz":
-                route = getattr(request.scope.get("route"), "path", "unknown")
-                requests_log.info(json.dumps({
-                    "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                    "service": "ai", "request_id": request_id, "route": route,
-                    "method": request.method, "status": status,
-                    "latency_ms": round(1000 * (monotonic() - started)),
-                }, separators=(",", ":")))
+            try:
+                if request.url.path != "/healthz":
+                    route = getattr(request.scope.get("route"), "path", "unknown")
+                    level = "ERROR" if status >= 500 else ("WARN" if status >= 400 else "INFO")
+                    requests_log.info(json.dumps({
+                        "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                        "level": level, "service": "ai", "msg": "http request completed",
+                        "request_id": request_id, "route": route,
+                        "method": request.method, "status": status,
+                        "latency_ms": round(1000 * (monotonic() - started)),
+                    }, separators=(",", ":")))
+            finally:
+                request_id_var.reset(token_ctx)
 
     async def _dispatch(self, request: Request, call_next: Callable, request_id: str) -> Response:
         if request.url.path.startswith("/internal/"):

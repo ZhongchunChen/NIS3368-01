@@ -172,7 +172,22 @@ def main():
     parser.add_argument("--publish", action="store_true", help="Immediately publish after staging in rankings-run")
     parser.add_argument("--release", help="Staged release_id for rankings-publish")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    class _JsonLogFormatter(logging.Formatter):
+        def format(self, record: logging.LogRecord) -> str:
+            payload: dict[str, object] = {
+                "ts": datetime.fromtimestamp(record.created, tz=ZoneInfo("UTC")).isoformat(timespec="milliseconds"),
+                "level": record.levelname,
+                "service": "data-update",
+                "msg": record.getMessage(),
+            }
+            if record.exc_info:
+                payload["error_type"] = record.exc_info[0].__name__ if record.exc_info[0] else "Exception"
+            return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+    root_handler = logging.StreamHandler()
+    root_handler.setFormatter(_JsonLogFormatter())
+    logging.basicConfig(level=logging.INFO, handlers=[root_handler], force=True)
     if args.command == "rankings-poll":
         result = rankings.poll_once()
         print(json.dumps(result or {"status": "idle"}, ensure_ascii=False))

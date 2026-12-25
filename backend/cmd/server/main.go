@@ -159,6 +159,7 @@ func run() error {
 	errCh := make(chan error, 1)
 	go func() {
 		log.Info("starting backend server",
+			zap.String("service", "backend"),
 			zap.String("addr", srv.Addr),
 			zap.String("env", cfg.AppEnv),
 			zap.String("timezone", cfg.Timezone),
@@ -183,6 +184,7 @@ func run() error {
 		return nil
 	case <-sigCtx.Done():
 		log.Info("shutdown signal received, draining connections",
+			zap.String("service", "backend"),
 			zap.Duration("timeout", cfg.Server.ShutdownTimeout),
 		)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
@@ -193,7 +195,7 @@ func run() error {
 		}
 		traffic.Flush(shutdownCtx, db, "backend")
 		aiTraffic.Flush(shutdownCtx, db, "ai")
-		log.Info("backend server stopped cleanly")
+		log.Info("backend server stopped cleanly", zap.String("service", "backend"))
 		return nil
 	}
 }

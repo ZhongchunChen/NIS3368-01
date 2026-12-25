@@ -15,8 +15,8 @@ import (
 )
 
 type observation struct {
-	Semantic, Keywords atomic.Int64
-	redis              func(context.Context) error
+	Semantic, Keywords, Structured atomic.Int64
+	redis                          func(context.Context) error
 }
 
 func (o *observation) record(mode string) {
@@ -25,6 +25,8 @@ func (o *observation) record(mode string) {
 		o.Semantic.Add(1)
 	case "keywords":
 		o.Keywords.Add(1)
+	case "structured":
+		o.Structured.Add(1)
 	}
 }
 
@@ -46,9 +48,13 @@ func (o *observation) flush(parent context.Context, db *gorm.DB, base string) {
 	ctx, stop := context.WithTimeout(parent, 5*time.Second)
 	defer stop()
 	db = db.WithContext(ctx)
-	for key, counter := range map[string]*atomic.Int64{"semantic": &o.Semantic, "keywords": &o.Keywords} {
+	for key, counter := range map[string]*atomic.Int64{
+		"semantic":   &o.Semantic,
+		"keywords":   &o.Keywords,
+		"structured": &o.Structured,
+	} {
 		n := counter.Swap(0)
-		if n > 0 && db.Exec("INSERT INTO ops_metrics(day_key,metric,amount) VALUES(CURDATE(),?,?) ON DUPLICATE KEY UPDATE amount=amount+?", key, n, n).Error != nil {
+		if n > 0 && db.Exec("INSERT INTO ops_metrics(day_key,metric,amount) VALUES(CURDATE(),?,?) ON DUPLICATE KEY UPDATE amount=amount+?,updated_at=NOW()", key, n, n).Error != nil {
 			counter.Add(n)
 		}
 	}
