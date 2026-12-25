@@ -15,6 +15,8 @@ async function site(t,role) {
   await page.route("**/*",async r=>{
     const req=r.request(), url=new URL(req.url()), path=url.pathname;
     if(url.hostname!=="ops.test")return r.abort();
+    if(path==="/assets/logo.svg")
+      return r.fulfill({path:join(__dirname,"../frontend/public/assets/logo.svg")});
     if(path==="/"||/^\/(?:admin\.(?:js|css)|(?:maintenance|runtime)\.js)$/.test(path))
       return r.fulfill({path:join(__dirname,"public",path==="/"?"/index.html":path)});
     let json;
@@ -50,6 +52,8 @@ async function site(t,role) {
     return r.fulfill({json});
   });
   await page.goto("https://ops.test/");
+  assert.equal(await page.locator("header img").evaluate(img=>img.naturalWidth),32);
+  assert.equal(await page.locator('link[rel="icon"]').getAttribute("href"),"/assets/logo.svg");
   await page.getByText("反馈进度").waitFor();
   t.after(()=>assert.deepEqual(errors,[]));
   return {page,writes};

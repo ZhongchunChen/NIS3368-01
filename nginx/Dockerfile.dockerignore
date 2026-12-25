@@ -1,5 +1,6 @@
 **
 !nginx/admin.conf
+!frontend/public/assets/logo.svg
 !admin/public/*.html
 !admin/public/*.css
 !admin/public/*.js

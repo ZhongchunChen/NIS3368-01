@@ -4,7 +4,8 @@ body {margin:0}
 header,nav,main,#notice {padding:0 max(4vw,calc((100vw - 1280px)/2))}
 header,nav,form,.tools,#identity {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 header {background:#17303b;color:white;justify-content:space-between;min-height:68px}
-header strong {font-size:21px}
+header strong {display:flex;align-items:center;font-size:21px}
+header img {margin-right:9px}
 header span {font-weight:400;font-size:15px;border-left:1px solid #71919f;padding-left:14px;margin-left:10px}
 nav {background:white;box-shadow:0 1px var(--line);gap:0}
 nav button {border-radius:0;border:none;padding:14px}

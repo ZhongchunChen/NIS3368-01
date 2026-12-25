@@ -18,6 +18,7 @@ REQUIRED = ALLOWED_EXAMPLES | {
     "compose.admin.yaml", "compose.admin.local.yaml",
     "deploy/app.yaml", "deploy/admin.yaml", "deploy/https.conf",
     "nginx/nginx.conf", "nginx/admin.conf", "admin/public/index.html", "frontend/public/index.html",
+    "frontend/public/assets/logo.svg",
     "backend/Dockerfile", "backend/.dockerignore", "backend/go.mod", "backend/go.sum",
     "backend/internal/subjects/subjects.json", "backend/cmd/server/main.go",
     "backend/cmd/admin/main.go", "backend/cmd/mail-worker/main.go",

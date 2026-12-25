@@ -67,7 +67,8 @@ test("TLS admin, mailbox confirmation, feedback isolation and reset", {skip:env.
       await ops.click("dialog .primary");
       await ops.locator("dialog").waitFor({state:"hidden"});
     }
-    assert.equal(await ops.locator("img").count(),0);
+    assert.equal(await ops.locator("header img").evaluate(img=>img.naturalWidth),32);
+    assert.equal(await ops.locator("main img,dialog img").count(),0);
     const thread=await user.evaluate(id=>window.jiaoliuApi.feedback(id),ticket.id);
     assert.deepEqual(thread.items.map(x=>x.source),["user","support"]);
     await ops.click("[data-logout]");
