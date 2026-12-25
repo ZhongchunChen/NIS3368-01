@@ -2,147 +2,208 @@
   "use strict";
 
   const api = window.jiaoliuApi;
-  const photos = new Map([["evelyn", "/assets/evelyn.png"], ["maya", "/assets/maya.png"]]);
   const advisors = new Map();
 
-  const navigation = [
-    ["directory", "导师库"], ["rank", "学术排名"], ["match", "智能匹配"],
-    ["draft", "套磁信"], ["saved", "我的收藏"]
-  ];
+  let workspace;
+  const navigation = [["directory", "导师信息"], ["saved", "我的收藏"]];
   const iconPaths = {
-    search: '<circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.4 4.4"/>',
-    chevron: '<path d="m6 9 6 6 6-6"/>',
-    sort: '<path d="m8 9 4-4 4 4M8 15l4 4 4-4"/>',
-    up: '<path d="m7 14 5-5 5 5"/>',
-    down: '<path d="m7 10 5 5 5-5"/>',
-    check: '<path d="m5 12 4 4L19 6"/>',
+    edit: '<path d="M14 5l5 5M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15Z"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>',
+    folder: '<path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/>',
+    tray: '<path d="M3 14 6 5h12l3 9v5H3v-5h5l2 2h4l2-2h5"/>',
+    plus: '<path d="M5 12h14M12 5v14"/>',
+    noProfile: '<path d="M3 3l18 18M7 3h12a2 2 0 0 1 2 2v12M3 7v12a2 2 0 0 0 2 2h12M14 7h3v3"/>',
     external: '<path d="M13 4h7v7m-1-6-8 8M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/>',
-    write: '<path d="M15 20H5.5A2.5 2.5 0 0 1 3 17.5v-13A2.5 2.5 0 0 1 5.5 2H15a2 2 0 0 1 2 2v3M7 7h6m-6 4h3"/><path d="m11 17 1-3.8L19.9 5.3a1.6 1.6 0 0 1 2.3 2.3L14.3 15.5 11 17Z"/>',
     bookmark: '<path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4.5L5 20V5a1 1 0 0 1 1-1Z"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
-    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>'
+    github: '<path fill="currentColor" stroke="none" d="M12 .5C5.37.5 0 5.87 0 12.5c0 5.3 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58v-2.04c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.49 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.82 1.1.82 2.22v3.29c0 .32.22.7.83.58A12.01 12.01 0 0 0 24 12.5C24 5.87 18.63.5 12 .5Z"/>',
   };
   const main = document.querySelector("#main");
   const nav = document.querySelector("#navigation");
   const accountBar = document.querySelector("#account");
   const dialog = document.querySelector("#information");
   const announce = document.querySelector("#announcement");
-  const initialProfile = {
-    direction: "模型压缩、推理加速",
-    summary: "研究大语言模型在低资源设备上的推理优化。"
+  const repository = "https://github.com/ZhongchunChen/NIS3368-01";
+  const infoPages = {
+    terms: {
+      title: "服务条款",
+      sections: [
+        ["服务范围", "交留提供导师检索、研究方向匹配、收藏和套磁信起草。你可以以访客身份使用，也可以注册账户并验证邮箱后使用个人 AI 配额。"],
+        ["数据与匹配", "导师资料按学科和快照日期更新。论文和引用的收录范围因来源而异，短标签可能无法完整反映研究方向。项目开放申请不代表导师正在招生，申请前请核对院系公告和导师主页。匹配分数反映当前筛选条件和权重，不代表录取概率。"],
+        ["使用约定", "请使用有权提供的材料，如实描述个人经历。请勿冒用身份、批量发送骚扰邮件或干扰服务运行。"],
+        ["起草与发送", "生成结果可能包含错误。请核对导师姓名、研究成果和个人经历，再复制到自己的邮箱发送。交留不会代发邮件。"],
+        ["配额与可用性", "访客和未验证邮箱的用户按 IP 共享每日配额，邮箱验证后按账户计算。额度按北京时间每日重置。模型不可用时，匹配和起草可能改用关键词或模板。"],
+      ],
+    },
+    privacy: {
+      title: "隐私政策",
+      sections: [
+        ["账户与用量", "交留使用邮箱、昵称和登录记录管理账户。服务使用 IP 地址或账户标识进行限流和配额统计。账户页显示经过掩码处理的网络地址。"],
+        ["浏览器中的数据", "同一浏览器会话中的本站窗口共享登录状态，在任一窗口退出会同步退出其他窗口。收藏与分组按访客或账户保存在当前浏览器，退出后仍会保留。你可以取消收藏、删除分组，或通过浏览器清除本站数据。"],
+        ["匹配与起草", "提交匹配时，服务会接收研究方向、项目摘要和偏好。起草时会提交个人经历输入框中的文字。语义检索、推荐理由和部分草稿可能使用外部模型。系统会尝试遮盖邮箱、电话号码等信息，仍请在提交前移除敏感内容。"],
+        ["结果保存", "为支持分页和重排，服务端会将匹配候选、评分特征和推荐理由等缓存最多 15 分钟。个人经历和草稿在前端仅保留于当前页面，刷新、退出或切换账户前请复制需要的内容。"],
+      ],
+    },
+    license: {
+      title: "开放源代码协议",
+      sections: [
+        ["项目代码", '交留的项目代码采用 <a href="https://github.com/the-shop/mitnc/blob/main/LICENSE">MIT + NO CLAUDE License（MITNC-1.0）</a>。可在 <a href="' + repository + '">GitHub 仓库</a> 查阅源代码。'],
+        ["第三方组件", "项目使用 Gin、GORM、FastAPI、Chroma 等组件。各组件的许可条件和版权声明见相应项目随附的许可证文件。"],
+        ["数据与资料", "导师资料、论文信息和院校标识来自不同来源。使用这些内容时，请分别查看原始来源的使用条件。"],
+      ],
+    },
+    about: {
+      title: "关于交留",
+      sections: [
+        ["交留是什么", "交留帮助准备申请美国研究生项目的学生查找导师、比较研究方向，并整理联系计划。当前覆盖计算机科学、数学、微电子与生物学。"],
+        ["从研究方向到导师名单", "在「导师信息」中选择学科，输入关键词，点击「添加筛选条件」选择院校或领域。启用 AI 搜索后，还可以添加研究方向、项目摘要或首选院校，再调整匹配权重。"],
+        ["整理收藏与起草", "收藏导师后，可以按申请项目或研究主题建立收藏夹。在「我的收藏」中跨组勾选导师，填写个人经历，逐封生成、编辑并复制邮件。"],
+        ["数据来源", "导师任职、研究方向和招生信息主要来自院系名录、导师主页、实验室网站和公开招生公告。计算机科学与微电子的论文记录综合 DBLP、OpenAlex、Crossref 等来源。数学项目使用院系公布的项目信息，并通过 OpenAlex 匹配论文。生物学论文来自院校和导师页面，部分记录附有 PubMed 链接。"],
+        ["统计与更新", "各学科独立更新。论文数按所选区间内的发表年份统计，数学的完整统计期为最近七个完整自然年。Google Scholar、OpenAlex 和 Semantic Scholar 的引用量分别展示，不合并计算。缺失的数值以「—」表示。"],
+        ["信息反馈", '如果发现信息有误，欢迎在 <a href="' + repository + '/issues">GitHub Issues</a> 提供导师页面和公开来源。'],
+      ],
+    },
   };
+  const isInfoPage = page => Object.hasOwn(infoPages, page);
+  const pageTitles = { ...Object.fromEntries(navigation), profile: "账户信息", feedback: "意见反馈", missing: "404" };
+  const footer = document.querySelector(".site-footer") || main.insertAdjacentElement("afterend", document.createElement("footer"));
+  const logoSrc = document.querySelector?.('link[rel="icon"]')?.getAttribute?.("href") || "/assets/logo.svg";
+  footer.className = "site-footer";
+  footer.innerHTML = `
+    <div class="footer-inner">
+      <div class="footer-brand"><span class="footer-logo"><img class="brand-mark" src="${escapeHTML(logoSrc)}" alt="" width="20" height="20"><strong>交留</strong></span>
+        <a class="footer-github" href="${repository}" target="_blank" rel="noopener noreferrer">${icon("github")}<span>GitHub</span></a>
+        <span data-icp hidden>ICP备案号待补充</span>
+      </div>
+      <nav aria-label="网站信息"><a href="#feedback">意见反馈</a>${Object.entries(infoPages).map(([key, page]) =>
+        `<a href="#${key}">${page.title}</a>`).join("")}</nav>
+    </div>`;
+
+  function renderInfo(page) {
+    return `<article class="info-page">${page.sections.map(([title, text]) =>
+      `<section><h2>${title}</h2><p>${text}</p></section>`).join("")}</article>`;
+  }
+
+  let mailAction;
   const state = {
-    page: getRoute(), panel: null, lastAdvisor: null, returnFocus: null,
-    filters: { query: "", school: "", college: "", majors: [], sort: "relevance", page: 1 },
-    college: { open: false, query: "" },
-    choices: { schools: [], colleges: [], majors: [], fields: [], regions: [], periods: [] },
-    directory: { items: [], total: 0, pageSize: 30, error: "", sequence: 0 },
-    rank: { field: "大语言模型", region: "", period: "all", sort: "rank", ascending: true, page: 1, items: [], total: 0, pageSize: 30, error: "", sequence: 0 },
-    match: { ...initialProfile, fileName: "", results: [], profile: null, note: "", pending: false },
+    page: getRoute(), panel: null, returnFocus: null,
     account: { user: null, quota: null, mode: "login", emailDraft: "", pending: false, error: "", dialogView: "" },
-    drafts: new Map(), favorites: readFavorites()
+    drafts: new Map(), favorites: new Set()
   };
+
+  const libraryKey = () => "jiaoliu:v2:" + (state.account.user?.emailVerifiedAt ? state.account.user.publicId : "visitor");
+  function readLibrary() {
+    const storageKey = libraryKey();
+    let favorites = new Set();
+    const groups = new Map();
+    const valid = (id) => typeof id === "string" && /^[a-z0-9_-]{1,96}$/.test(id);
+    const upgrade = (id) => (id.includes("__") ? id : "cs__" + id);
+    try {
+      const data = JSON.parse(localStorage.getItem(storageKey) || "{}");
+      favorites = new Set((data.ids || []).filter(valid).map(upgrade));
+      for (const [key, ids] of data.groups || []) {
+        if (typeof key === "string" && key.length <= 32) {
+          // Earlier versions allowed custom folders named 全部 or 未分组.
+          let name = key;
+          for (let i = 1; ["全部", "未分组"].includes(name) || groups.has(name); i++)
+            name = key.slice(0, 24) + " (" + i + ")";
+          groups.set(
+            name,
+            new Set(
+              ids
+                .filter(valid)
+                .map(upgrade)
+                .filter((id) => favorites.has(id)),
+            ),
+          );
+        }
+      }
+    } catch {
+      notify("本机收藏不可用，仍可在本页收藏。");
+    }
+    return { favorites, groups };
+  }
 
   function remember(items) {
     for (const advisor of items) advisors.set(advisor.id, advisor);
   }
 
-  async function refreshDirectory(focus) {
-    const view = state.directory;
-    const sequence = ++view.sequence;
-    view.error = "";
-    try {
-      const saved = state.page === "saved";
-      const ids = saved ? [...state.favorites] : undefined;
-      const { items, total, pageSize } = saved && !ids.length
-        ? { items: [], total: 0, pageSize: 30 }
-        : await api.advisors({ ...state.filters, ids });
-      if (sequence !== view.sequence) return;
-      view.items = items;
-      view.total = total ?? items.length;
-      view.pageSize = pageSize || 30;
-      if (state.filters.page > 1 && !items.length && view.total) {
-        state.filters.page = Math.ceil(view.total / view.pageSize);
-        await refreshDirectory(focus);
-        return;
-      }
-      remember(items);
-    } catch (error) {
-      if (sequence !== view.sequence) return;
-      view.error = error.message;
-      view.items = [];
-      view.total = 0;
-    }
-    if (["directory", "draft", "saved"].includes(state.page)) {
-      render();
-      focus?.();
-    }
-  }
-
-  async function refreshRank(focusId) {
-    const view = state.rank;
-    const sequence = ++view.sequence;
-    view.error = "";
-    try {
-      const { items, total, pageSize } = await api.rankings(view);
-      if (sequence !== view.sequence) return;
-      view.items = items;
-      view.total = total ?? items.length;
-      view.pageSize = pageSize || 30;
-      remember(items.filter(advisor => !advisors.has(advisor.id)));
-    } catch (error) {
-      if (sequence !== view.sequence) return;
-      view.error = error.message;
-      view.items = [];
-      view.total = 0;
-    }
-    if (state.page === "rank") {
-      render();
-      if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
-    }
-  }
-
-  async function runMatch({ direction, summary }, renderForm = true) {
-    const matching = state.match;
-    if (matching.pending) return;
-    matching.pending = true;
-    matching.note = "";
-    if (renderForm) render();
-    try {
-      const { items } = await api.match({ direction, summary });
-      syncQuotaFromHeaders();
-      matching.profile = { direction, summary };
-      matching.results = items;
-      remember(items.map(result => result.advisor));
-      notify(`找到 ${items.length} 位相关导师。`);
-    } catch (error) {
-      syncQuotaFromHeaders();
-      handleAuthOrQuotaError(error);
-      matching.note = formatGenerationError(error);
-    } finally {
-      matching.pending = false;
-      if (renderForm && state.page === "match") render();
-      else renderAccountBar();
-    }
+  const loader = '<section class="catalog-loader" role="status"><strong>正在加载导师数据…</strong><i></i><i></i><i></i></section>';
+  const needsCatalog = page => page === "directory" || page === "saved";
+  let loadingCatalog = false;
+  function showCatalogError(error) {
+    const route = getRoute();
+    if (!needsCatalog(route)) return;
+    state.page = route;
+    renderNavigation();
+    const empty = error.code === "no_snapshot" ||
+      (error.status === 503 && error.message === "no available snapshot");
+    const title = empty ? "暂无导师数据" : "导师数据加载失败";
+    const hint = empty ? "导师信息尚未发布，请稍后再试。" : "暂时无法获取导师信息，请稍后重试。";
+    document.title = title + " · 交留";
+    main.innerHTML = `<section class="missing-page" role="alert">
+      <strong>${error.status === 503 || empty ? "503" : icon("tray")}</strong>
+      <h1>${title}</h1>
+      <p>${hint}</p>
+      <button class="primary" type="button" data-action="retry">重试</button>
+    </section>`;
   }
 
   async function boot() {
+    if (loadingCatalog) return;
+    loadingCatalog = true;
     try {
-      state.choices = await api.filters();
-      if (state.choices.dataset === "faculty-snapshot") state.rank.field = state.choices.fields[0] || "";
-      if (!state.choices.fields.includes(state.rank.field)) state.rank.field = state.choices.fields[0] || "";
-      const tasks = [refreshDirectory(), refreshRank()];
-      if (api.hasToken?.()) tasks.push(restoreSession());
-      await Promise.all(tasks);
-      openPage(getRoute());
+      main.innerHTML = loader;
+      const catalog = await api.catalog();
+      if (!Array.isArray(catalog?.items)) return showCatalogError({});
+      if (!catalog.items.length) return showCatalogError({ code: "no_snapshot" });
+      if (!needsCatalog(getRoute())) return;
+      if (api.hasToken?.() && !state.account.user) await restoreSession();
+      if (!needsCatalog(getRoute())) return;
+      workspace = window.createWorkspace({ catalog, state, main, api, render, remember, renderAdvisor, pagination,
+        showPanel, dialog, showDialog, icon, draftFor, escapeHTML, option, notify, handleAuthOrQuotaError,
+        libraryKey, readLibrary, refreshUsage });
+      workspace.identity(false);
+      workspace.open(getRoute(), state.account.dialogView === "action");
     } catch (error) {
-      main.innerHTML = `<p class="empty" role="alert">${escapeHTML(error.message)} <button class="text-button" type="button" data-action="retry">重试</button></p>`;
+      showCatalogError(error);
+    } finally {
+      loadingCatalog = false;
     }
+  }
+
+  async function openAccountPage(page) {
+    if (api.hasToken?.() && !state.account.user) {
+      main.innerHTML = '<p class="empty" role="status">正在读取账户…</p>';
+      await restoreSession();
+    }
+    if (workspace || getRoute() !== page) return;
+    render();
+    void refreshUsage();
+  }
+
+  function navigate(keepDialog = false) {
+    const page = getRoute();
+    if (page !== "mail-action") mailAction = null;
+    if (dialog.open && ["mail-action","forgot-password"].includes(page)) dialog.close();
+    if (!workspace) state.page = page;
+    if (!workspace && dialog.open && !keepDialog && state.account.dialogView !== "action") dialog.close();
+    if (workspace) workspace.open(page, keepDialog);
+    else if (page === "feedback" || page === "profile") void openAccountPage(page);
+    else if (!needsCatalog(page)) render();
+    else if (!loadingCatalog) void boot();
+    else main.innerHTML = loader;
+    window.scrollTo(0, 0);
   }
 
   function getRoute() {
     const value = location.hash.slice(1);
-    return navigation.some(([key]) => key === value) ? value : "directory";
+    if (value === "mail-action" || value === "forgot-password") return value;
+    if (value === "profile" || isInfoPage(value)) return value;
+    if (/^feedback(?:\/[a-z0-9_-]{1,255})?$/i.test(value)) return "feedback";
+    if (["", "match", "rank", "main"].includes(value)) return "directory";
+    if (value === "draft") return "saved";
+    return navigation.some(([key]) => key === value) ? value : "missing";
   }
 
   function escapeHTML(value) {
@@ -157,7 +218,7 @@
 
   function iconButton(action, glyph, label, id = "", pressed = null) {
     const stateAttribute = pressed === null ? "" : ` aria-pressed="${pressed}"`;
-    const tooltip = action === "write" || action === "save" ? ` data-tip="${label}"` : "";
+    const tooltip = action === "save" ? ` aria-haspopup="dialog" data-tip="${label}"` : "";
     return `<button class="icon-button ${action}" type="button" data-action="${action}" data-id="${escapeHTML(id)}" aria-label="${label}"${stateAttribute}${tooltip}>${icon(glyph)}</button>`;
   }
 
@@ -165,48 +226,48 @@
     return `<option value="${escapeHTML(value)}"${value === selected ? " selected" : ""}>${escapeHTML(label)}</option>`;
   }
 
-  function select(id, options, selected, label = "") {
-    return `<div class="select-wrap"><select class="select" id="${id}"${label ? ` aria-label="${label}"` : ""}>${options.map(([key, title]) => option(key, title, selected)).join("")}</select>${icon("chevron")}</div>`;
-  }
-
   function count(value) {
     return Number.isFinite(value) ? new Intl.NumberFormat("en-US").format(value) : "—";
-  }
-
-  function readFavorites() {
-    try {
-      const saved = JSON.parse(localStorage.getItem("jiaoliu-favorites") || "[]");
-      return new Set(Array.isArray(saved) ? saved.filter(id => typeof id === "string" && /^[a-z0-9_-]{1,64}$/.test(id)) : []);
-    } catch {
-      return new Set();
-    }
   }
 
   function notify(message) {
     announce.textContent = message;
   }
 
-  function openPage(page) {
-    const needsDirectory = state.page === "saved" || page === "saved";
-    state.page = page;
-    state.college.open = false;
-    state.panel = page === "draft" ? { type: "composer", id: state.lastAdvisor } : null;
-    render();
-    if (needsDirectory) {
-      state.filters.page = 1;
-      void refreshDirectory();
-    }
-  }
-
-  function render() {
+  function renderNavigation() {
     nav.innerHTML = navigation.map(([key, title]) => {
       const active = key === state.page;
       return `<a class="nav-link${active ? " active" : ""}" href="#${key}"${active ? ' aria-current="page"' : ""}>${title}</a>`;
     }).join("");
     renderAccountBar();
-    const page = state.page === "rank" ? renderRank() : state.page === "match" ? renderMatch() : renderDirectory();
+  }
+
+  function render() {
+    if (!workspace && needsCatalog(state.page)) return renderNavigation();
+    renderNavigation();
+    if (state.page === "mail-action" || state.page === "forgot-password") return renderMailPage();
+    const info = isInfoPage(state.page) ? infoPages[state.page] : null;
+    const title = info?.title || pageTitles[state.page];
+    const page = info ? renderInfo(info) : state.page === "profile" ? renderProfile() :
+      state.page === "feedback" ? renderFeedback() :
+      state.page === "missing" ? `<section class="missing-page">
+        <strong>404</strong>
+        <h1>找不到这个页面</h1>
+        <p>链接可能已失效，请检查网址或返回导师列表。</p>
+        <a class="primary" href="#directory">返回导师信息</a>
+      </section>` : workspace.html();
+    document.title = title + " · 交留";
+    for (const link of document.querySelectorAll(".site-footer nav a")) {
+      if (link.hash === "#" + state.page) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    const intro = state.page === "missing" ? "" : `<header class="page-intro"><h1>${title}</h1></header>`;
     const drawerClass = state.panel?.type === "composer" ? " has-composer" : state.panel ? " has-drawer" : "";
-    main.innerHTML = `<div class="workspace${drawerClass}"><div class="page">${page}</div>${state.panel ? renderPanel() : ""}</div>`;
+    const scrollTop = main.querySelector?.(".filter-scroll")?.scrollTop || 0;
+    main.innerHTML = `<div class="workspace${drawerClass}"><div class="page">${intro}${page}</div>${state.panel ? renderPanel() : ""}</div>`;
+    const scroll = main.querySelector?.(".filter-scroll");
+    if (scroll) scroll.scrollTop = scrollTop;
+    if (state.page === "feedback" && state.account.user?.emailVerifiedAt) void loadTickets();
   }
 
   function accountDisplayName(user) {
@@ -218,63 +279,236 @@
     return `今日 AI 配额 ${quota.remaining}/${quota.limit}`;
   }
 
-  function syncQuotaFromHeaders() {
-    const headerQuota = api.lastQuota?.();
-    if (!headerQuota) return;
-    state.account.quota = { ...(state.account.quota || {}), ...headerQuota };
-  }
-
   function handleAuthOrQuotaError(error) {
     if (error?.status === 401 && state.account.user) {
       state.account.user = null;
       state.account.quota = null;
       api.clearToken?.();
+      refreshIdentity();
     }
-  }
-
-  function formatGenerationError(error) {
-    if (error?.status === 429 && !state.account.user) {
-      return `${error.message} 登录账号后可获得独立每日 AI 配额。`;
-    }
-    return error?.message || "服务暂时不可用。";
   }
 
   function renderAccountBar() {
     if (!accountBar) return;
-    const { user, quota, pending } = state.account;
-    if (user) {
-      const label = accountDisplayName(user);
-      const badge = quota && Number.isFinite(quota.limit) ? `AI ${quota.remaining}/${quota.limit}` : "";
-      accountBar.innerHTML = `<button class="account-chip" type="button" data-action="open-account" aria-label="查看账号与 AI 配额">
-        <span class="account-name">${escapeHTML(label)}</span>${badge ? `<span class="quota-badge">${escapeHTML(badge)}</span>` : ""}
-      </button><button class="outline account-action" type="button" data-action="logout"${pending ? " disabled" : ""}>退出</button>`;
-      return;
-    }
-    const anonBadge = quota && Number.isFinite(quota.limit) ? `匿名 AI ${quota.remaining}/${quota.limit}` : "";
-    accountBar.innerHTML = `${anonBadge ? `<span class="quota-badge muted">${escapeHTML(anonBadge)}</span>` : ""}<button class="outline account-action" type="button" data-action="open-auth">登录 / 注册</button>`;
+    const { user, quota } = state.account;
+    const label = user ? accountDisplayName(user) : "账户信息";
+    const badge = Number.isFinite(quota?.limit) ? `AI ${quota.remaining}/${quota.limit}` : "";
+    accountBar.innerHTML = `<a class="account-chip" data-signed-in="${Boolean(user)}" href="#profile" aria-label="账户信息"
+        ${state.page === "profile" ? 'aria-current="page"' : ""}>
+        ${icon("user")}<span class="account-name">${escapeHTML(label)}</span>
+        ${badge ? `<span class="quota-badge">${escapeHTML(badge)}</span>` : ""}
+      </a>${workspace && state.page !== "profile" && !user && api.login && !quota?.preview ? '<button class="outline account-action" type="button" data-action="open-auth">登录 / 注册</button>' : ""}`;
+  }
+
+  function renderProfile() {
+    const library = workspace ? null : readLibrary();
+    const { user, quota } = state.account;
+    const preview = quota?.preview || !api.login;
+    const nickname = user?.nickname?.trim() || "";
+    const nicknameField = !user?.emailVerifiedAt ? escapeHTML(nickname || "未设置")
+      : nickname ? escapeHTML(nickname) + iconButton("edit-nickname", "edit", "修改昵称")
+      : '<button class="text-button" type="button" data-action="edit-nickname">设置昵称</button>';
+    const label = user ? accountDisplayName(user) : preview ? "本地预览" : "访客";
+    const date = value => {
+      if (!value || !Number.isFinite(Date.parse(value))) return "—";
+      return new Date(value).toLocaleString("zh-CN", {dateStyle:"medium", timeStyle:"short"});
+    };
+    const emailCooldownAt = user?.emailChangeAvailableAt ? Date.parse(user.emailChangeAvailableAt) : NaN;
+    const emailCooling = Number.isFinite(emailCooldownAt) && emailCooldownAt > Date.now();
+    const emailChangeLabel = emailCooling ? `30 天内已换绑，${date(user.emailChangeAvailableAt)} 后可换绑` : "换绑邮箱";
+    const editEmailButton = `<button class="icon-button edit-email" type="button" data-action="edit-email" aria-label="${escapeHTML(emailChangeLabel)}" title="${escapeHTML(emailChangeLabel)}"${emailCooling ? " disabled" : ""}>${icon("edit")}</button>`;
+    const field = (name, value) => `<div><dt>${name}</dt><dd>${escapeHTML(value || "—")}</dd></div>`;
+    const known = Number.isFinite(quota?.limit) && Number.isFinite(quota?.remaining);
+    const used = known ? Math.max(0, quota.limit - quota.remaining) : 0;
+    return `<section class="profile-page">
+      <div class="profile-grid">
+        <section class="profile-card profile-person">
+          <div class="profile-heading">
+            <span class="profile-avatar" aria-hidden="true">${user ? escapeHTML(Array.from(label)[0]) : icon("user")}</span>
+            <div><h2>${escapeHTML(label)}</h2><p class="muted">${user ? escapeHTML(user.email) : preview ? "示例数据 · 模板起草" : "尚未登录"}</p></div>
+          </div>
+          ${user ? `<dl class="account-meta">
+            <div><dt>昵称</dt><dd>${nicknameField}</dd></div>
+            <div><dt>邮箱验证</dt><dd><span class="email-status">${user.emailVerifiedAt ? "已验证" : "未验证"}</span>
+              ${editEmailButton}</dd></div>
+            ${field("校园邮箱认证", !user.emailVerifiedAt ? "待验证邮箱" : user.isEduVerified ? (user.campusSchool || "已认证") : "未匹配学校")}
+            ${field("注册时间", date(user.createdAt))}
+            ${field("最近登录", date(user.lastLoginAt))}
+          </dl>
+          ${user.emailVerifiedAt ? "" : '<p class="supporting muted">当前使用访客权限。请打开邮件中的链接完成验证，系统会根据邮箱后缀自动识别学校。</p>'}
+          ${renderRankingSettings(true)}`
+          : preview ? '<p class="muted">正式服务支持账号登录和个人配额。</p>'
+          : `<p>登录后可使用个人 AI 配额，管理账户收藏。</p>
+            <button type="button" class="primary" data-action="open-auth">登录 / 注册</button>`}
+        </section>
+        <section class="profile-card">
+          <div class="profile-heading"><h2>今日 AI 配额</h2>
+            ${preview ? "" : '<button type="button" class="text-button" data-action="refresh-quota">刷新配额</button>'}
+          </div>
+          ${known ? `<p class="quota-number"><strong>${quota.remaining}</strong> / ${quota.limit} 次可用</p>
+            <progress aria-label="今日剩余配额" max="${Math.max(1, quota.limit)}" value="${quota.remaining}"></progress>
+            <p>今日已用 ${used} 次 · ${quota.quotaScope === "ip" ? "访客配额" : "个人配额"}</p>
+            <p class="muted supporting">下次重置 · ${escapeHTML(date(quota.resetAt))}</p>
+            ${quota.ipMasked ? `<p class="muted supporting">当前网络 · ${escapeHTML(quota.ipMasked)}</p>` : ""}
+            ${quota.aiEnabled === false ? '<p class="muted">当前未启用外部 AI 服务。</p>' : ""}`
+          : `<p class="muted">${preview ? "本地预览不消耗 AI 配额。" : "暂时无法获取配额，请刷新重试。"}</p>`}
+        </section>
+        <section class="profile-card profile-library">
+          <div class="profile-heading"><h2>收藏与草稿</h2><a href="#saved">查看我的收藏</a></div>
+          <div class="profile-stats"><span><strong>${library ? library.favorites.size : state.favorites.size}</strong> 位收藏导师</span>
+            <span><strong>${library ? library.groups.size : workspace.folderCount()}</strong> 个收藏夹</span>
+            <span><strong>${[...state.drafts.values()].filter(d => d.version).length}</strong> 封草稿</span></div>
+        </section>
+        ${user ? "" : renderRankingSettings()}
+      </div>
+    </section>`;
+  }
+
+  // A direct profile visit can save a preference before any subjects are loaded.
+  function profileRankings() {
+    if (workspace) return workspace.rankingOptions();
+    const providers = [
+      ["usnews_grad", "U.S. News 研究生院排名"], ["csrankings", "CSRankings 开源顶会榜"],
+      ["gras", "软科世界一流学科 (GRAS)"], ["qs_subject", "QS 学科排名"],
+      ["openalex", "OpenAlex 开源科研产出榜"],
+    ].map(([id, name]) => ({ id, name }));
+    let current = "usnews_grad";
+    try {
+      const saved = localStorage.getItem(libraryKey() + ":ranking");
+      if (saved === "none" || providers.some(p => p.id === saved)) current = saved;
+    } catch { /* Storage is optional. */ }
+    return { current, providers };
+  }
+
+  function renderRankingSettings(signedIn = false) {
+    const info = profileRankings();
+    const choices = [...info.providers.map(p => [p.id, p.name]), ["none", "不显示排名"]];
+    const active = info.providers.find(p => p.id === info.current);
+    const hint = info.current === "none"
+      ? "导师列表中不显示院校排名，也不展示按院校排名排序。"
+      : (active?.scopeNote || "仅在所选榜单覆盖当前学科时展示排名；未覆盖学科不会静默切换其他榜单。");
+    return `<div class="ranking-setting">
+      <label for="ranking-provider">导师列表展示排名</label>
+      <div class="profile-actions"><span class="select-wrap">
+        <select class="field" id="ranking-provider">
+          ${choices.map(([v, label]) => option(v, label, info.current)).join("")}
+        </select></span>
+        ${signedIn ? `<button type="button" class="outline" data-action="account-reset">重置密码</button>
+        <button type="button" class="outline danger" data-action="logout" ${state.account.pending ? "disabled" : ""}>退出登录</button>` : ""}
+      </div>
+      <p class="muted supporting">${escapeHTML(hint)}</p>
+    </div>`;
   }
 
   function renderQuotaHint() {
+    if (!api.login || state.account.quota?.preview) return "";
     const { user, quota } = state.account;
+    if (user && !user.emailVerifiedAt) return '<p class="supporting muted quota-hint">当前使用访客配额 · <a href="#profile">验证邮箱</a></p>';
     if (user) {
       const name = accountDisplayName(user);
       const summary = formatQuotaSummary(quota);
-      return `<p class="supporting muted quota-hint">当前账号：${escapeHTML(name)}${summary ? ` · ${escapeHTML(summary)}` : ""} · <button class="text-button" type="button" data-action="open-account">账号与配额</button></p>`;
+      return `<p class="supporting muted quota-hint">当前账号：${escapeHTML(name)}${summary ? ` · ${escapeHTML(summary)}` : ""} · <a href="#profile">账户信息</a></p>`;
     }
-    const prefix = quota && Number.isFinite(quota.limit) ? `当前匿名 IP ${escapeHTML(formatQuotaSummary(quota))}；` : "未登录时按 IP 共享每日 AI 配额；";
+    const prefix = quota && Number.isFinite(quota.limit) ? `访客${escapeHTML(formatQuotaSummary(quota))} · ` : "";
     return `<p class="supporting muted quota-hint">${prefix}<button class="text-button" type="button" data-action="open-auth">登录 / 注册</button>获取个人配额</p>`;
   }
 
-  async function restoreSession() {
+  let sessionGeneration = 0;
+  let usageRequest = 0;
+  async function refreshUsage() {
+    const request = ++usageRequest;
+    const generation = sessionGeneration;
+    const quota = await api.usage().catch(() => null);
+    if (request !== usageRequest || generation !== sessionGeneration) return;
+    state.account.quota = quota;
+    renderAccountBar();
+    if (state.page === "profile" || (workspace && needsCatalog(state.page) && !main.contains(document.activeElement))) render();
+  }
+
+  function refreshIdentity() {
+    if (workspace) return workspace.identity();
+    render();
+    void refreshUsage();
+  }
+
+  let restoring;
+  function restoreSession() {
+    if (restoring?.generation === sessionGeneration) return restoring.promise;
+    const generation = sessionGeneration;
+    const promise = loadSession().finally(() => {
+      if (restoring?.generation === generation) restoring = null;
+    });
+    restoring = {generation, promise};
+    return promise;
+  }
+
+  async function loadSession() {
+    const generation = sessionGeneration;
     try {
       const user = await api.me();
+      if (generation !== sessionGeneration) return;
       state.account.user = user;
-      state.account.quota = await api.quota().catch(() => state.account.quota);
     } catch {
+      if (generation !== sessionGeneration) return;
       state.account.user = null;
       state.account.quota = null;
-      api.clearToken?.();
     }
+  }
+
+  async function syncAccount() {
+    const generation = ++sessionGeneration;
+    state.account.user = state.account.quota = null;
+    state.account.emailDraft = "";
+    state.account.pending = false;
+    if (dialog.open) dialog.close();
+    if (workspace) workspace.identity(false, false);
+    render();
+    if (api.hasToken()) await restoreSession();
+    if (generation !== sessionGeneration) return;
+    refreshIdentity();
+  }
+  api.onSessionChange?.(syncAccount);
+
+  let captchaScript;
+  async function mountCaptcha(box) {
+    try {
+      const { siteKey } = await api.captchaConfig();
+      if (!box.isConnected) return;
+      if (!window.grecaptcha?.render) {
+        captchaScript ??= new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          // The entry script can load even when the localized bundle is blocked.
+          const fail = () => {
+            clearTimeout(timer);
+            script.remove();
+            captchaScript = null;
+            reject(new Error("人机验证加载失败，请检查网络或浏览器拦截设置后重新打开表单。"));
+          };
+          const timer = setTimeout(fail, 15000);
+          window.jiaoliuCaptchaReady = () => { clearTimeout(timer); resolve(); };
+          script.src = "https://www.recaptcha.net/recaptcha/api.js?onload=jiaoliuCaptchaReady&render=explicit&hl=zh-CN";
+          script.onerror = fail;
+          document.head.append(script);
+        });
+        await captchaScript;
+      }
+      if (!box.isConnected) return;
+      box.textContent = "";
+      window.grecaptcha.render(box, {
+        sitekey: siteKey, size: box.clientWidth < 304 ? "compact" : "normal",
+        callback: token => { box.dataset.token = token; },
+        "expired-callback": () => { delete box.dataset.token; },
+        "error-callback": () => { delete box.dataset.token; }
+      });
+    } catch (error) {
+      box.textContent = error.message || "无法加载人机验证。";
+    }
+  }
+
+  const passwordRule = "密码需为 8–30 个字符，数字、字母、特殊符号至少包含两类。";
+  function validPassword(value) {
+    const n = Array.from(value).length;
+    return n >= 8 && n <= 30 && [/\p{Nd}/u, /\p{L}/u, /[\p{P}\p{S}]/u].filter(re => re.test(value)).length >= 2;
   }
 
   function renderAuthDialog() {
@@ -284,40 +518,194 @@
       <button class="auth-tab${!isRegister ? " active" : ""}" type="button" role="tab" aria-selected="${!isRegister}" data-action="auth-mode" data-value="login">登录</button>
       <button class="auth-tab${isRegister ? " active" : ""}" type="button" role="tab" aria-selected="${isRegister}" data-action="auth-mode" data-value="register">注册</button>
     </div>
-    <p class="supporting muted">登录后可按个人账号独立计算每日 AI 匹配与套磁信配额，不与其他同网络用户共享。</p>
+    <p class="supporting muted">${isRegister ? "请在收到邮件后确认注册，确认前不会创建账户。" : "登录后可使用个人 AI 匹配与套磁信配额。"}</p>
     <form class="auth-form" id="auth-form">
       <div><label class="input-label" for="auth-email">邮箱</label><input class="field" id="auth-email" type="email" autocomplete="email" maxlength="128" required value="${escapeHTML(emailDraft)}" placeholder="name@example.edu"></div>
-      <div><label class="input-label" for="auth-password">密码</label><input class="field" id="auth-password" type="password" autocomplete="${isRegister ? "new-password" : "current-password"}" minlength="8" maxlength="72" required placeholder="8 至 72 位字符"></div>
+      <div><label class="input-label" for="auth-password">密码</label><input class="field" id="auth-password" type="password" autocomplete="${isRegister ? "new-password" : "current-password"}" required placeholder="请输入密码">${isRegister ? `<small class="supporting muted">${passwordRule}</small>` : ""}</div>
       ${isRegister ? '<div><label class="input-label" for="auth-nickname">昵称（选填）</label><input class="field" id="auth-nickname" type="text" autocomplete="nickname" maxlength="64" placeholder="用于页面展示"></div>' : ""}
+      <div id="captcha" role="status">正在加载人机验证…</div>
+      <label class="auth-consent">
+        <input type="checkbox" id="auth-consent" required>
+        <span>我已阅读并同意<a href="#terms" target="_blank" rel="noopener">《服务条款》</a>和<a href="#privacy" target="_blank" rel="noopener">《隐私政策》</a></span>
+      </label>
       ${error ? `<p class="auth-error" role="alert">${escapeHTML(error)}</p>` : ""}
-      <button class="primary" type="submit"${pending ? " disabled" : ""}>${pending ? "正在提交…" : isRegister ? "注册并登录" : "登录"}</button>
-    </form>`);
+      <button class="primary" type="submit"${pending ? " disabled" : ""}>${pending ? "正在提交…" : isRegister ? "发送注册确认邮件" : "登录"}</button>
+    </form>${isRegister ? "" : '<button type="button" class="text-button" data-action="forgot">忘记密码？</button>'}`);
+    const box = dialog.querySelector("#captcha");
+    if (!pending && box) void mountCaptcha(box);
   }
 
-  function renderAccountDialog() {
-    const { user, quota, pending } = state.account;
-    if (!user) {
-      openAuthDialog("login");
+  function actionForm(title, fields, button, submit) {
+    state.account.dialogView = "action";
+    showDialog(title, `<form class="auth-form">${fields}
+      <p role="alert" class="auth-error"></p><button class="primary">${button}</button></form>`);
+    const form = dialog.querySelector("form");
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const send = form.querySelector("button");
+      if (send.disabled) return;
+      send.disabled = true;
+      try {
+        const message = await submit(Object.fromEntries(new FormData(form)));
+        if (form.isConnected && dialog.open) showDialog(title, `<p>${escapeHTML(message)}</p>`);
+      } catch (error) {
+        form.querySelector("[role=alert]").textContent = error.message;
+        send.disabled = false;
+      }
+    };
+  }
+
+  function openMailLink() {
+    const match = /^#(register-email|verify-email|change-email|reset-password|account-reset)\/(.*)$/.exec(location.hash);
+    if (!match) return;
+    history.replaceState(null, "", location.pathname + location.search + "#mail-action");
+    mailAction = { kind:match[1], token:match[2] };
+  }
+
+  function showReceipt(title, message) {
+    mailAction = { title, message };
+    if (state.page === "mail-action") render();
+    else location.hash = "mail-action";
+    if (dialog.open) dialog.close();
+    state.account.dialogView = "";
+  }
+
+  function renderMailPage() {
+    const forgot = state.page === "forgot-password";
+    const action = forgot ? "forgot" : mailAction;
+    const existing = main.querySelector("#mail-page");
+    if (existing && existing.actionState === action && !action?.message) return;
+    if (action?.message) {
+      document.title = action.title + " · 交留";
+      main.innerHTML = `<section id="mail-page" class="profile-card"><h1>${escapeHTML(action.title)}</h1><p>${escapeHTML(action.message)}</p><a class="primary mail-back" href="#profile">返回账户信息</a></section>`;
       return;
     }
-    const tierLabel = user.aiQuotaTier >= 2 || user.isEduVerified ? "校园认证版" : "基础版";
-    const quotaBlock = quota && Number.isFinite(quota.limit)
-      ? `<dl class="account-meta">
-          <div><dt>配额等级</dt><dd>${escapeHTML(tierLabel)}</dd></div>
-          <div><dt>今日剩余</dt><dd>${escapeHTML(`${quota.remaining} / ${quota.limit}`)}</dd></div>
-          <div><dt>已使用</dt><dd>${escapeHTML(String(quota.used ?? Math.max(0, quota.limit - quota.remaining)))}</dd></div>
-          ${quota.resetAt ? `<div><dt>下次重置</dt><dd>${escapeHTML(quota.resetAt)}</dd></div>` : ""}
-        </dl>`
-      : '<p class="supporting muted">配额状态将在下次 AI 调用或刷新后更新（本地演示服务不包含配额统计）。</p>';
-    showDialog("账号与 AI 配额", `<div class="account-summary">
-      <p><strong>${escapeHTML(accountDisplayName(user))}</strong></p>
-      <p class="supporting muted">${escapeHTML(user.email)}</p>
-      ${quotaBlock}
-      <div class="editor-actions">
-        <button class="outline" type="button" data-action="refresh-quota"${pending ? " disabled" : ""}>刷新配额</button>
-        <button class="outline" type="button" data-action="logout"${pending ? " disabled" : ""}>退出登录</button>
-      </div>
-    </div>`);
+    const {kind, token} = action || {};
+    const reset = kind === "reset-password" || kind === "account-reset";
+    const bound = kind === "account-reset" || kind === "change-email";
+    const invalid = !forgot && !/^[0-9a-f]{64}$/.test(token || "");
+    const [title, hint, button] = invalid ? ["链接无效", "请从邮件重新打开链接。"] :
+      forgot ? ["找回密码","请输入注册邮箱并完成人机验证。","申请重置链接"] :
+      reset ? ["重置密码", bound ? "请在发起申请时的登录会话中设置新密码。" : "请为账户设置新密码。","确认重置"] :
+      kind === "register-email" ? ["确认注册","确认后将创建账户。如非本人申请，请勿确认。","确认创建账户"] :
+      kind === "change-email" ? ["换绑邮箱","请在申请换绑时的登录会话中确认。确认后将使用新邮箱登录，校园认证同步更新。","确认换绑"] :
+      ["邮箱验证","请确认此邮箱属于你本人。","确认验证"];
+    document.title = title + " · 交留";
+    main.innerHTML = `<section id="mail-page" class="profile-card">
+      <h1>${title}</h1><p>${hint}</p>
+      ${invalid ? "" : `<form class="auth-form">
+      ${forgot ? '<label>注册邮箱<input class="field" type="email" name="email" autocomplete="email" required></label><div id="captcha" role="status">正在加载人机验证…</div>' : ""}
+      ${reset ? `<label>新密码<input class="field" name="newPassword" type="password" autocomplete="new-password" required></label><small class="muted">${passwordRule}</small>` : ""}
+      <p role="alert" class="auth-error"></p><button class="primary">${button}</button></form>`}
+      <a class="${invalid ? "primary" : "outline"} mail-back" href="#profile">返回账户信息</a></section>`;
+    const page = main.querySelector("#mail-page");
+    page.actionState = action;
+    if (invalid) return;
+    const form = page.querySelector("form");
+    if (forgot) void mountCaptcha(form.querySelector("#captcha"));
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const send = form.querySelector("button"), error = form.querySelector("[role=alert]");
+      if (send.disabled) return;
+      send.disabled = true;
+      error.textContent = "";
+      try {
+        let message;
+        if (bound && !api.hasToken()) throw new Error("未找到原登录会话，请在发起申请的浏览器中打开链接。");
+        if (forgot) {
+          const box = form.querySelector("#captcha");
+          if (!box.dataset.token) throw new Error("请先完成人机验证。");
+          await api.requestReset(form.elements.email.value.trim(),box.dataset.token);
+          message = "若账户可用，请查收密码重置邮件。";
+        } else if (reset) {
+          const password = form.elements.newPassword.value;
+          if (!validPassword(password)) throw new Error(passwordRule);
+          await api.resetPassword(token,password,bound);
+          if (bound) api.clearToken();
+          if (bound || api.hasToken()) void syncAccount();
+          message = "密码已重置，请使用新密码登录。";
+        } else if (kind === "register-email") {
+          await api.confirmRegistration(token);
+          message = "注册成功，请使用邮箱和密码登录。";
+        } else {
+          await api.verifyEmail(token,kind === "change-email");
+          if (api.hasToken()) void syncAccount();
+          message = bound ? "邮箱已换绑，校园认证已更新。" : "邮箱已验证。";
+        }
+        if (mailAction === action && action) action.token = "";
+        page.querySelector("p").textContent = message;
+        form.remove();
+        page.querySelector(".mail-back")?.classList?.replace("outline", "primary");
+      } catch (err) {
+        error.textContent = err.message;
+        send.disabled = false;
+        if (forgot && form.querySelector("#captcha").dataset.token) {
+          const box = document.createElement("div");
+          box.id = "captcha";
+          form.querySelector("#captcha").replaceWith(box);
+          void mountCaptcha(box);
+        }
+      }
+    };
+  }
+
+  const ticketStatus = { open: "待处理", processing: "处理中", waiting: "待用户回复", resolved: "已解决" };
+
+  function renderFeedback() {
+    if (!api.submitFeedback) return '<p class="empty">离线演示暂不支持提交反馈。</p>';
+    if (!state.account.user) return '<section class="profile-card"><p>登录后可以提交意见、查看反馈进度。</p><button class="primary" data-action="open-auth">登录 / 注册</button></section>';
+    if (!state.account.user.emailVerifiedAt) return '<section class="profile-card"><p>验证邮箱后可以提交意见、查看反馈进度。</p><a href="#profile">去验证邮箱</a></section>';
+    const appointment = location.hash.split("/")[1] || "";
+    return `<div class="profile-grid"><form id="feedback-form" class="profile-card" data-appointment="${escapeHTML(appointment)}">
+      <h2>提交反馈</h2>
+      <label>分类<select class="field" name="category">
+        <option value="suggestion">功能建议</option><option value="account">账号问题</option>
+        <option value="correction" ${appointment ? "selected" : ""}>导师信息勘误</option><option value="other">其他</option>
+      </select></label>
+      ${appointment ? `<p>关联任职 · ${escapeHTML(appointment)}</p>` : ""}
+      <label>主题<input class="field" name="subject" maxlength="180" required></label>
+      <label>内容<textarea class="field" name="body" rows="5" maxlength="4000" required></textarea></label>
+      <button class="primary">提交反馈</button><p role="status"></p></form>
+      <section class="profile-card"><h2>我的反馈</h2><div id="tickets">正在读取…</div></section></div>`;
+  }
+
+  async function submitFeedback(form) {
+    const send = form.querySelector("button");
+    if (send.disabled) return;
+    send.disabled = true;
+    const status = form.querySelector("[role=status]");
+    try {
+      const result = await api.submitFeedback({ ...Object.fromEntries(new FormData(form)), appointment_id: form.dataset.appointment });
+      if (!form.isConnected) return;
+      form.reset();
+      status.textContent = "已收到反馈，工单号 " + result.id;
+      void loadTickets();
+    } catch (error) { status.textContent = error.message; }
+    finally { send.disabled = false; }
+  }
+
+  let ticketRequest = 0;
+  async function loadTickets() {
+    const history = main.querySelector("#tickets");
+    if (!history) return;
+    const request = ++ticketRequest;
+    try {
+      const { items } = await api.feedback();
+      if (request !== ticketRequest) return;
+      history.innerHTML = items.map(item => `<p><button type="button" class="text-button" data-action="ticket" data-id="${escapeHTML(item.id)}">${escapeHTML(item.subject)} · ${ticketStatus[item.status]}</button></p>`).join("");
+      if (!items.length) history.textContent = "暂无反馈记录。";
+    } catch { if (request === ticketRequest) history.textContent = "暂时无法加载历史反馈。"; }
+  }
+
+  async function viewTicket(id) {
+    const current = main.querySelector("#tickets");
+    try {
+      const { items } = await api.feedback(id);
+      if (!current?.isConnected) return;
+      showDialog("反馈详情", `<h3>${escapeHTML(items[0].subject)} · ${ticketStatus[items[0].status]}</h3>` +
+        items.map(m => `<p><b>${m.source === "support" ? "客服" : "我"}</b> · ${escapeHTML(m.created_at)}</p><p class="ticket-body">${escapeHTML(m.body)}</p>`).join("") +
+        '<button class="outline" data-action="close-dialog">返回反馈</button>');
+    } catch (error) { notify(error.message); }
   }
 
   function openAuthDialog(mode = "login") {
@@ -327,20 +715,13 @@
     renderAuthDialog();
   }
 
-  function openAccountDialog() {
-    state.account.dialogView = "account";
-    renderAccountDialog();
-    if (state.account.user && api.quota) {
-      void api.quota().then(quota => {
-        state.account.quota = quota;
-        renderAccountBar();
-        if (state.account.dialogView === "account" && dialog.open) renderAccountDialog();
-      }).catch(() => {});
-    }
-  }
-
   async function submitAuthForm() {
     if (state.account.pending) return;
+    const consent = dialog.querySelector("#auth-consent");
+    if (!consent?.checked) {
+      consent?.reportValidity();
+      return;
+    }
     const emailInput = dialog.querySelector?.("#auth-email") || document.querySelector("#auth-email");
     const passwordInput = dialog.querySelector?.("#auth-password") || document.querySelector("#auth-password");
     const nicknameInput = dialog.querySelector?.("#auth-nickname") || document.querySelector("#auth-nickname");
@@ -353,21 +734,42 @@
       renderAuthDialog();
       return;
     }
+    if (state.account.mode === "register" && !validPassword(password)) {
+      passwordInput.setCustomValidity(passwordRule);
+      passwordInput.reportValidity();
+      passwordInput.addEventListener("input", () => passwordInput.setCustomValidity(""), {once:true});
+      return;
+    }
+    const captcha = dialog.querySelector("#captcha")?.dataset?.token;
+    if (!captcha) {
+      const box = dialog.querySelector("#captcha");
+      if (box && !box.textContent) notify("请先完成人机验证。");
+      return;
+    }
+    const registering = state.account.mode === "register";
+    const generation = sessionGeneration;
     state.account.pending = true;
     state.account.error = "";
     renderAuthDialog();
     try {
-      const result = state.account.mode === "register"
-        ? await api.register({ email, password, nickname })
-        : await api.login({ email, password });
+      if (registering) {
+        await api.register({email,password,nickname,captcha});
+        if (generation !== sessionGeneration) return;
+        showReceipt("请查收注册邮件", `确认链接已发往 ${email}。请在 30 分钟内确认注册，然后登录。`);
+        return;
+      }
+      const result = await api.login({email,password,captcha});
+      if (generation !== sessionGeneration) return;
+      ++sessionGeneration;
       state.account.user = result.user;
       state.account.emailDraft = "";
-      state.account.quota = await api.quota().catch(() => null);
+      state.account.quota = null;
       state.account.dialogView = "";
       if (typeof dialog.close === "function" && dialog.open) dialog.close();
-      render();
+      refreshIdentity();
       notify(`已登录账号 ${accountDisplayName(result.user)}。`);
     } catch (error) {
+      if (generation !== sessionGeneration) return;
       state.account.error = error.status === 404
         ? "当前连接的是本地演示服务，暂不支持账号登录。"
         : (error.message || "登录失败，请稍后重试。");
@@ -375,73 +777,31 @@
     } finally {
       state.account.pending = false;
       if (state.account.dialogView === "auth" && dialog.open) renderAuthDialog();
-      renderAccountBar();
+      if (state.page === "profile") render();
+      else renderAccountBar();
     }
   }
 
   async function performLogout() {
     if (state.account.pending) return;
     state.account.pending = true;
-    renderAccountBar();
+    const generation = sessionGeneration;
+    render();
     try {
       await api.logout();
     } catch {
-      api.clearToken?.();
+      // The API client also clears the local session on a network failure.
     } finally {
+      if (generation !== sessionGeneration) return;
+      ++sessionGeneration;
       state.account.pending = false;
       state.account.user = null;
       state.account.quota = null;
       state.account.dialogView = "";
       if (typeof dialog.close === "function" && dialog.open) dialog.close();
-      render();
+      refreshIdentity();
       notify("已退出登录。");
     }
-  }
-
-  function availableColleges() {
-    if (!state.filters.school) return state.choices.colleges;
-    return [...new Set([...advisors.values()].filter(advisor => advisor.school === state.filters.school).map(advisor => advisor.college))];
-  }
-
-  function renderCollegeOptions() {
-    const query = state.college.query.trim().toLowerCase();
-    const options = ["", ...availableColleges()].filter(college => (college || "全部学院").toLowerCase().includes(query));
-    if (!options.length) return '<p class="college-empty">未找到对应学院</p>';
-    return options.map(college => {
-      const selected = college === state.filters.college;
-      return `<button class="college-option" type="button" data-action="college-option" data-value="${escapeHTML(college)}" aria-pressed="${selected}">${escapeHTML(college || "全部学院")}${selected ? icon("check") : ""}</button>`;
-    }).join("");
-  }
-
-  function renderFilters() {
-    const filters = state.filters;
-    return `<aside class="filters" aria-label="筛选">
-      <section class="filter-group">
-        <label class="filter-label" for="school">院校</label>
-        ${select("school", [["", "全部院校"], ...state.choices.schools.map(school => [school, school])], filters.school)}
-      </section>
-      <section class="filter-group" id="college-filter">
-        <span class="filter-label" id="college-label">学院</span>
-        <button type="button" class="field combo" id="college-trigger" data-action="college-toggle" aria-labelledby="college-label college-value" aria-controls="college-menu" aria-expanded="${state.college.open}">
-          <span id="college-value">${escapeHTML(filters.college || "全部学院")}</span>${icon("chevron")}
-        </button>
-        <div id="college-menu" class="college-menu"${state.college.open ? "" : " hidden"}>
-          <input type="search" class="field" id="college-query" placeholder="搜索学院" aria-label="搜索学院" value="${escapeHTML(state.college.query)}">
-          <div class="college-options" id="college-options">${renderCollegeOptions()}</div>
-        </div>
-      </section>
-      <section class="filter-group" aria-labelledby="major-label">
-        <span class="filter-label" id="major-label">专业</span>
-        <div class="major-options">
-          ${state.choices.majors.map(major => `<label class="check"><input type="checkbox" name="major" value="${escapeHTML(major)}"${filters.majors.includes(major) ? " checked" : ""}><span>${escapeHTML(major)}</span></label>`).join("")}
-        </div>
-      </section>
-    </aside>`;
-  }
-
-  function directoryResults() {
-    const items = state.directory.items;
-    return state.page === "saved" ? items.filter(advisor => state.favorites.has(advisor.id)) : items;
   }
 
   function pagination(scope, page, total, size) {
@@ -454,47 +814,20 @@
     </nav>`;
   }
 
-  function renderDirectory() {
-    const savedPage = state.page === "saved";
-    const results = directoryResults();
-    const title = savedPage ? "我的收藏" : "导师库";
-    const empty = savedPage && !state.favorites.size ? "还没有收藏导师。" : "没有找到符合条件的导师。";
-    return `<section class="page-intro">
-      <h1>${title}</h1>
-      <form class="search" id="advisor-search">
-        <div class="search-box">${icon("search")}
-          <input type="search" id="search-query" maxlength="120" aria-label="搜索导师、院校或研究方向" placeholder="搜索导师、院校或研究方向" value="${escapeHTML(state.filters.query)}">
-        </div>
-        <button class="primary" type="submit">搜索</button>
-      </form>
-    </section>
-    <div class="directory-grid">
-      ${renderFilters()}
-      <section class="results" aria-label="导师列表">
-        <div class="result-head">
-          <h2>${count(state.directory.total)} 位导师</h2>
-          ${select("directory-sort", [["relevance", "排序：相关度"], ["citations", "排序：引用量"], ["publications", "排序：论文数"], ["name", "排序：姓名"]], state.filters.sort, "排序")}
-        </div>
-        ${state.directory.error ? `<p class="empty" role="alert">${escapeHTML(state.directory.error)} <button class="text-button" type="button" data-action="retry-directory">重试</button></p>` :
-          results.length ? results.map(renderAdvisor).join("") : `<p class="empty">${empty} <button class="text-button" type="button" data-action="${savedPage && !state.favorites.size ? "go-directory" : "clear-filters"}">${savedPage && !state.favorites.size ? "浏览导师库" : "清除筛选"}</button></p>`}
-        ${pagination("directory", state.filters.page, state.directory.total, state.directory.pageSize)}
-        <footer class="result-footer"><button class="text-button" type="button" data-action="sources">数据来源与统计口径</button></footer>
-      </section>
-    </div>`;
-  }
-
   function avatar(advisor) {
-    const portrait = safeProfileAddress(advisor.portraitUrl) || (state.choices.dataset === "demo" ? photos.get(advisor.id) : "");
+    const portrait = safeProfileAddress(advisor.portraitUrl);
     return `<span class="avatar avatar-frame" aria-hidden="true">${escapeHTML(advisor.initials)}
       ${portrait ? `<img class="portrait" src="${escapeHTML(portrait)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
     </span>`;
   }
 
-  function profileLink(advisor) {
-    if (!advisor.hasProfile) return "";
-    const address = safeProfileAddress(advisor.officialProfile);
-    if (address) return `<a class="external" href="${escapeHTML(address)}" target="_blank" rel="noopener noreferrer">校方个人主页${icon("external")}</a>`;
-    return `<button type="button" class="text-button external" data-action="profile" data-id="${escapeHTML(advisor.id)}">校方个人主页${icon("external")}</button>`;
+  function profileLink(advisor, compact = false) {
+    const address = advisor.hasProfile && safeProfileAddress(advisor.officialProfile);
+    if (compact && !address) {
+      return `<span class="icon-button profile-missing" role="img" aria-label="暂无校方个人主页" title="暂无校方个人主页">${icon("noProfile")}</span>`;
+    }
+    if (compact && address) return `<a class="icon-button" aria-label="${escapeHTML(advisor.name)} 的校方个人主页" title="校方个人主页" href="${escapeHTML(address)}" target="_blank" rel="noopener noreferrer">${icon("external")}</a>`;
+    return address ? `<a class="external" href="${escapeHTML(address)}" target="_blank" rel="noopener noreferrer">校方个人主页${icon("external")}</a>` : "";
   }
 
   function safeProfileAddress(value) {
@@ -515,114 +848,21 @@
         <button class="avatar-button" type="button" data-action="detail" data-id="${escapeHTML(advisor.id)}" aria-label="查看 ${escapeHTML(advisor.name)} 的详情">${avatar(advisor)}</button>
         <div>
           <h3><button class="name-button" type="button" data-action="detail" data-id="${escapeHTML(advisor.id)}">${escapeHTML(advisor.name)}</button></h3>
-          <p class="affiliation">${escapeHTML(advisor.school)}</p>
+          <p class="affiliation">${escapeHTML(advisor.school)}${advisor.schoolRanks ? ` (${escapeHTML(advisor.schoolRanks)})` : ""}</p>
           <p class="research">${escapeHTML(advisor.directions)}</p>
-          ${advisor.hasProfile ? `<p class="profile-line">${profileLink(advisor)}</p>` : ""}
         </div>
       </div>
-      <dl class="metrics"><div><dt>论文</dt><dd>${count(advisor.publications)}</dd></div><div><dt>引用</dt><dd>${count(advisor.citations)}</dd></div></dl>
-      <div class="row-actions">${iconButton("write", "write", "写套磁信", advisor.id)}${iconButton("save", "bookmark", saved ? "取消收藏" : "收藏导师", advisor.id, saved)}</div>
+      <dl class="metrics"><div><dt>${advisor.multiSource ? "已发表" : "收录"}</dt><dd>${count(advisor.publications)}</dd></div>${advisor.math || advisor.microelectronics ? "" : `<div><dt>Scholar</dt><dd>${count(advisor.citations)}</dd></div>`}</dl>
+      <div class="row-actions">${profileLink(advisor, true)}${iconButton("save", "bookmark", saved ? "管理收藏" : "收藏导师", advisor.id, saved)}</div>
     </article>`;
   }
 
-  function renderMatch() {
-    const matching = state.match;
-    return `<section class="match-page">
-      <h1>智能匹配</h1>
-      <div class="match-layout">
-        <form class="match-form" id="match-form">
-          <h2>申请资料</h2>
-          <div class="match-inputs">
-            <div><label class="input-label" for="match-direction">研究方向</label><input class="field" id="match-direction" maxlength="200" value="${escapeHTML(matching.direction)}" placeholder="例如 模型压缩、推理加速"></div>
-            <div><label class="input-label" for="match-summary">项目或论文摘要</label><textarea class="field" id="match-summary" maxlength="4000" placeholder="填写希望用于匹配的项目或论文">${escapeHTML(matching.summary)}</textarea></div>
-            <div>
-              <span class="input-label" id="resume-label">简历（选填）</span>
-              <input type="file" id="resume" class="visually-hidden" tabindex="-1" aria-labelledby="resume-label" accept=".pdf,.docx,.txt">
-              <div class="file-line">
-                <button class="outline" type="button" data-action="upload">上传简历</button>
-                ${matching.fileName ? `<span class="supporting">${escapeHTML(matching.fileName)}</span> <button class="text-button supporting" type="button" data-action="remove-resume">移除</button>` : ""}
-              </div>
-            </div>
-            <button class="primary" type="submit"${matching.pending ? " disabled" : ""}>${matching.pending ? "正在匹配…" : "开始匹配"}</button>
-            <p><button class="text-button" type="button" data-action="privacy">查看将提交的内容</button></p>
-            ${renderQuotaHint()}
-            ${matching.note ? `<p class="supporting muted" role="status">${escapeHTML(matching.note)}</p>` : ""}
-          </div>
-        </form>
-        <section class="match-results" aria-label="匹配结果">
-          <h2>匹配结果</h2>
-          ${matching.results.length ? matching.results.map(renderMatchResult).join("") : `<p class="empty">${matching.profile ? "暂未找到相关导师。可以补充关键词或论文摘要后重试。" : "填写申请资料后，点击「开始匹配」。"}</p>`}
-        </section>
-      </div>
-    </section>`;
-  }
-
-  function renderMatchResult(result) {
-    const { advisor, reason, evidence } = result;
-    return `<article class="match-row" aria-label="${escapeHTML(advisor.name)}">
-      <div class="identity">
-        <button class="avatar-button" type="button" data-action="detail" data-id="${escapeHTML(advisor.id)}" aria-label="查看 ${escapeHTML(advisor.name)} 的详情">${avatar(advisor)}</button>
-        <div>
-          <h3><button class="name-button" type="button" data-action="detail" data-id="${escapeHTML(advisor.id)}">${escapeHTML(advisor.name)}</button></h3>
-          <p class="affiliation">${escapeHTML(advisor.school)}</p><p class="research">${escapeHTML(advisor.directions)}</p>
-        </div>
-      </div>
-      <div class="evidence">
-        <p>${escapeHTML(reason)}</p>
-        ${evidence.length ? `<p>相关论文 <button class="text-button" type="button" data-action="paper" data-id="${escapeHTML(advisor.id)}">${escapeHTML(evidence[0].title)}</button></p>` : ""}
-      </div>
-      <div class="row-actions">
-        ${iconButton("write", "write", "写套磁信", advisor.id)}
-        <button class="text-button" type="button" data-action="detail" data-id="${escapeHTML(advisor.id)}">查看导师</button>
-      </div>
-    </article>`;
-  }
-
-  function renderRank() {
-    const columns = [["rank", "排名"], ["name", "导师"], ["school", "院校"], ["academicField", "研究方向"], ["publications", "论文数"], ["citations", "引用量"]];
-    if (state.choices.dataset === "demo") columns.push(["rankScore", "综合评分"]);
-    const activeState = state.rank;
-    const rows = activeState.items;
-    return `<section class="ranking"><h1>学术排名</h1>
-      <div class="rank-filters">
-        <div class="rank-filter"><label for="rank-field">研究领域</label>${select("rank-field", state.choices.fields.map(field => [field, field]), activeState.field)}</div>
-        <div class="rank-filter"><label for="rank-region">地区</label>${select("rank-region", [["", "全部地区"], ...state.choices.regions.map(region => [region, region])], activeState.region)}</div>
-        <div class="rank-filter"><label for="rank-period">统计年份</label>${select("rank-period", (state.choices.periods || []).map(period => [period.id, period.label]), activeState.period)}</div>
-        <button class="text-button" type="button" data-action="ranking-rules">排名规则</button>
-      </div>
-      <div class="table-scroll"><table class="rank-table" aria-label="导师学术排名">
-        <thead><tr>${columns.map(([key, title]) => {
-          const active = key === activeState.sort;
-          const order = active ? ` aria-sort="${activeState.ascending ? "ascending" : "descending"}"` : "";
-          return `<th scope="col"${order}><button type="button" data-action="rank-sort" data-value="${key}">${title}${icon(active ? activeState.ascending ? "up" : "down" : "sort")}</button></th>`;
-        }).join("")}</tr></thead>
-        <tbody>${rows.map(advisor => `<tr><td class="numeric">${count(advisor.rank)}</td>
-          <td><button class="text-button" type="button" data-action="detail" data-id="${escapeHTML(advisor.id)}">${escapeHTML(advisor.name)}</button></td>
-          <td>${escapeHTML(advisor.school)}</td><td>${escapeHTML(advisor.academicField)}</td><td class="numeric">${count(advisor.publications)}</td>
-          <td class="numeric">${count(advisor.citations)}</td>${state.choices.dataset === "demo" ? `<td class="numeric">${advisor.rankScore.toFixed(1)}</td>` : ""}</tr>`).join("")
-          || `<tr><td colspan="${columns.length}">没有符合条件的导师。</td></tr>`}</tbody>
-      </table></div>
-      ${pagination("rank", activeState.page, activeState.total, activeState.pageSize)}
-      ${activeState.error ? `<p class="empty" role="alert">${escapeHTML(activeState.error)} <button class="text-button" data-action="retry-rank">重试</button></p>` : ""}
-      <p class="rank-source"><button class="text-button" type="button" data-action="sources">数据来源与统计口径</button></p>
-    </section>`;
-  }
-
-  async function showPanel(type, id, trigger) {
-    state.lastAdvisor = id;
+  function showPanel(type, id, trigger) {
     const panel = { type, id };
     state.panel = panel;
     state.returnFocus = trigger ? { action: trigger.dataset.action, id, className: trigger.classList[0] } : null;
     render();
     document.querySelector("#drawer-title").focus({ preventScroll: true });
-    if (type === "detail") {
-      try {
-        remember([await api.advisor(id)]);
-        if (state.panel === panel) render();
-      } catch (error) {
-        if (state.panel === panel) notify(error.message);
-      }
-    }
   }
 
   function closePanel() {
@@ -644,24 +884,31 @@
     const title = detail ? "导师详情" : "套磁信";
     return `<aside class="drawer" aria-labelledby="drawer-title">
       <div class="drawer-head"><h2 id="drawer-title" tabindex="-1">${title}</h2>${iconButton("close-panel", "close", "关闭面板")}</div>
-      ${advisor ? detail ? renderDetails(advisor) : renderComposer(advisor) : '<p class="empty">请在导师列表中选择一位导师，点击信纸笔图标开始起草。</p>'}
+      ${advisor ? detail ? renderDetails(advisor) : renderComposer(advisor) : '<p class="empty">导师信息暂不可用。</p>'}
     </aside>`;
   }
 
   function renderDetails(advisor) {
     return `<div class="drawer-person identity">${avatar(advisor)}<div>
-      <h3>${escapeHTML(advisor.name)}</h3><p class="affiliation">${escapeHTML(advisor.school)}</p>
+      <h3>${escapeHTML(advisor.name)}</h3><p class="affiliation">${escapeHTML(advisor.school)}${advisor.schoolRanks ? ` (${escapeHTML(advisor.schoolRanks)})` : ""}</p>
       ${profileLink(advisor)}
+      ${api.submitFeedback ? `<button class="text-button" data-action="feedback" data-id="${escapeHTML(advisor.id)}">信息勘误</button>` : ""}
     </div></div>
+    ${advisor.microelectronics ? `<section class="detail-section"><h3>微电子方向依据</h3>
+      <p>${advisor.microelectronics.tier === "label" ? "方向来自研究标签。" : "方向来自公开页面或个人署名论文。"}</p>
+      <p>${advisor.microelectronics.sources.map((url, i) => plainLink("查看来源 " + (i+1), url)).join(" · ")}</p></section>` : ""}
+    ${advisor.math ? `<section class="detail-section"><h3>数学项目</h3>
+      <p>${escapeHTML(advisor.math.programName)} · ${plainLink("院系名录", advisor.math.sourceUrl)} · ${plainLink("项目申请说明", advisor.math.admissionsUrl)}</p>
+      <p class="supporting">论文只统计可归属到该导师的期刊成果。</p></section>` : ""}
     <section class="detail-section"><h3>研究方向</h3><p>${escapeHTML(advisor.directions)}</p></section>
     <section class="detail-section"><h3>近期论文</h3>${advisor.papers?.length
-      ? `<ul class="detail-list">${advisor.papers.map(paper => `<li>${plainLink(paper.title, paper.url)} <span class="muted">${escapeHTML(paper.year)}</span></li>`).join("")}</ul>`
-      : advisor.paper ? `<p><button class="text-button" type="button" data-action="paper" data-id="${escapeHTML(advisor.id)}">${escapeHTML(advisor.paper)}</button></p>` : "<p>未收录</p>"}</section>
+      ? `<ul class="detail-list">${advisor.papers.map(paper => `<li>${plainLink(paper.title, paper.url)} <span class="muted">${escapeHTML(paper.year)} · ${({published:"已发表",preprint:"预印本",other:"状态未定"})[paper.kind] || "历史收录"}</span></li>`).join("")}</ul>`
+      : `<p>${escapeHTML(advisor.paper || "未收录")}</p>`}</section>
     <section class="detail-section"><h3>招生信息</h3>${advisor.admissions?.length
       ? `<ul class="detail-list">${advisor.admissions.map(notice => `<li>${admissionsLine(notice)} ${notice.url ? plainLink("查看公示", notice.url) : ""}</li>`).join("")}</ul>`
       : "<p>未公开</p>"}</section>
-    ${advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
-    <button class="primary detail-action" type="button" data-action="write" data-id="${escapeHTML(advisor.id)}">${icon("write")}写套磁信</button>`;
+    ${advisor.citationSources?.length ? `<section class="detail-section"><h3>各来源总引用</h3><ul class="detail-list">${advisor.citationSources.map(item => `<li>${plainLink(item.provider,item.url)} · ${count(item.total)} <span class="muted">${escapeHTML(item.observedAt)}${item.status === "retained" ? "（历史读数）" : ""}</span></li>`).join("")}</ul><p class="supporting muted">${advisor.microelectronics ? "微电子引用量暂不参与排序或匹配。" : "引用排序与匹配仅使用 Google Scholar。"}</p></section>` : advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
+    ${iconButton("save", "bookmark", state.favorites.has(advisor.id) ? "管理收藏" : "收藏导师", advisor.id, state.favorites.has(advisor.id))}`;
   }
 
   function plainLink(label, value) {
@@ -681,55 +928,19 @@
   }
 
   function draftFor(id) {
-    if (!state.drafts.has(id)) state.drafts.set(id, { experience: "", subject: "", body: "", version: 0, status: "", pending: false });
+    if (!state.drafts.has(id)) state.drafts.set(id, { subject: "", body: "", version: 0, status: "", pending: false });
     return state.drafts.get(id);
-  }
-
-  function isLowMatch(advisor) {
-    if (!state.match.profile) return false;
-    const matched = state.match.results.find(result => result.advisor.id === advisor.id);
-    return !matched || matched.level === "limited";
   }
 
   function renderComposer(advisor) {
     const draft = draftFor(advisor.id);
-    const warning = isLowMatch(advisor) ? `<div class="warning"><strong>${icon("info")}研究方向重合较少</strong><button class="text-button" type="button" data-action="match-information" data-id="${escapeHTML(advisor.id)}">查看匹配详情</button></div>` : "";
-    const content = draft.version ? `<div><label class="input-label" for="draft-subject">主题</label><input class="field" id="draft-subject" value="${escapeHTML(draft.subject)}"></div>
+    const content = `<div><label class="input-label" for="draft-subject">主题</label><input class="field" id="draft-subject" value="${escapeHTML(draft.subject)}"></div>
       <div><label class="input-label" for="draft-body">正文</label><textarea class="field message" id="draft-body">${escapeHTML(draft.body)}</textarea></div>
-      <div class="editor-actions"><button class="primary" type="button" data-action="copy-draft">复制邮件</button><button class="outline" type="submit"${draft.pending ? " disabled" : ""}>${draft.pending ? "正在生成…" : "重新生成"}</button></div>`
-      : `<div><label class="input-label" for="draft-experience">想强调的经历</label><textarea class="field" id="draft-experience" maxlength="4000" placeholder="填写与导师研究相关的项目或论文">${escapeHTML(draft.experience)}</textarea></div>
-      <button class="primary" type="submit"${draft.pending ? " disabled" : ""}>${draft.pending ? "正在生成…" : "生成草稿"}</button>`;
+      <div class="editor-actions"><button class="primary" type="button" data-action="copy-draft">复制邮件</button><button class="outline" type="submit"${draft.pending ? " disabled" : ""}>${draft.pending ? "正在生成…" : "重新生成"}</button></div>`;
     return `<div class="drawer-person"><h3>${escapeHTML(advisor.name)}</h3>
-      <p class="affiliation">${escapeHTML(advisor.school)} ${advisor.hasProfile ? ` · ${profileLink(advisor)}` : ""}</p>
-    </div>${warning}<form class="editor" id="draft-form">${content}<p class="editor-status supporting" id="draft-status" role="status">${escapeHTML(draft.status)}</p>${renderQuotaHint()}</form>`;
-  }
-
-  async function createDraft(advisorId) {
-    const draft = draftFor(advisorId);
-    if (draft.pending) return;
-    draft.pending = true;
-    draft.status = "";
-    render();
-    try {
-      const result = await api.draft({ advisorId, experience: draft.experience, variant: draft.version % 2 + 1 });
-      syncQuotaFromHeaders();
-      draft.subject = result.subject;
-      draft.body = result.body;
-      draft.version += 1;
-      draft.status = draft.version > 1 ? "草稿已重新生成。" : "草稿已生成，可编辑主题和正文。";
-    } catch (error) {
-      syncQuotaFromHeaders();
-      handleAuthOrQuotaError(error);
-      draft.status = formatGenerationError(error);
-    } finally {
-      draft.pending = false;
-      if (state.panel?.id === advisorId && state.panel.type === "composer") {
-        render();
-        document.querySelector("#draft-subject")?.focus({ preventScroll: true });
-      } else {
-        renderAccountBar();
-      }
-    }
+      <p class="affiliation">${escapeHTML(advisor.school)} ${advisor.hasProfile ? ` · ${profileLink(advisor)}
+      ${api.submitFeedback ? `<button class="text-button" data-action="feedback" data-id="${escapeHTML(advisor.id)}">信息勘误</button>` : ""}` : ""}</p>
+    </div><form class="editor" id="draft-form">${content}<p class="editor-status supporting" id="draft-status" role="status">${escapeHTML(draft.status)}</p>${renderQuotaHint()}</form>`;
   }
 
   async function copyDraft() {
@@ -757,132 +968,61 @@
 
   function showDialog(title, html) {
     dialog.innerHTML = `<header><h2 id="information-title">${title}</h2>${iconButton("close-dialog", "close", "关闭")}</header>${html}`;
-    if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
+    // The reCAPTCHA challenge iframe is appended to body, outside the dialog.
+    if (!dialog.open && state.account.dialogView === "auth" && dialog.show) dialog.show();
+    else if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
   }
-
-  function infoAction(action, id) {
-    const advisor = advisors.get(id);
-    switch (action) {
-      case "sources":
-        showDialog("数据来源与统计口径", state.choices.dataset === "faculty-snapshot"
-          ? `<p>导师数据来自小组校方资料快照 ${escapeHTML(state.choices.snapshotDate)}。论文数来自快照内 DBLP 关联，引用量为 Google Scholar 的全时段观测值。未收录的数据用「—」展示。</p>`
-          : "<p>本界面使用虚构导师、院校和示例数据。</p>");
-        break;
-      case "ranking-rules":
-        showDialog("排名规则", state.choices.dataset === "faculty-snapshot"
-          ? "<p>按所选年份内的已收录 DBLP 论文数降序列出导师，点击表头可改变排序。名次按论文数生成。引用量列为全时段观察值。</p>"
-          : "<p>按研究领域列出示例导师，默认按综合评分从高到低排列。点击表头可按单列排序。</p>");
-        break;
-      case "profile":
-        showDialog("校方个人主页", `<p><strong>${escapeHTML(advisor.name)}</strong> · ${escapeHTML(advisor.school)}</p><p>这条记录是虚构示例。接入真实导师档案后，此处直达对应的学校或院系个人主页。</p>`);
-        break;
-      case "paper":
-        showDialog("代表论文", `<p><strong>${escapeHTML(advisor.paper)}</strong></p><p>${escapeHTML(advisor.name)} · ${escapeHTML(advisor.paperYear)} · 示例论文</p>`);
-        break;
-      case "privacy":
-        showDialog("查看将提交的内容", `<ul><li>研究方向：${escapeHTML(state.match.direction || "未填写")}</li><li>项目或论文摘要：${escapeHTML(state.match.summary || "未填写")}</li></ul><p>附件仅在本页展示文件名。联调接口接收上面两项文本。</p>`);
-        break;
-      case "match-information":
-        showDialog("匹配详情", `<p>${escapeHTML(advisor.name)} 的研究方向为：${escapeHTML(advisor.directions)}。</p><p>与当前填写的申请方向重合较少。可以结合相关论文继续判断，也可以直接起草邮件。</p>`);
-        break;
-    }
-  }
-
-  function toggleCollege() {
-    state.college.open = !state.college.open;
-    state.college.query = "";
-    render();
-    const target = state.college.open ? "#college-query" : "#college-trigger";
-    document.querySelector(target)?.focus({ preventScroll: true });
-  }
-
-  function toggleSaved(id) {
-    const wasSaved = state.favorites.has(id);
-    if (wasSaved) state.favorites.delete(id);
-    else state.favorites.add(id);
-    try {
-      localStorage.setItem("jiaoliu-favorites", JSON.stringify([...state.favorites]));
-    } catch {
-      // 收藏仍可在当前页面使用。
-    }
-    if (state.page === "saved" && wasSaved && state.panel?.id === id) state.panel = null;
-    render();
-    const target = [...main.querySelectorAll('[data-action="save"]')].find(button => button.dataset.id === id);
-    target?.focus({ preventScroll: true });
-    notify(wasSaved ? "已取消收藏。" : "已收藏导师。");
-    if (state.page === "saved") void refreshDirectory();
-  }
-
 
   document.addEventListener("click", event => {
     const button = event.target.closest("[data-action]");
-    if (!button) {
-      if (state.college.open && !event.target.closest("#college-filter")) {
-        state.college.open = false;
-        const menu = document.querySelector("#college-menu");
-        const trigger = document.querySelector("#college-trigger");
-        if (menu) menu.hidden = true;
-        trigger?.setAttribute("aria-expanded", "false");
-      }
-      return;
-    }
+    if (!button || button.disabled) return;
     const { action, id, value } = button.dataset;
     switch (action) {
       case "detail": void showPanel("detail", id, button); break;
-      case "write": void showPanel("composer", id, button); break;
-      case "save": toggleSaved(id); break;
+      case "save": workspace.save(id); break;
       case "close-panel": closePanel(); break;
       case "close-dialog":
         state.account.dialogView = "";
         if (typeof dialog.close === "function") dialog.close();
         break;
+      case "feedback": location.hash = id ? "feedback/" + id : "feedback"; break;
+      case "edit-nickname": {
+        const current = state.account.user.nickname?.trim() || "";
+        actionForm(current ? "修改昵称" : "设置昵称", `<label>昵称<input name="nickname" class="field" autocomplete="nickname" maxlength="64" value="${escapeHTML(current)}"></label>`, "保存", async ({nickname}) => {
+          state.account.user = await api.setNickname(nickname.trim());
+          render();
+          return "昵称已更新。";
+        });
+        break;
+      }
+      case "edit-email":
+        actionForm("换绑邮箱", `<p>确认链接将发往新邮箱，请使用当前登录会话打开。确认前原邮箱仍有效。成功换绑后需等 30 天才能再次换绑。</p>
+          <label>新邮箱<input class="field" type="email" name="email" maxlength="128" required></label>
+          <label>当前密码<input class="field" type="password" autocomplete="current-password" name="currentPassword" required></label>`, "发送确认邮件", async input => {
+          await api.changeEmail(input);
+          showReceipt("确认邮件已发送", `请在 30 分钟内用当前浏览器打开 ${input.email.trim()} 中的确认链接，期间请保持登录。`);
+        });
+        break;
+      case "ticket": void viewTicket(id); break;
+      case "forgot":
+        location.hash = "forgot-password";
+        break;
+      case "account-reset":
+        button.disabled = true;
+        api.requestSessionReset().then(() => {
+          showReceipt("重置邮件已发送", "请在 15 分钟内使用当前浏览器打开邮件链接，期间请保持登录。");
+        }, error => showReceipt("发送失败", error.message)).finally(() => { button.disabled = false; });
+        break;
       case "open-auth": openAuthDialog("login"); break;
-      case "open-account": openAccountDialog(); break;
       case "auth-mode": openAuthDialog(value); break;
       case "refresh-quota":
-        if (state.account.user && api.quota) {
-          void api.quota().then(quota => {
-            state.account.quota = quota;
-            renderAccountBar();
-            if (state.account.dialogView === "account") renderAccountDialog();
-          }).catch(error => {
-            handleAuthOrQuotaError(error);
-            renderAccountBar();
-          });
-        }
+        button.disabled = true;
+        void refreshUsage();
         break;
       case "logout": void performLogout(); break;
-      case "college-toggle": toggleCollege(); break;
-      case "college-option":
-        state.filters.college = value;
-        state.filters.page = 1;
-        toggleCollege();
-        void refreshDirectory(() => document.querySelector("#college-trigger")?.focus({ preventScroll: true }));
-        break;
-      case "clear-filters":
-        state.filters = { query: "", school: "", college: "", majors: [], sort: "relevance", page: 1 };
-        void refreshDirectory(() => document.querySelector("#search-query")?.focus());
-        break;
       case "retry": void boot(); break;
-      case "retry-directory": void refreshDirectory(); break;
-      case "retry-rank": void refreshRank(); break;
-      case "directory-page": state.filters.page = Number(value); void refreshDirectory(); break;
-      case "rank-page": state.rank.page = Number(value); void refreshRank(); break;
-      case "go-directory": location.hash = "directory"; break;
-      case "rank-sort":
-        state.rank.ascending = state.rank.sort === value ? !state.rank.ascending : ["rank", "name", "school", "academicField"].includes(value);
-        state.rank.sort = value;
-        state.rank.page = 1;
-        void refreshRank();
-        break;
-      case "upload": document.querySelector("#resume")?.click(); break;
-      case "remove-resume":
-        state.match.fileName = "";
-        render();
-        main.querySelector('[data-action="upload"]')?.focus();
-        break;
+      case "directory-page": return workspace.page(Number(value));
       case "copy-draft": void copyDraft(); break;
-      default: infoAction(action, id);
     }
   });
 
@@ -894,71 +1034,33 @@
   });
 
   main.addEventListener("submit", event => {
+    if (event.target.id === "feedback-form") {
+      event.preventDefault();
+      return void submitFeedback(event.target);
+    }
+    if (event.target.id !== "draft-form") return;
     event.preventDefault();
-    switch (event.target.id) {
-      case "advisor-search":
-        state.filters.query = document.querySelector("#search-query").value;
-        state.filters.page = 1;
-        void refreshDirectory(() => {
-          notify(state.directory.error || `找到 ${directoryResults().length} 位导师。`);
-          document.querySelector("#search-query")?.focus({ preventScroll: true });
-        });
-        break;
-      case "match-form": {
-        const { direction, summary } = state.match;
-        void runMatch({ direction, summary });
-        break;
+    void workspace.queue([state.panel.id]);
+  });
+
+  main.addEventListener("change", event => {
+    if (event.target.id === "ranking-provider") {
+      if (workspace) workspace.setRanking(event.target.value);
+      else {
+        try { localStorage.setItem(libraryKey() + ":ranking", event.target.value); }
+        catch { return notify("无法保存排名偏好。"); }
+        render();
       }
-      case "draft-form":
-        void createDraft(state.panel.id);
-        break;
+      notify(event.target.value === "none" ? "已关闭导师列表排名显示。" : "已更新导师列表排名来源。");
     }
   });
 
   main.addEventListener("input", event => {
     const { id, value } = event.target;
     switch (id) {
-      case "college-query":
-        state.college.query = value;
-        document.querySelector("#college-options").innerHTML = renderCollegeOptions();
-        break;
-      case "match-direction": state.match.direction = value; break;
-      case "match-summary": state.match.summary = value; break;
-      case "draft-experience": draftFor(state.panel.id).experience = value; break;
       case "draft-subject": draftFor(state.panel.id).subject = value; break;
       case "draft-body": draftFor(state.panel.id).body = value; break;
     }
-  });
-
-  main.addEventListener("change", event => {
-    const { id, value, name, checked, files } = event.target;
-    if (name === "major") {
-      state.filters.majors = checked ? [...state.filters.majors, value] : state.filters.majors.filter(major => major !== value);
-      state.filters.page = 1;
-      void refreshDirectory(() => {
-        [...main.querySelectorAll('[name="major"]')].find(input => input.value === value)?.focus({ preventScroll: true });
-      });
-      return;
-    }
-    switch (id) {
-      case "school":
-        state.filters.school = value;
-        if (!availableColleges().includes(state.filters.college)) state.filters.college = "";
-        state.college.open = false;
-        break;
-      case "directory-sort": state.filters.sort = value; break;
-      case "rank-field": state.rank.field = value; state.rank.page = 1; void refreshRank(id); return;
-      case "rank-region": state.rank.region = value; state.rank.page = 1; void refreshRank(id); return;
-      case "rank-period": state.rank.period = value; state.rank.page = 1; void refreshRank(id); return;
-      case "resume":
-        state.match.fileName = files?.[0]?.name || "";
-        state.match.note = "";
-        render();
-        return;
-      default: return;
-    }
-    state.filters.page = 1;
-    void refreshDirectory(() => document.getElementById(id)?.focus({ preventScroll: true }));
   });
 
   main.addEventListener("error", event => {
@@ -966,15 +1068,17 @@
   }, true);
 
   document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && dialog.open && !dialog.matches(":modal")) dialog.close();
     if (event.key !== "Escape" || dialog.open) return;
-    if (state.college.open) toggleCollege();
-    else if (state.panel) closePanel();
+    if (state.panel) closePanel();
   });
 
-  window.addEventListener("hashchange", () => openPage(getRoute()));
+  window.addEventListener("hashchange", () => { openMailLink(); navigate(); });
+  openMailLink();
   document.querySelector(".skip").addEventListener("click", event => {
     event.preventDefault();
     main.focus();
   });
-  void boot();
+  navigate();
+  if (!["profile","feedback"].includes(state.page) && api.hasToken?.()) void syncAccount();
 })();

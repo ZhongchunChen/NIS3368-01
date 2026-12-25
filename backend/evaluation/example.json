@@ -1,0 +1,20 @@
+{
+  "releaseId": "synthetic-01",
+  "cases": [
+    {
+      "id": "q01",
+      "releaseId": "synthetic-01",
+      "group": "研究方向",
+      "profile": "研究移动机器人的路径规划，关注动态障碍物。",
+      "candidates": {
+        "a": {"discipline": "cs", "eligible": true, "evidence": ["研究机器人运动规划与动态避障。"]},
+        "b": {"discipline": "cs", "eligible": true, "evidence": ["研究分布式存储。"]},
+        "c": {"discipline": "fixture", "eligible": false, "evidence": ["任职不符合硬条件。"]}
+      },
+      "rankings": {"v1": ["b"], "v2": ["a", "b"], "full": ["a", "b"]},
+      "reasons": {
+        "v2": {"a": {"quote": "研究机器人运动规划与动态避障。", "text": "动态避障与申请人的路径规划方向相关。"}}
+      }
+    }
+  ]
+}

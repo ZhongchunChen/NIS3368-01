@@ -230,3 +230,19 @@ def test_internal_sync_vectors_endpoint():
     assert body["data"]["upserted"] == 3
 
 
+
+
+def test_trace_uses_only_route_templates(monkeypatch):
+    import json
+    from app.middleware.internal_auth import requests_log
+
+    records = []
+    monkeypatch.setattr(requests_log, "info", lambda message: records.append(json.loads(message)))
+    client = _make_client()
+    res = client.get("/internal/private-query?token=secret", headers={"X-Request-ID": "trace-42"})
+    assert res.status_code == 401
+    assert len(records) == 1
+    assert records[0]["request_id"] == "trace-42"
+    assert records[0]["status"] == 401
+    assert records[0]["route"] == "unknown"
+    assert "private-query" not in str(records) and "secret" not in str(records)

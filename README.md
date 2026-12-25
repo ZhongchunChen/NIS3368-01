@@ -1,27 +1,37 @@
-# 交留（Jiaoliu）· 美国 CS 研究生导师检索、智能匹配与套磁平台
+# 交留（Jiaoliu）· 多学科研究生导师检索、智能匹配、套磁与数据治理平台
 
-**交留（Jiaoliu）** 是面向计算机科学研究生申请者的全栈导师信息平台，整合了美国 Top 30 CS 院校官网导师核验数据、DBLP 论文与 Google Scholar 引用快照、MySQL 8.4 关系存储、Go/Gin 核心 API、Redis 会话与限流配额、Python FastAPI + Chroma 语义匹配/套磁信微服务，以及 Nginx 同源网关与原生前端界面。
+**交留（Jiaoliu）** 是面向计算机科学（CS）、数学（Math）、微电子（Microelectronics / EE）与生物学（Biology）研究生申请者的全栈导师检索与智能匹配平台。系统集成了多学科官方名录与多源论文/引用快照采集、MySQL 8.4 最小权限关系存储、Go/Gin 统一 `/api/v2` 核心业务 API、独立部署的管理与数据治理中心（`admin` + HTTPS `gateway`）、异步加密邮件服务（`mail-worker`）、Redis 7 会话/吊销/配额/限流存储，以及 Python FastAPI + Chroma 内部语义匹配与套磁信微服务。
+
+> 项目完整交付架构、信任边界、学科接入规范与运维验收清单见 [DELIVERY.md](DELIVERY.md)。
 
 ---
 
 ## 系统架构
 
 ```text
-浏览器 ──▶ Nginx 同源网关 (127.0.0.1:8080 -> :80，唯一对外入口)
-             ├── 静态白名单资源 (frontend/public: /, /app.css, /app.js, /api-client.js, /assets/*)
-             └── /api/v1/* ──▶ Go/Gin 核心后端 (:8080，容器内网)
-                                 ├── MySQL 8.4 (:3306，导师快照、论文、招生公告、用户表)
-                                 ├── Redis 7 (:6379，JWT 吊销、滑窗限流、每日 AI 配额、快照缓存)
-                                 └── /internal/v1/* ──▶ Python FastAPI AI 微服务 (:8000，容器内网)
-                                                          ├── Chroma 本地向量库 (/data/chroma，进程内定时同步)
-                                                          ├── Chat LLM Provider (套磁信与重排)
-                                                          └── Embedding Provider (语义向量检索)
+申请者浏览器 ──▶ 主站 Nginx 网关 (127.0.0.1:8080 / 生产 443)
+                   ├── 静态白名单资源 (frontend/public: /, /app.*, /workspace.js, /api-client.js, /assets/*)
+                   └── /api/v2/*（及可选兼容 /api/v1/*）──▶ Go/Gin 核心后端 (:8080，内网)
+                                                               ├── MySQL 8.4 (jl_api 角色：四学科快照、排名、修订叠加、用户、工单、发件箱)
+                                                               ├── Redis 7 (noeviction：JWT 吊销、滑窗限流、每日 AI 配额、目录/结果缓存)
+                                                               └── /internal/v1/* & /internal/v2/* ──▶ Python FastAPI AI 微服务 (:8000，内网)
+                                                                                                         ├── Chroma 本地向量库 (jl_ai 角色 + 修订叠加)
+                                                                                                         ├── Chat LLM Provider (套磁信、v2 推荐理由)
+                                                                                                         └── Embedding Provider (分学科显式授权向量检索)
+
+运维/数据管理员 (VPN) ──▶ 管理站 HTTPS 网关 (127.0.0.1:8081 / 生产 VPN 443)
+                            └── /ops/v1/* ──▶ Go 管理后端 (cmd/admin，TOTP + 独立会话 Redis + 受限 jl_revoke 吊销账号 + jl_admin 角色)
+
+异步与采集服务（均无公网入站端口）：
+  ├── mail-worker (cmd/mail-worker，jl_mail 角色，AES-GCM 密钥环解密发件箱，支持 SMTP / HTTPS 中继与签名回执 Webhook)
+  └── data-update (四学科顺序采集/校验/入库调度 + 管理员手动驱动的多榜单排名更新 Worker)
 ```
 
-**核心设计原则：**
-- **数据可核验**：所有导师、论文、引用和招生公告均来自带日期快照（`snapshot_date`）的结构化数据，缺失指标严格保留 `null`（界面展示「—」），绝不虚构。
-- **单向隔离与优雅降级**：仅 Nginx 暴露宿主机端口；MySQL、Redis、Go、AI 与数据更新服务均隔离在 Docker 内网 `jiaoliu_net`。当 AI 服务不可用或外部模型超时时，核心检索/榜单不受影响，`/api/v1/matches` 和 `/api/v1/drafts` 自动降级为本地关键词匹配与核验模板草稿，并自动退还已扣减的每日 AI 配额。
-- **最小化与隐私脱敏**：外部模型调用前先执行 PII 脱敏（邮箱、手机号、座机、学号、身份证号等）与提示词注入防护；JWT 吊销使用 Redis `noeviction` 策略与单调递增 `token_version`。
+**核心工程与安全特性：**
+- **四学科统一契约**：以 `backend/internal/subjects/subjects.json` 为单一事实源，跨 Go 目录加载器、推荐策略注册表、AI 向量适配器、采集器、数据库建表/最小权限脚本、Compose 模板与管理端 UI 执行一致性校验。
+- **数据治理与质量评估**：采用只追加、版本化 `advisor_revisions` 账本，支持 `name`、`title`、`officialProfile`、`portraitUrl`、`directions` 五类字段人工修订、上游变更三方冲突检测（`active` / `conflict` / `aligned` / `orphan`）、AI 向量同步叠加、校园认证域名治理（`campus_domains`）、五维数据质量评分看板（完整性/时效性/唯一性/一致性/连续性）与分级异常检测定位。
+- **统一可观测性与部署前检查**：全链路统一单行 JSON 结构化日志与 `X-Request-ID` 传播（Nginx、Go `backend`/`admin`/`mail-worker`、Python `ai`/`data-update`），后台聚合脱敏窗口 SLO 与运行看板，配合只读脱敏检查工具 `scripts/doctor.py`。
+- **科学化推荐评估与优雅降级**：提供离线盲评、Cohen's $\kappa$ / 配对自助法显著性检验、与 Go 引擎同口径的交叉验证自适应权重标定及准入门禁（`backend/evaluation/`）；AI 不可用时自动降级为四学科双语概念关键词匹配（`common.keywords.v2`）与核验模板草稿并退还 AI 配额。
 
 ---
 
@@ -29,97 +39,72 @@
 
 | 目录 / 文件 | 职责 | 文档入口 |
 | --- | --- | --- |
-| `frontend/` | 原生 HTML/CSS/JS 前端界面、同源 API 适配层（含账号登录/注册/配额弹窗）、本地 Node 联调服务与快照导入器 | [docs/frontend/README.md](docs/frontend/README.md) |
-| `backend/` | Go 1.26 / Gin 核心业务 API、JWT/RBAC 鉴权、Redis 限流/配额/缓存、AI 客户端与优雅降级 | [backend/README.md](backend/README.md) |
-| `ai/` | Python 3.12 / FastAPI 内部 AI 微服务：PII 脱敏、注入防护、Chroma 进程内向量同步、两阶段语义匹配、套磁信生成 | [backend/README.md](backend/README.md) |
-| `database/` | MySQL 8.4 权威建表脚本 `schema.sql`、快照校验导入工具 `init_mysql.py`、本地 Mock 测试数据 | [database/README.md](database/README.md) |
-| `nginx/` | Nginx 同源网关配置（`S11` 安全响应头、`S12` 静态资源白名单、防伪造 `X-Forwarded-For`） | [nginx/nginx.conf](nginx/nginx.conf) |
-| `data_update/` | 30 校公开数据采集、发布校验和每日 23:59 MySQL 更新 | [采集与定时更新](data_update/README.md) |
-| `compose.yaml` | 生产/集成全栈 Docker Compose 编排（Nginx + Go + AI + MySQL + Redis） | [backend/docs/verification.md](backend/docs/verification.md) |
-| `.env.example` | 环境变量配置模板（包含 Chat 与 Embedding 解耦配置及生产密钥校验说明） | [.env.example](.env.example) |
+| `frontend/` | 原生 HTML/CSS/JS 主站前端、`/api/v2` 适配层、本地联调服务与契约/浏览器测试 | [docs/frontend/README.md](docs/frontend/README.md) |
+| `admin/` | 独立管理中心前端（运行看板、数据维护五子页、工单与审计）及 Playwright 契约测试 | [backend/docs/mail-admin.md](backend/docs/mail-admin.md) |
+| `backend/` | Go 1.26 三入口服务：`cmd/server`（主站）、`cmd/admin`（管理）、`cmd/mail-worker`（邮件） | [backend/README.md](backend/README.md) |
+| `backend/evaluation/` | 离线盲评、统计显著性、自适应权重标定与准入门禁工具 | [backend/evaluation/README.md](backend/evaluation/README.md) |
+| `ai/` | Python 3.12 / FastAPI 内部 AI 微服务：PII 脱敏、注入防护、Chroma 同步（含修订叠加）、语义召回与套磁信 | [backend/README.md](backend/README.md) |
+| `database/` | MySQL 8.4 四学科 Schema、排名表、邮件/管理表、数据治理表与最小权限角色脚本 | [database/README.md](database/README.md) |
+| `data_update/` | 四学科统一采集、校验、入库、定时调度与多榜单排名更新 Worker | [data_update/README.md](data_update/README.md) |
+| `nginx/` | 主站与管理站 Nginx 网关配置（`S11` 安全头、`S12` 静态白名单、脱敏 JSON 日志） | [nginx/nginx.conf](nginx/nginx.conf) |
+| `deploy/` | 生产独立部署叠加配置、HTTPS 模板、最小权限初始化与上线操作手册 | [deploy/README.md](deploy/README.md) |
+| `scripts/` | 部署前只读体检 `doctor.py`、Compose 边界校验 `check_compose.py`、学科契约与仓储合规检查 | [DELIVERY.md](DELIVERY.md) |
 
 ---
 
-## 快速启动（Docker Compose 全栈）
+## 快速启动（本地全栈）
 
-### 1. 配置环境变量
-
-```bash
-cp .env.example .env
-```
-
-编辑 `.env`，重点核对以下配置：
-- **基础密钥**（`APP_ENV=production` 时启动强校验，拒绝空值或占位符）：
-  - `MYSQL_ROOT_PASSWORD`、`MYSQL_PASSWORD`、`REDIS_PASSWORD`
-  - `JWT_SECRET`（至少 32 位随机字符）
-  - `INTERNAL_API_TOKEN`（至少 16 位随机字符，Go 与 AI 服务共用）
-- **访问域名与同源策略**：
-  - `NGINX_BIND_ADDR`、`NGINX_PORT`（默认 `127.0.0.1:8080`）
-  - `ALLOWED_HOSTS`、`ALLOWED_ORIGINS`（部署到正式域名时必须与访问地址完全一致）
-- **AI 模型配置（Chat 与 Embedding 解耦）**：
-  - `LLM_API_BASE_URL`、`LLM_API_KEY`、`LLM_CHAT_MODEL`（如 DeepSeek `https://api.deepseek.com/v1` + `deepseek-chat`）
-  - `EMBEDDING_API_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`（**注意**：DeepSeek 不提供 `/embeddings` 接口，必须指向支持 Embeddings 的 OpenAI 兼容服务，如 OpenAI、SiliconFlow 或 DashScope；若主服务商本身同时支持 Chat 与 Embeddings，则 `EMBEDDING_API_*` 可留空自动复用）
-
-### 2. 启动全栈服务
+### 1. 准备配置与证书
 
 ```bash
-sudo docker compose config -q
-sudo docker compose up -d --build
-sudo docker compose ps
+install -m 600 .env.example .env
+install -m 600 .env.mail.example .env.mail
+install -m 600 .env.admin.example .env.admin
 ```
 
-### 3. 导入导师数据并触发向量索引
+按 [backend/docs/mail-admin.md](backend/docs/mail-admin.md) 填写数据库与 Redis 密码、`JWT_SECRET`、`INTERNAL_API_TOKEN`、`MAIL_KEYS`、`ADMIN_KEY`、`RECAPTCHA_SITE_KEY`/`RECAPTCHA_SECRET_KEY`，并在 `certs/admin/` 准备本地 `ops.localhost` 证书。
 
-- **方式 A：导入开发 Mock 数据（用于快速冒烟验证）**
+### 2. 部署前配置体检与启动
 
 ```bash
-sudo docker compose exec -T mysql \
-  sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' \
-  < database/mock/seed.sql
+# 脱敏只读配置体检（不泄露密钥）
+python3 scripts/doctor.py
+
+# 启动主站全栈（含 MySQL、Redis、Backend、AI、Nginx、Mail-Worker、Mailpit）
+docker compose --env-file .env --env-file .env.mail \
+  -f compose.yaml -f compose.mail.yaml --profile capture up -d --build
+
+# 初始化本地管理数据库账号并启动独立管理站
+python3 scripts/check_admin_db.py --create
+docker compose --env-file .env.admin \
+  -f compose.admin.yaml -f compose.admin.local.yaml up -d --build
+
+# 运行实时只读探活与权限核对
+python3 scripts/doctor.py --live
 ```
 
-- **方式 B：采集真实院校资料，校验并合并到 MySQL**
+### 3. 采集导师数据与按需向量同步
 
 ```bash
-docker compose run --rm data-update run
+# 采集、校验并入库全部四学科（可替换为 cs / math / microelectronics / bio）
+docker compose run --rm data-update run --all
+
+# 手动触发 AI 向量同步（默认仅 CS 开启向量上传，其余学科需显式授权 *_VECTOR_SYNC_ENABLED=true）
+docker compose exec ai python -m worker.sync_vectors --trigger-api
 ```
 
-每日 23:59（Asia/Shanghai），Compose 的 `data-update` 服务自动执行同一流程。已有日期的历史快照保留，同一天重复导入按唯一键合并。已有发布包可用 `docker compose run --rm data-update sync` 补导入。见 [采集与定时更新](data_update/README.md)。
-
-- **触发立即可用的 Chroma 向量同步**（AI 服务每 `VECTOR_SYNC_INTERVAL_SECONDS=300` 秒也会自动在进程内轮询同步）：
-
-```bash
-sudo docker compose exec ai python -m worker.sync_vectors --trigger-api
-```
-
-完成后在浏览器访问 `http://127.0.0.1:8080/`，即可使用导师库、学术排名、智能匹配、套磁信起草及右上角「登录 / 注册」个人配额管理。完整端到端验收命令见 [backend/docs/verification.md](backend/docs/verification.md)。
+完成后访问主站 `http://localhost:8080`、管理中心 `https://ops.localhost:8081` 与 Mailpit `http://127.0.0.1:8025`。
 
 ---
 
-## 本地研发与测试速查
+## 研发测试与 CI 验收速查
 
-| 模块 | 命令 |
+| 检查项 | 命令 |
 | --- | --- |
-| Go 后端单测（竞态检测） | `cd backend && go vet ./... && go test -race ./... && go build ./...` |
-| Python AI 离线单测 | `cd ai && pytest -o cache_dir=/tmp/ai-pytest-cache -v tests/test_pii_redactor.py tests/test_prompt_guard.py tests/test_pdf_parser.py tests/test_sync_vectors.py tests/test_llm_client.py tests/test_match_pipeline.py tests/test_draft_pipeline.py` |
-| 前端契约与账号弹窗测试 | `node --test frontend/test.cjs && python3 -B -m unittest discover -s frontend -p "test_*.py"` |
-| 前端本地无库联调服务 | `node frontend/server.cjs`（访问 `http://127.0.0.1:4173/`） |
-| 导师采集脚本回归测试 | `PYTHONPATH=data_update python3 -B -m unittest discover -s data_update/tests` |
+| 仓储合规、Compose 边界、学科契约、Doctor 与评估套件 | `python3 scripts/check_repo_hygiene.py && python3 scripts/check_compose.py && python3 -B -m unittest scripts.test_subjects scripts.test_doctor backend.evaluation.test_blind backend.evaluation.test_calibrate` |
+| Go 格式化、静态检查、竞态单测与三入口构建 | `cd backend && test -z "$(gofmt -l cmd internal pkg)" && go vet ./... && go test -race ./... && go build ./cmd/server ./cmd/admin ./cmd/mail-worker` |
+| Python AI 离线测试（含修订叠加与结构化日志） | `cd ai && ANONYMIZED_TELEMETRY=FALSE pytest -q tests` |
+| 前端契约、冒烟与管理/主站 Playwright 浏览器测试 | `node frontend/test.cjs && node frontend/smoke.cjs && NODE_PATH=... CHROME_BIN=... node --test frontend/preferences.test.cjs admin/maintenance.test.cjs` |
+| 采集脚本与数据库集成回归测试 | `PYTHONPATH=data_update python3 -B -m unittest discover -s data_update/tests` |
 
----
-
-## 第一阶段完成范围与后续规划
-
-### 已完成（Phase 1）
-- 美国 Top 30 CS 导师采集与核验流程（2026-12-11 实跑验收：30 所院校、3,617 份档案、53,615 篇去重近五年论文、23 项离线回归测试通过，详见 [采集与定时更新](data_update/README.md)）。
-- MySQL 8.4 九表 Schema 与事务型快照导入器。
-- Go/Gin 全套检索、榜单、论文、统计、智能匹配、套磁信、JWT 注册/登录/登出/改密/软注销、RBAC 与每日 AI 配额接口。
-- Python FastAPI AI 微服务（Chat/Embedding 解耦、PII 脱敏、注入防护、进程内自动向量同步与两阶段语义匹配、模板约束套磁信）。
-- Nginx 同源安全网关、前端四页工作区与右上角轻量登录/注册/配额弹窗。
-
-### 后续阶段（Phase 2 / 专项验收）
-- 课程安全验收专项（OWASP ZAP 扫描、静态代码安全审计、生产 TLS 终端部署）。
-- 高校 `.edu` 邮箱自动认证与管理员后台页面（当前后端已提供 `POST /api/v1/admin/users/:public_id/status` 接口，初始管理员及 Tier 2 升级需通过运维/数据库完成）。
-- 服务端收藏夹与草稿云端同步（当前由浏览器 `localStorage` 本地持有）。
-- 简历 PDF 上传解析接口打通（当前 AI 侧已实现内存态 `pdf_parser.py`，按 `SR-01` 最小化要求暂未开放浏览器文件直传）。
-- Go 侧 SSE 流式套磁信转发接口 `/api/v1/drafts/stream`（Nginx 配置中已预留注释模板）。
+生产环境从空库上线、最小权限初始化、灰度切换与回退操作请严格遵循 [deploy/README.md](deploy/README.md) 与 [backend/docs/verification.md](backend/docs/verification.md)。

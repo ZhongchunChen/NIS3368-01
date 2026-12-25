@@ -1,0 +1,55 @@
+# Production overlay for compose.app.yaml + compose.mail.yaml.
+services:
+  backend:
+    environment:
+      APP_ENV: production
+      V2_DISCIPLINES: ${V2_DISCIPLINES:-cs,math}
+      LEGACY_API_ENABLED: ${LEGACY_API_ENABLED:-false}
+      MYSQL_DSN: ${APP_MYSQL_DSN:?set APP_MYSQL_DSN}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      REDIS_ADDR: ${APP_REDIS_ADDR:?set APP_REDIS_ADDR}
+      REDIS_TLS: "true"
+      TRUSTED_PROXIES: 172.29.86.10
+    volumes:
+      - /etc/jiaoliu/ca.pem:/etc/ssl/certs/jl.pem:ro
+  mail-worker:
+    environment:
+      APP_ENV: production
+      LOCAL_ONLY: "false"
+    volumes:
+      - /etc/jiaoliu/ca.pem:/etc/ssl/certs/jl.pem:ro
+  ai:
+    environment:
+      APP_ENV: production
+      V2_DISCIPLINES: ${V2_DISCIPLINES:-cs,math}
+      MYSQL_HOST: ${DB_HOST:?set DB_HOST}
+      MYSQL_SSL_CA: /etc/jiaoliu/ca.pem
+      MYSQL_PASSWORD: ${AI_MYSQL_PASSWORD:?set AI_MYSQL_PASSWORD}
+    volumes:
+      - /etc/jiaoliu/ca.pem:/etc/jiaoliu/ca.pem:ro
+  data-update:
+    environment:
+      FACULTY_SCHEDULE_SUBJECTS: ${FACULTY_SCHEDULE_SUBJECTS:-cs,math}
+      MYSQL_HOST: ${DB_HOST:?set DB_HOST}
+      MYSQL_SSL_CA: /etc/jiaoliu/ca.pem
+      MYSQL_PASSWORD: ${IMPORT_MYSQL_PASSWORD:?set IMPORT_MYSQL_PASSWORD}
+    volumes:
+      - /etc/jiaoliu/ca.pem:/etc/jiaoliu/ca.pem:ro
+  nginx:
+    ports:
+      - "${WEB_IP:?set WEB_IP}:443:443"
+    networks:
+      jiaoliu_net:
+        ipv4_address: 172.29.86.10
+    volumes:
+      - ./deploy/https.conf:/etc/nginx/jiaoliu/https.conf:ro
+      - /etc/jiaoliu/web:/certs:ro
+networks:
+  jiaoliu_net:
+    name: jiaoliu-production
+    ipam:
+      config:
+        - subnet: 172.29.86.0/24
+          ip_range: 172.29.86.128/25

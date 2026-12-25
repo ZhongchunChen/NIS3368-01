@@ -268,3 +268,73 @@ func TestNewLogger(t *testing.T) {
 	}
 	defer func() { _ = logger.Sync() }()
 }
+
+func TestProductionGateway(t *testing.T) {
+	for _, origin := range []string{"http://example.test", "https://*.example.test", "https://example.test/path"} {
+		cfg := Config{AppEnv: "production"}
+		cfg.Security.AllowedOrigins = []string{origin}
+		if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+			t.Fatalf("%s %v", origin, err)
+		}
+	}
+	if !hasInsecureDSNPassword("root@tcp(mysql:3306)/jiaoliu") {
+		t.Fatal("empty db password")
+	}
+}
+
+func TestMatchingSwitch(t *testing.T) {
+	const key = "V2_MATCHING_ENABLED"
+	cfg, err := LoadFromEnv(mapLookup(map[string]string{key: "false"}))
+	if err != nil || !cfg.DisableMatching {
+		t.Fatal(key, err)
+	}
+	if _, err = LoadFromEnv(mapLookup(map[string]string{key: "invalid"})); err == nil {
+		t.Fatal(key)
+	}
+}
+
+func TestAILimit(t *testing.T) {
+	for _, invalid := range []string{"0", "129", "bad"} {
+		if _, err := LoadFromEnv(mapLookup(map[string]string{"AI_MAX_IN_FLIGHT": invalid})); err == nil {
+			t.Fatal(invalid)
+		}
+	}
+	cfg, err := LoadFromEnv(mapLookup(map[string]string{"AI_MAX_IN_FLIGHT": "3"}))
+	if err != nil || cfg.AI.MaxInFlight != 3 {
+		t.Fatal(err, cfg.AI.MaxInFlight)
+	}
+}
+
+func TestV2DisciplineAllowlist(t *testing.T) {
+	cfg, err := LoadFromEnv(mapLookup(nil))
+	if err != nil || !reflect.DeepEqual(cfg.V2Disciplines, []string{"cs", "math", "microelectronics", "bio"}) {
+		t.Fatal(err, cfg.V2Disciplines)
+	}
+	cfg, err = LoadFromEnv(mapLookup(map[string]string{"V2_DISCIPLINES": "CS, Math,cs"}))
+	if err != nil || !reflect.DeepEqual(cfg.V2Disciplines, []string{"cs", "math"}) {
+		t.Fatal(err, cfg.V2Disciplines)
+	}
+	if _, err := LoadFromEnv(mapLookup(map[string]string{"V2_DISCIPLINES": "cs,history"})); err == nil {
+		t.Fatal("unknown subject accepted")
+	}
+	if _, err := LoadFromEnv(mapLookup(map[string]string{"V2_DISCIPLINES": ", ,"})); err == nil {
+		t.Fatal("empty list accepted")
+	}
+}
+
+func TestResultCacheConfig(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:6379", "missing-port", "cache:0", "cache:65536"} {
+		if _, err := LoadFromEnv(mapLookup(map[string]string{"RESULT_REDIS_ADDR": addr})); err == nil {
+			t.Error(addr)
+		}
+	}
+	for _, env := range []map[string]string{{"RESULT_REDIS_PASSWORD": "orphan"}, {"APP_ENV": "production", "RESULT_REDIS_ADDR": "secondary:6379", "RESULT_REDIS_PASSWORD": "change-me"}} {
+		if _, err := LoadFromEnv(mapLookup(env)); err == nil || !strings.Contains(err.Error(), "RESULT_REDIS_PASSWORD") {
+			t.Error(err)
+		}
+	}
+	cfg, err := LoadFromEnv(mapLookup(map[string]string{"RESULT_REDIS_ADDR": "secondary:6379", "RESULT_REDIS_PASSWORD": "test-only"}))
+	if err != nil || cfg.ResultRedis.Addr != "secondary:6379" || cfg.ResultRedis.Password != "test-only" || cfg.Redis.Password == "test-only" {
+		t.Fatal(err)
+	}
+}

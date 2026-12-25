@@ -162,21 +162,21 @@ func (s *FacultyService) ListAdvisors(ctx context.Context, input AdvisorListInpu
 	dedupIDs := dedupeStrings(input.IDs)
 	queryTerms := strings.Fields(input.Query)
 	cacheKey := repository.BuildSnapshotCacheKey("advisors", snapDateStr, map[string]any{
-		"ids":          dedupIDs,
-		"school":       input.School,
-		"school_key":   input.SchoolKey,
-		"role_group":   input.RoleGroup,
-		"terms":        queryTerms,
-		"research_q":   input.ResearchQuery,
-		"ev_kind":      input.EvidenceKind,
-		"adm_degree":   input.AdmissionDegree,
-		"adm_year":     input.AdmissionYear,
-		"adm_basis":    input.AdmissionYearBasis,
-		"adm_status":   input.AdmissionStatus,
-		"venue_code":   input.VenueCode,
-		"sort":         sortBy,
-		"page":         page,
-		"page_size":    pageSize,
+		"ids":        dedupIDs,
+		"school":     input.School,
+		"school_key": input.SchoolKey,
+		"role_group": input.RoleGroup,
+		"terms":      queryTerms,
+		"research_q": input.ResearchQuery,
+		"ev_kind":    input.EvidenceKind,
+		"adm_degree": input.AdmissionDegree,
+		"adm_year":   input.AdmissionYear,
+		"adm_basis":  input.AdmissionYearBasis,
+		"adm_status": input.AdmissionStatus,
+		"venue_code": input.VenueCode,
+		"sort":       sortBy,
+		"page":       page,
+		"page_size":  pageSize,
 	})
 	if s.cache != nil {
 		if raw, hit, err := s.cache.Get(ctx, cacheKey); err == nil && hit {

@@ -6,13 +6,17 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/subjects"
 )
 
 const (
@@ -22,19 +26,23 @@ const (
 
 // Config holds all runtime configuration for the backend service.
 type Config struct {
-	AppEnv    string
-	Timezone  string
-	Location  *time.Location
-	Server    ServerConfig
-	Security  SecurityConfig
-	RateLimit RateLimitConfig
-	Quota     QuotaConfig
-	Cache     CacheConfig
-	Log       LogConfig
-	MySQL     MySQLConfig
-	Redis     RedisConfig
-	JWT       JWTConfig
-	AI        AIConfig
+	ResultRedis      RedisConfig
+	AppEnv           string
+	DisableLegacyAPI bool
+	DisableMatching  bool
+	V2Disciplines    []string
+	Timezone         string
+	Location         *time.Location
+	Server           ServerConfig
+	Security         SecurityConfig
+	RateLimit        RateLimitConfig
+	Quota            QuotaConfig
+	Cache            CacheConfig
+	Log              LogConfig
+	MySQL            MySQLConfig
+	Redis            RedisConfig
+	JWT              JWTConfig
+	AI               AIConfig
 }
 
 type RateLimitConfig struct {
@@ -77,6 +85,7 @@ type MySQLConfig struct {
 }
 
 type RedisConfig struct {
+	TLS      bool
 	Addr     string
 	Password string
 	DB       int
@@ -89,6 +98,7 @@ type JWTConfig struct {
 }
 
 type AIConfig struct {
+	MaxInFlight   int
 	ServiceURL    string
 	InternalToken string
 	MaxUploadMB   int
@@ -131,6 +141,14 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return n, nil
 	}
 
+	legacy, err := strconv.ParseBool(getStr("LEGACY_API_ENABLED", "true"))
+	if err != nil {
+		return Config{}, errors.New("invalid LEGACY_API_ENABLED")
+	}
+	matching, err := strconv.ParseBool(getStr("V2_MATCHING_ENABLED", "true"))
+	if err != nil {
+		return Config{}, errors.New("invalid V2_MATCHING_ENABLED")
+	}
 	appEnv := strings.ToLower(getStr("APP_ENV", "development"))
 	switch appEnv {
 	case "development", "test", "production":
@@ -162,6 +180,10 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	allowedOrigins := parseCSVLower(getStr("ALLOWED_ORIGINS", ""))
+	if origin := getStr("APP_PUBLIC_ORIGIN", ""); origin != "" {
+		allowedOrigins = []string{origin}
+		allowedHosts = []string{strings.TrimPrefix(strings.TrimPrefix(origin, "https://"), "http://")}
+	}
 	if len(allowedOrigins) == 0 && appEnv != "production" {
 		allowedOrigins = []string{
 			"http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
@@ -230,6 +252,10 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("invalid AI_MAX_UPLOAD_MB %d: must be between 1 and 50", maxUploadMB)
 	}
 
+	aiLimit, err := getInt("AI_MAX_IN_FLIGHT", 8)
+	if err != nil || aiLimit < 1 || aiLimit > 128 {
+		return Config{}, errors.New("AI_MAX_IN_FLIGHT must be between 1 and 128")
+	}
 	aiTimeoutSec, err := getInt("AI_SERVICE_TIMEOUT_SECONDS", 20)
 	if err != nil {
 		return Config{}, err
@@ -283,10 +309,38 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 		jwtSecret = "dev-insecure-jwt-secret-change-me"
 	}
 
+	supported := subjects.IDs()
+	disciplines := parseCSVLower(getStr("V2_DISCIPLINES", strings.Join(supported, ",")))
+	for _, id := range disciplines {
+		if !slices.Contains(supported, id) {
+			return Config{}, errors.New("unregistered V2_DISCIPLINES entry")
+		}
+	}
+	if len(disciplines) == 0 {
+		return Config{}, errors.New("V2_DISCIPLINES requires at least one discipline")
+	}
+	resultAddr := getStr("RESULT_REDIS_ADDR", "")
+	resultPassword := getStr("RESULT_REDIS_PASSWORD", "")
+	if resultAddr != "" {
+		host, port, err := net.SplitHostPort(resultAddr)
+		n, portError := strconv.Atoi(port)
+		if err != nil || host == "" || portError != nil || n < 1 || n > 65535 || resultAddr == redisAddr {
+			return Config{}, errors.New("RESULT_REDIS_ADDR must identify a separate host:port")
+		}
+		if appEnv == "production" && isInsecureSecretPlaceholder(resultPassword) {
+			return Config{}, errors.New("RESULT_REDIS_PASSWORD required for separate result cache")
+		}
+	} else if resultPassword != "" {
+		return Config{}, errors.New("RESULT_REDIS_PASSWORD requires RESULT_REDIS_ADDR")
+	}
 	cfg := Config{
-		AppEnv:   appEnv,
-		Timezone: tz,
-		Location: loc,
+		ResultRedis:      RedisConfig{TLS: getStr("REDIS_TLS", "") == "true", Addr: resultAddr, Password: resultPassword},
+		AppEnv:           appEnv,
+		DisableLegacyAPI: !legacy,
+		DisableMatching:  !matching,
+		V2Disciplines:    disciplines,
+		Timezone:         tz,
+		Location:         loc,
 		Server: ServerConfig{
 			Host:              host,
 			Port:              port,
@@ -320,6 +374,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 			DSN: mysqlDSN,
 		},
 		Redis: RedisConfig{
+			TLS:      getStr("REDIS_TLS", "") == "true",
 			Addr:     redisAddr,
 			Password: getStr("REDIS_PASSWORD", ""),
 			DB:       redisDB,
@@ -330,6 +385,7 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 			AccessTTL: time.Duration(jwtTTLMinutes) * time.Minute,
 		},
 		AI: AIConfig{
+			MaxInFlight:   aiLimit,
 			ServiceURL:    getStr("AI_SERVICE_URL", "http://127.0.0.1:8000"),
 			InternalToken: getStr("INTERNAL_API_TOKEN", ""),
 			MaxUploadMB:   maxUploadMB,
@@ -344,7 +400,27 @@ func LoadFromEnv(lookup func(string) (string, bool)) (Config, error) {
 }
 
 func (c Config) validate() error {
+	for _, proxy := range c.Security.TrustedProxies {
+		if net.ParseIP(proxy) != nil {
+			continue
+		}
+		_, network, err := net.ParseCIDR(proxy)
+		if err != nil {
+			return errors.New("invalid TRUSTED_PROXIES address")
+		}
+		prefix, bits := network.Mask.Size()
+		if c.AppEnv == "production" && prefix != bits {
+			return errors.New("production TRUSTED_PROXIES must identify individual gateway addresses")
+		}
+	}
 	if c.AppEnv == "production" {
+		for _, origin := range c.Security.AllowedOrigins {
+			u, err := url.Parse(origin)
+			if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.Contains(u.Host, "*") || origin != "https://"+u.Host {
+				return errors.New("production ALLOWED_ORIGINS requires exact HTTPS origins")
+			}
+		}
+
 		if isInsecureSecretPlaceholder(c.JWT.Secret) || len(strings.TrimSpace(c.JWT.Secret)) < 32 {
 			return errors.New("JWT_SECRET must be a strong non-placeholder secret (>= 32 chars) when APP_ENV=production")
 		}
@@ -388,13 +464,8 @@ func isInsecureSecretPlaceholder(raw string) bool {
 }
 
 func hasInsecureDSNPassword(dsn string) bool {
-	lower := strings.ToLower(dsn)
-	for _, marker := range []string{"change-me", "replace-with", "mock-password"} {
-		if strings.Contains(lower, marker) {
-			return true
-		}
-	}
-	return false
+	parsed, err := mysql.ParseDSN(dsn)
+	return err != nil || isInsecureSecretPlaceholder(parsed.Passwd)
 }
 
 func parseCSVLower(raw string) []string {
@@ -432,14 +503,12 @@ func buildMySQLDSN(user, password, host, port, database, tz string) string {
 }
 
 // NewLogger creates a structured zap logger configured for the current environment
-// and timezone.
+// and timezone with unified JSON field keys (ts, level, msg, caller) across all services.
 func NewLogger(cfg Config) (*zap.Logger, error) {
-	var zapCfg zap.Config
-	if cfg.AppEnv == "production" {
-		zapCfg = zap.NewProductionConfig()
-	} else {
-		zapCfg = zap.NewDevelopmentConfig()
-		zapCfg.Encoding = "json"
+	zapCfg := zap.NewProductionConfig()
+	if cfg.AppEnv != "production" {
+		zapCfg.Development = true
+		zapCfg.Sampling = nil
 	}
 
 	level, err := zapcore.ParseLevel(cfg.Log.Level)
@@ -453,6 +522,10 @@ func NewLogger(cfg Config) (*zap.Logger, error) {
 		loc = time.UTC
 	}
 	zapCfg.EncoderConfig.TimeKey = "ts"
+	zapCfg.EncoderConfig.LevelKey = "level"
+	zapCfg.EncoderConfig.MessageKey = "msg"
+	zapCfg.EncoderConfig.CallerKey = "caller"
+	zapCfg.EncoderConfig.EncodeLevel = zapcore.LowercaseLevelEncoder
 	zapCfg.EncoderConfig.EncodeTime = func(t time.Time, enc zapcore.PrimitiveArrayEncoder) {
 		enc.AppendString(t.In(loc).Format(time.RFC3339Nano))
 	}

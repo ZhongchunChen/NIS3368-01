@@ -1,13 +1,19 @@
-# Full Jiaoliu stack: Nginx (sole external entrypoint) -> Go backend -> MySQL + Redis + Python AI.
-# Only Nginx exposes a host port; backend, ai, mysql, and redis stay isolated on jiaoliu_net.
-# Usage:
-#   cp .env.example .env   # fill in real secrets before production deployment
-#   docker compose up -d --build
+# Local stack. The default Compose invocation also loads a private compose.override.yaml if present.
+x-runtime: &runtime
+  restart: unless-stopped
+  networks: [jiaoliu_net]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-mysql-client: &mysql-client
+  depends_on:
+    mysql: {condition: service_healthy}
 
 services:
   mysql:
+    <<: *runtime
     image: mysql:8.4
-    container_name: jiaoliu-mysql
     environment:
       TZ: Asia/Shanghai
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me-root-password}
@@ -17,26 +23,35 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
       - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/math_schema.sql:/docker-entrypoint-initdb.d/02-math.sql:ro
+      - ./database/micro_schema.sql:/docker-entrypoint-initdb.d/03-micro.sql:ro
+      - ./database/bio_schema.sql:/docker-entrypoint-initdb.d/04-bio.sql:ro
+      - ./database/rankings_schema.sql:/docker-entrypoint-initdb.d/05-rankings.sql:ro
+      - ./database/mail_admin.sql:/docker-entrypoint-initdb.d/06-mail-admin.sql:ro
+      - ./database/governance.sql:/docker-entrypoint-initdb.d/07-governance.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "mysql --protocol=tcp -h 127.0.0.1 -u \"$${MYSQL_USER}\" --password=\"$${MYSQL_PASSWORD}\" -e 'SELECT 1' >/dev/null 2>&1"]
       interval: 5s
       timeout: 5s
       retries: 20
       start_period: 30s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
 
   redis:
+    <<: *runtime
     image: redis:7-alpine
-    container_name: jiaoliu-redis
     environment:
       TZ: Asia/Shanghai
       REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis-password}
+      REVOCATION_PASSWORD: ${REVOCATION_PASSWORD:-}
     command:
       - sh
-      - -c
-      - exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction --requirepass "$${REDIS_PASSWORD}"
+      - -ec
+      - |
+        if [ -n "$${REVOCATION_PASSWORD}" ]; then
+          hash=$$(printf %s "$${REVOCATION_PASSWORD}" | sha256sum | cut -d" " -f1)
+          set -- --user jl_revoke on "#$$hash" "%W~jiaoliu:auth:invalidate:*" +set +ping
+        fi
+        exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction --requirepass "$${REDIS_PASSWORD}" "$$@"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -45,146 +60,26 @@ services:
       timeout: 5s
       retries: 10
       start_period: 5s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
 
   ai:
-    build:
-      context: ./ai
-      dockerfile: Dockerfile
-    container_name: jiaoliu-ai
-    environment:
-      APP_ENV: ${APP_ENV:-development}
-      TZ: Asia/Shanghai
-      AI_SERVICE_HOST: 0.0.0.0
-      AI_SERVICE_PORT: 8000
-      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-insecure-internal-token-change-me}
-      AI_MAX_UPLOAD_MB: ${AI_MAX_UPLOAD_MB:-10}
-      LLM_API_BASE_URL: ${LLM_API_BASE_URL:-https://api.deepseek.com/v1}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-deepseek-chat}
-      EMBEDDING_API_BASE_URL: ${EMBEDDING_API_BASE_URL:-}
-      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-${LLM_EMBEDDING_MODEL:-text-embedding-3-small}}
-      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
-      CHROMA_PERSIST_DIR: /data/chroma
-      VECTOR_SYNC_ENABLED: ${VECTOR_SYNC_ENABLED:-true}
-      VECTOR_SYNC_INTERVAL_SECONDS: ${VECTOR_SYNC_INTERVAL_SECONDS:-300}
-      VECTOR_SYNC_BATCH_SIZE: ${VECTOR_SYNC_BATCH_SIZE:-64}
-      MYSQL_HOST: mysql
-      MYSQL_PORT: 3306
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
-      MYSQL_USER: ${MYSQL_USER:-jiaoliu}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change-me-mysql-password}
-    volumes:
-      - chroma_data:/data/chroma
-    depends_on:
-      mysql:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)\""]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 15s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
+    <<: *mysql-client
+    extends: {file: compose.app.yaml, service: ai}
 
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: jiaoliu-backend
-    environment:
-      APP_ENV: ${APP_ENV:-development}
-      TZ: Asia/Shanghai
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      BACKEND_HOST: 0.0.0.0
-      BACKEND_PORT: 8080
-      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost:8080,127.0.0.1:8080,localhost,127.0.0.1}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost,http://127.0.0.1}
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
-      MYSQL_HOST: mysql
-      MYSQL_PORT: 3306
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
-      MYSQL_USER: ${MYSQL_USER:-jiaoliu}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change-me-mysql-password}
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis-password}
-      REDIS_DB: ${REDIS_DB:-0}
-      JWT_SECRET: ${JWT_SECRET:-dev-insecure-jwt-secret-change-me}
-      JWT_ISSUER: ${JWT_ISSUER:-jiaoliu-backend}
-      JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-120}
-      RATE_LIMIT_GENERATION_PER_MIN: ${RATE_LIMIT_GENERATION_PER_MIN:-25}
-      RATE_LIMIT_AUTH_PER_MIN: ${RATE_LIMIT_AUTH_PER_MIN:-30}
-      AI_QUOTA_TIER1_DAILY: ${AI_QUOTA_TIER1_DAILY:-3}
-      AI_QUOTA_TIER2_DAILY: ${AI_QUOTA_TIER2_DAILY:-10}
-      QUERY_CACHE_TTL_SECONDS: ${QUERY_CACHE_TTL_SECONDS:-60}
-      AI_SERVICE_URL: http://ai:8000
-      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-insecure-internal-token-change-me}
-      AI_SERVICE_TIMEOUT_SECONDS: ${AI_SERVICE_TIMEOUT_SECONDS:-20}
-      AI_MAX_UPLOAD_MB: ${AI_MAX_UPLOAD_MB:-10}
-    # Deliberately independent of `ai` so AI outages never block core Go startup or queries.
+    extends: {file: compose.app.yaml, service: backend}
+    # AI outages must not block the directory.
     depends_on:
-      mysql:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- --header='Host: 127.0.0.1:8080' http://127.0.0.1:8080/healthz >/dev/null 2>&1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 10s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
 
   data-update:
-    build:
-      context: .
-      dockerfile: data_update/Dockerfile
-    container_name: jiaoliu-data-update
-    environment:
-      TZ: Asia/Shanghai
-      MYSQL_HOST: mysql
-      MYSQL_PORT: 3306
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-jiaoliu}
-      MYSQL_USER: ${MYSQL_USER:-jiaoliu}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change-me-mysql-password}
-    volumes:
-      - ${FACULTY_DATA_DIR:-faculty_data}:/workspace/faculty_data
-    user: "${FACULTY_DATA_UID:-10001}:${FACULTY_DATA_GID:-10001}"
-    depends_on:
-      mysql:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
+    <<: *mysql-client
+    extends: {file: compose.app.yaml, service: data-update}
 
   nginx:
-    image: nginx:alpine
-    container_name: jiaoliu-nginx
+    extends: {file: compose.app.yaml, service: nginx}
     ports:
       - "${NGINX_BIND_ADDR:-127.0.0.1}:${NGINX_PORT:-8080}:80"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./frontend/public:/usr/share/nginx/html:ro
-    depends_on:
-      backend:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- --header='Host: 127.0.0.1:8080' http://127.0.0.1/healthz >/dev/null 2>&1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 5s
-    restart: unless-stopped
-    networks:
-      - jiaoliu_net
 
 volumes:
   mysql_data:

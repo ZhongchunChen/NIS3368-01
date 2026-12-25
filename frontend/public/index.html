@@ -1,22 +1,25 @@
 <!doctype html>
-<html lang="zh-CN" data-api-base="/api/v1">
+<html lang="zh-CN" data-api-base="/api/v2">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>交留 · 导师检索与智能匹配</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
   <link rel="stylesheet" href="/app.css">
   <script defer src="/api-client.js"></script>
+  <script defer src="/workspace.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到页面内容</a>
   <header class="header">
-    <a class="wordmark" href="#directory" aria-label="交留首页">交留</a>
+    <a class="wordmark" href="#directory" aria-label="交留首页"><img class="brand-mark" src="/assets/logo.svg" alt="" width="28" height="28"><span>交留</span></a>
     <nav id="navigation" aria-label="主导航"></nav>
     <div id="account" class="account-bar" aria-label="账号与配额"></div>
   </header>
-  <main id="main" tabindex="-1"><p class="empty">正在读取导师数据…</p></main>
+  <main id="main" tabindex="-1"><section class="catalog-loader" role="status"><strong>正在加载导师数据…</strong><i></i><i></i><i></i></section></main>
+  <footer class="site-footer"></footer>
   <dialog id="information" aria-labelledby="information-title"></dialog>
   <div id="announcement" class="visually-hidden" role="status" aria-live="polite"></div>
 </body>

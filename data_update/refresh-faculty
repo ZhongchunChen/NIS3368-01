@@ -15,7 +15,7 @@ if [ ! -x "$py" ]; then
         exit 1
     fi
 fi
-if ! "$py" -c 'import bs4, requests, lxml, pypdf, brotli, fontTools' 2>/dev/null; then
+if ! "$py" -c 'import bs4, requests, lxml, pypdf, brotli, fontTools, playwright' 2>/dev/null; then
     "$py" -m pip install -r "$base/requirements.txt"
 fi
 exec "$py" -u "$base/refresh_faculty.py" "$@"

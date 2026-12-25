@@ -34,4 +34,4 @@ const catalog = [
     }
   ];
 
-module.exports = catalog;
+if (typeof module !== "undefined") module.exports = catalog;

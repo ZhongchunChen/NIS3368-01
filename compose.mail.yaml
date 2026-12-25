@@ -1,0 +1,30 @@
+# Use as an overlay on the application network. No public inbound port.
+services:
+  mail-worker:
+    build:
+      context: ./backend
+      args: { COMMAND: mail-worker }
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [jiaoliu_net]
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOCAL_ONLY: ${LOCAL_ONLY:-false}
+      APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:-http://localhost:8080}
+      MAIL_DSN: ${MAIL_DSN:?set the mail login DSN}
+      MAIL_KEYS: ${MAIL_KEYS:?set the shared outbox key ring}
+      MAIL_NOTIFY: ${MAIL_NOTIFY:-notify@example.test}
+      MAIL_SUPPORT: ${MAIL_SUPPORT:-support@example.test}
+      MAIL_LIVE: ${MAIL_LIVE:-false}
+      MAIL_API_URL: ${MAIL_API_URL:-}
+      MAIL_API_TOKEN: ${MAIL_API_TOKEN:-}
+      SMTP_ADDR: ${SMTP_ADDR:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_WEBHOOK_SECRET: ${MAIL_WEBHOOK_SECRET:-}
+  mailpit:
+    profiles: [capture]
+    image: axllent/mailpit:v1.35.1
+    networks: [jiaoliu_net]
+    ports: ["127.0.0.1:8025:8025"]

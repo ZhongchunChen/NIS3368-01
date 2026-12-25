@@ -100,3 +100,33 @@ func TestAuthAndRBACMiddleware(t *testing.T) {
 		t.Errorf("admin action status = %d, want 200", got)
 	}
 }
+
+func TestUnverifiedSessionUsesGuestPermissions(t *testing.T) {
+	auth := &stubAuthenticator{users: map[string]service.AuthenticatedUser{"pending": {PublicID: "u"}, "verified": {PublicID: "u", EmailVerified: true}}}
+	r := gin.New()
+	r.GET("/usage", OptionalAuthenticate(auth), func(c *gin.Context) {
+		if _, ok := GetAuthUser(c); ok {
+			c.Status(200)
+		} else {
+			c.Status(204)
+		}
+	})
+	r.GET("/feedback", Authenticate(auth), RequireVerifiedEmail, func(c *gin.Context) { c.Status(200) })
+	for _, tc := range []struct {
+		path, token string
+		want        int
+	}{
+		{"/usage", "", 204}, {"/usage", "pending", 204}, {"/usage", "verified", 200}, {"/usage", "invalid", 401},
+		{"/feedback", "pending", 403}, {"/feedback", "verified", 200},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		if tc.token != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		r.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s %s got %d", tc.path, tc.token, rec.Code)
+		}
+	}
+}

@@ -96,7 +96,7 @@ def test_embed_texts_splits_large_batches_and_preserves_input_order():
 
     def create(*, input, **kwargs):
         batch_sizes.append(len(input))
-        if len(input) > 25:
+        if len(input) > 20:
             raise _HTTPStatusError(400, "embedding batch limit exceeded")
         return SimpleNamespace(data=[
             SimpleNamespace(index=index, embedding=[float(value)])
@@ -109,7 +109,7 @@ def test_embed_texts_splits_large_batches_and_preserves_input_order():
     assert client.embed_texts([str(index) for index in range(64)]) == [
         [float(index)] for index in range(64)
     ]
-    assert batch_sizes == [24, 24, 16]
+    assert batch_sizes == [20, 20, 20, 4]
 
 
 def test_separate_chat_and_embedding_providers_use_distinct_urls_keys_and_models():

@@ -1,0 +1,38 @@
+name: jiaoliu-admin
+services:
+  gateway:
+    build: {context: ., dockerfile: nginx/Dockerfile, target: admin}
+    environment:
+      ADMIN_HOST: ${ADMIN_HOST:-ops.localhost}
+      NGINX_ENVSUBST_FILTER: ^ADMIN_HOST$
+    volumes:
+      - ${ADMIN_CERT_DIR:-./certs/admin}:/certs:ro
+    depends_on:
+      admin:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+  admin:
+    build:
+      context: ./backend
+      args: {COMMAND: admin}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    environment:
+      ADMIN_PUBLIC_ORIGIN: ${ADMIN_PUBLIC_ORIGIN:-https://ops.localhost:8081}
+      APP_ENV: ${APP_ENV:-development}
+      LOCAL_ONLY: ${LOCAL_ONLY:-false}
+      ADMIN_DSN: ${ADMIN_DSN:?set admin MySQL DSN}
+      ADMIN_KEY: ${ADMIN_KEY:?set independent TOTP key}
+      REVOCATION_REDIS_URL: ${REVOCATION_REDIS_URL:?set restricted Redis URL}
+      MAIL_KEYS: ${MAIL_KEYS:?set outbox encryption key}
+      MAIL_DAILY_LIMIT: ${MAIL_DAILY_LIMIT:-500}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --header=\"Host: $${ADMIN_PUBLIC_ORIGIN#https://}\" http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 4s

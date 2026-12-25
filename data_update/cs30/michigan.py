@@ -57,7 +57,8 @@ def supplement(client, people, references, state, date, workers, *, scan_unseen=
         for i in [m[1]]
     }
     selected = {
-        i for i, (_, n) in profiles.items()
+        i
+        for i, (_, n) in profiles.items()
         if weak(n) in matches or i in prior_ids or (scan_unseen and i not in known)
     }
 
@@ -80,7 +81,9 @@ def supplement(client, people, references, state, date, workers, *, scan_unseen=
             unit = (ap.get("institution") or {}).get("singleLineFormat") or ""
             start = ((ap.get("startDate") or {}).get("dateTime") or "")[:10]
             end = ((ap.get("endDate") or {}).get("dateTime") or "")[:10]
-            if not (level(title) and CSE.search(unit) and start and start <= date and (not end or date < end)):
+            if not (
+                level(title) and CSE.search(unit) and start and start <= date and (not end or date < end)
+            ):
                 continue
             aliases = matches.get(weak(name), set())
             display = (
@@ -100,6 +103,9 @@ def supplement(client, people, references, state, date, workers, *, scan_unseen=
                     parser="institutional_appointments",
                     register_name=name,
                     appointment_start_date=start,
+                    orcid=(person.get("orcid") or {}).get("value")
+                    if isinstance(person.get("orcid"), dict)
+                    else None,
                 )
             )
         return i, rows, ""

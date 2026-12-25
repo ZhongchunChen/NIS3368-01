@@ -1,0 +1,56 @@
+"""Only approved public university directories. School keys match school_sources.json."""
+SOURCES = {
+    "stanford": {
+        "directory": "https://biology.stanford.edu/people/faculty",
+        "program": "https://biology.stanford.edu/academics/phd-program/graduate-admissions",
+        "department": "Department of Biology",
+        "college": "School of Humanities and Sciences",
+        "cards": ".hb-card[data-link-url^='/people/']",
+        "name": ".views-field-title a",
+        "path": r"/people/[\w-]+",
+        "description": ".views-field-field-hs-person-interests",
+        "heading": ".node__title h1, main h1",
+        "title": ".field-hs-person-title",
+    },
+    "mit": {
+        "directory": "https://biology.mit.edu/faculty-and-research/faculty/",
+        "program": "https://biology.mit.edu/graduate/prospective-students/application-process/",
+        "department": "Department of Biology",
+        "college": "School of Science",
+        "cards": ".profile-item",
+        "name": "h3 a",
+        "path": r"/profile/[\w-]+",
+        "description": ".profile-description",
+        "heading": "h1.profile-name",
+        "title": ".profile-title",
+    },
+}
+
+# Only map official directory categories. A combined category is not proof
+# that an individual works in every subfield in its title.
+TOPICS = {
+    "biochemistry biophysics and structural biology": "生物化学、生物物理与结构生物学",
+    "biochemistry and molecular biology": "生物化学与分子生物学",
+    "bio chem mol bio": "生物化学与分子生物学",
+    "biochem and molecular bio": "生物化学与分子生物学",
+    "cell biology and biophysics": "细胞生物学与生物物理学",
+    "cell bio physics": "细胞生物学与生物物理学",
+    "developmental biology and neuroscience": "发育生物学与神经科学",
+    "ecology and environmental science": "生态与环境科学",
+    "ecology and environmental sciences": "生态与环境科学",
+    "evolution": "进化生物学",
+    "integrative organismal bio": "整合与个体生物学",
+    "integrative organismal biology": "整合与个体生物学",
+    "cell biology": "细胞生物学",
+    "cancer biology": "肿瘤生物学",
+    "computational biology": "计算生物学",
+    "genetics": "遗传学",
+    "human disease": "人类疾病研究",
+    "immunology": "免疫学",
+    "microbiology": "微生物学",
+    "neurobiology": "神经生物学",
+    "stem cell and developmental biology": "干细胞与发育生物学",
+    "plant biology": "植物生物学",
+    "genomics": "基因组学",
+    "bioinformatics": "生物信息学",
+}

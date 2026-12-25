@@ -3,20 +3,30 @@ __pycache__/
 *.py[cod]
 .venv/
 .ruff_cache/
+.pytest_cache/
 基线/
 导师更新记录/
 美国CS研究生Top30/
 *.zip
 *.pyz
 *.gz
+/dist/
 *.sqlite*
 包版本.txt
 .导师脚本安装锁
 # secrets
 .env
+.env.admin
+.env.mail
+deploy/*.env
+certs/
+compose.override.yaml
+compose.admin.override.yaml
+compose.proxy.local.py
 
 # Faculty crawler runtime
 faculty_data/
+math_data/
 bundle-version.txt
 .bundle-install.lock
 baseline/

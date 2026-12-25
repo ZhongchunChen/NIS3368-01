@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -30,6 +31,7 @@ type QuotaTierLookup interface {
 // SR-02 (Content-Type, 16 KiB limit, text lengths), optional daily AI quota,
 // and docs/frontend/api.md.
 type GenerationHandler struct {
+	Releases         ReleaseSource
 	matches          *service.MatchService
 	drafts           *service.DraftService
 	quota            *service.QuotaService
@@ -164,24 +166,50 @@ func (h *GenerationHandler) CreateDraft(c *gin.Context) {
 		return
 	}
 
+	var date, title string
+	var published *model.AdvisorDTO
+	release := c.GetHeader("X-Release-ID")
+	if release != "" {
+		if h.Releases == nil {
+			response.ServiceUnavailable(c, "release unavailable")
+			return
+		}
+		cat, err := h.Releases.Load(c.Request.Context())
+		if err != nil {
+			response.ServiceUnavailable(c, "release unavailable")
+			return
+		}
+		e := cat.ByID["cs__"+advisorID]
+		if cat.ID != release || e == nil {
+			response.Conflict(c, "release changed")
+			return
+		}
+		date, title, published = cat.WindowFor("cs").Date, e.Title, &e.Advisor
+	}
+	h.generateDraft(c, service.DraftInput{
+		AdvisorID: advisorID, SnapshotDate: date, Published: published, OfficialTitle: title, Release: release,
+		Experience: experience, Variant: variant,
+	}, "")
+}
+
+// Legacy CS requests and versioned appointments use a single charge/refund path.
+func (h *GenerationHandler) generateDraft(c *gin.Context, input service.DraftInput, appointment string) {
 	consumed, hasConsumed, skipAI, aborted := h.acquireAIQuota(c, h.drafts.HasAI())
 	if aborted {
 		return
 	}
-
-	res, err := h.drafts.CreateDraft(c.Request.Context(), service.DraftInput{
-		AdvisorID:  advisorID,
-		Experience: experience,
-		Variant:    variant,
-		RequestID:  response.RequestID(c),
-		SkipAI:     skipAI,
-	})
+	input.RequestID = response.RequestID(c)
+	input.SkipAI = skipAI
+	res, err := h.drafts.CreateDraft(c.Request.Context(), input)
 	if err != nil {
 		h.finishAIQuota(c, consumed, hasConsumed, false)
 		handleAdvisorError(c, err)
 		return
 	}
 	h.finishAIQuota(c, consumed, hasConsumed, res.Mode == service.DraftModeAITemplate)
+	if appointment != "" {
+		res.AdvisorID = appointment
+	}
 	response.OK(c, res)
 }
 
@@ -230,7 +258,7 @@ func (h *GenerationHandler) acquireAIQuota(c *gin.Context, aiEnabled bool) (serv
 		if h.log != nil {
 			h.log.Warn("quota check unavailable, degrading to local non-AI fallback",
 				zap.String("request_id", response.RequestID(c)),
-				zap.String("subject", subjectKey),
+
 				zap.Error(err),
 			)
 		}
@@ -244,7 +272,9 @@ func (h *GenerationHandler) finishAIQuota(c *gin.Context, consumed service.Quota
 		return
 	}
 	if !usedAI {
-		if err := h.quota.Refund(c.Request.Context(), consumed); err != nil && h.log != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 3*time.Second)
+		defer cancel()
+		if err := h.quota.Refund(ctx, consumed); err != nil && h.log != nil {
 			h.log.Warn("failed to refund unused AI quota unit",
 				zap.String("request_id", response.RequestID(c)),
 				zap.Error(err),

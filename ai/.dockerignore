@@ -1,0 +1,9 @@
+**
+!requirements.lock
+!app/
+!app/**
+!worker/
+!worker/**
+**/__pycache__/
+**/*.pyc
+**/.env*

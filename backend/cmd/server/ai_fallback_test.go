@@ -196,8 +196,9 @@ func TestRouterAIIntegrationQuotaAndGracefulOutageFallback(t *testing.T) {
 	auth := &stubTokenAuth{
 		validToken: "valid-user-jwt",
 		user: service.AuthenticatedUser{
-			PublicID: "user-pub-1",
-			Role:     model.UserRoleStudent,
+			EmailVerified: true,
+			PublicID:      "user-pub-1",
+			Role:          model.UserRoleStudent,
 		},
 	}
 

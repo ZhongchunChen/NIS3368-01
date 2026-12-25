@@ -6,11 +6,13 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/jiaoliu-backend ./cmd/server
+ARG COMMAND=server
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/jiaoliu-backend ./cmd/${COMMAND}
 
-FROM alpine:3.21
+FROM alpine:3.25
 
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates tzdata \
     && adduser -D -H -u 10001 appuser
 
 ENV TZ=Asia/Shanghai \

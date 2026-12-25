@@ -56,13 +56,7 @@ func OpenMySQL(ctx context.Context, cfg config.Config, log *zap.Logger) (*gorm.D
 		return nil, err
 	}
 
-	gormLogMode := gormlogger.Warn
-	if cfg.AppEnv == "production" {
-		gormLogMode = gormlogger.Error
-	} else if cfg.AppEnv == "test" {
-		gormLogMode = gormlogger.Silent
-	}
-
+	gormLogMode := gormlogger.Silent
 	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
 		SkipDefaultTransaction: true,
 		PrepareStmt:            true,

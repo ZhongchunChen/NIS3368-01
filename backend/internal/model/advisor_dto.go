@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"net/url"
 	"sort"
 	"strings"
@@ -60,9 +61,11 @@ var AcademicFieldAliases = map[string][]string{
 
 // AdvisorPaperDTO represents a recent paper entry inside AdvisorDTO.
 type AdvisorPaperDTO struct {
-	Title string  `json:"title"`
-	Year  int     `json:"year"`
-	URL   *string `json:"url"`
+	Kind   string  `json:"kind,omitempty"`
+	WorkID string  `json:"workId,omitempty"`
+	Title  string  `json:"title"`
+	Year   int     `json:"year"`
+	URL    *string `json:"url"`
 }
 
 // AdvisorAdmissionDTO represents a verified admission notice inside AdvisorDTO.
@@ -81,6 +84,7 @@ type AdvisorAdmissionDTO struct {
 // Nullable numeric and URL fields omit `omitempty` so NULL serializes as JSON null,
 // never as 0 or empty string.
 type AdvisorDTO struct {
+	CitationSources    []CitationSourceDTO   `json:"citationSources,omitempty"`
 	ID                 string                `json:"id"`
 	Name               string                `json:"name"`
 	Initials           string                `json:"initials"`
@@ -100,6 +104,39 @@ type AdvisorDTO struct {
 	HasProfile         bool                  `json:"hasProfile"`
 	OfficialProfile    *string               `json:"officialProfile"`
 	PortraitURL        *string               `json:"portraitUrl"`
+}
+
+type CitationSourceDTO struct {
+	Provider   string  `json:"provider"`
+	Total      int     `json:"total"`
+	ObservedAt string  `json:"observedAt"`
+	URL        *string `json:"url"`
+	Status     string  `json:"status"`
+}
+
+func citationSources(f Faculty) []CitationSourceDTO {
+	var profile struct {
+		Metrics map[string]struct {
+			Total  *int   `json:"total_citations"`
+			Date   string `json:"observed_at"`
+			URL    string `json:"url"`
+			Status string `json:"status"`
+		} `json:"citation_metrics"`
+	}
+	if len(f.Profile) == 0 || json.Unmarshal(f.Profile, &profile) != nil || profile.Metrics == nil {
+		return nil
+	}
+	items := []CitationSourceDTO{}
+	if f.ScholarTotalCitations != nil {
+		items = append(items, CitationSourceDTO{"Google Scholar", int(*f.ScholarTotalCitations), FormatDatePtr(f.ScholarObservedAt), SanitizeHTTPSURL(f.ScholarURL), "observed"})
+	}
+	for _, source := range []struct{ key, label string }{{"openalex", "OpenAlex"}, {"semantic_scholar", "Semantic Scholar"}} {
+		m, ok := profile.Metrics[source.key]
+		if ok && m.Total != nil && *m.Total >= 0 && (m.Status == "verified" || m.Status == "retained") {
+			items = append(items, CitationSourceDTO{source.label, *m.Total, CleanText(m.Date, 10), SanitizeHTTPSURL(&m.URL), m.Status})
+		}
+	}
+	return items
 }
 
 // CleanText collapses whitespace runs to single spaces and truncates to maxRunes.
@@ -224,6 +261,15 @@ func BuildAdvisorDTO(
 			limit = len(topics)
 		}
 		directions = strings.Join(topics[:limit], " · ")
+	} else {
+		for _, e := range evidence {
+			if e.EvidenceKind == EvidenceKindResearchStatement || e.EvidenceKind == EvidenceKindCuratedResearch {
+				if quote := CleanText(e.EvidenceText, 300); quote != "" {
+					directions = quote
+					break
+				}
+			}
+		}
 	}
 	academicField := FallbackAcademicField
 	if len(topics) > 0 {
@@ -241,7 +287,12 @@ func BuildAdvisorDTO(
 
 	var pubCount *int
 	if len(dedupPubs) > 0 || f.DBLPIndexedTotal != nil {
-		c := len(dedupPubs)
+		c := 0
+		for _, p := range dedupPubs {
+			if p.Kind == "" || p.Kind == "published" {
+				c++
+			}
+		}
 		pubCount = &c
 	}
 
@@ -253,9 +304,9 @@ func BuildAdvisorDTO(
 	for i := 0; i < recentLimit; i++ {
 		p := dedupPubs[i]
 		papers = append(papers, AdvisorPaperDTO{
-			Title: CleanText(p.Title, 512),
-			Year:  int(p.PublicationYear),
-			URL:   SanitizeHTTPSURL(p.URL),
+			Kind: p.Kind, WorkID: p.DBLPKey, Title: CleanText(p.Title, 512),
+			Year: int(p.PublicationYear),
+			URL:  SanitizeHTTPSURL(p.URL),
 		})
 	}
 
@@ -311,6 +362,7 @@ func BuildAdvisorDTO(
 	officialProfile := SanitizeHTTPSURL(f.OfficialProfileURL)
 
 	return AdvisorDTO{
+		CitationSources:    citationSources(f),
 		ID:                 f.FacultyID,
 		Name:               name,
 		Initials:           ComputeInitials(name),

@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/telemetry"
 )
 
 const (
@@ -52,15 +55,32 @@ type AIMatchResponse struct {
 	Mode  string        `json:"mode"`
 }
 
+// ReleaseProfile contains only server-selected evidence. Never accept this from a browser.
+type ReleaseProfile struct {
+	Release  string         `json:"release"`
+	Name     string         `json:"name"`
+	Title    string         `json:"title"`
+	School   string         `json:"school"`
+	Research string         `json:"research"`
+	Works    []ReleasedWork `json:"works"`
+}
+
+type ReleasedWork struct {
+	Title string `json:"title"`
+	Year  int    `json:"year"`
+	Kind  string `json:"kind"`
+}
+
 // AIDraftRequest mirrors ai/app/schemas.py DraftRequest.
 type AIDraftRequest struct {
-	SnapshotDate string `json:"snapshot_date"`
-	AdvisorID    string `json:"advisor_id"`
-	Experience   string `json:"experience"`
-	Variant      int    `json:"variant"`
-	TemplateID   string `json:"template_id,omitempty"`
-	CVAttached   bool   `json:"cv_attached"`
-	RequestID    string `json:"-"`
+	Profile      *ReleaseProfile `json:"profile,omitempty"`
+	SnapshotDate string          `json:"snapshot_date"`
+	AdvisorID    string          `json:"advisor_id"`
+	Experience   string          `json:"experience"`
+	Variant      int             `json:"variant"`
+	TemplateID   string          `json:"template_id,omitempty"`
+	CVAttached   bool            `json:"cv_attached"`
+	RequestID    string          `json:"-"`
 }
 
 // AIDraftResponse mirrors ai/app/schemas.py DraftResponse.
@@ -75,14 +95,21 @@ type AIDraftResponse struct {
 
 // HTTPAIClient communicates with the internal FastAPI AI microservice over HTTP/JSON.
 type HTTPAIClient struct {
+	Traffic       *telemetry.Counter
 	baseURL       string
 	internalToken string
 	httpClient    *http.Client
+	slots         chan struct{}
 }
 
 // NewHTTPAIClient returns an internal AI HTTP client, or an untyped nil AIClient
 // when baseURL or internalToken is unset (disabling AI calls cleanly in local/offline runs).
 func NewHTTPAIClient(baseURL, internalToken string, timeout time.Duration) AIClient {
+	return NewBoundedHTTPAIClient(baseURL, internalToken, timeout, 8)
+}
+
+// NewBoundedHTTPAIClient shares one in-flight limit across matching and drafting.
+func NewBoundedHTTPAIClient(baseURL, internalToken string, timeout time.Duration, maxInFlight int) AIClient {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	token := strings.TrimSpace(internalToken)
 	if base == "" || token == "" {
@@ -91,7 +118,11 @@ func NewHTTPAIClient(baseURL, internalToken string, timeout time.Duration) AICli
 	if timeout <= 0 {
 		timeout = DefaultAITimeout
 	}
+	if maxInFlight <= 0 {
+		maxInFlight = 8
+	}
 	return &HTTPAIClient{
+		slots:         make(chan struct{}, maxInFlight),
 		baseURL:       base,
 		internalToken: token,
 		httpClient:    &http.Client{Timeout: timeout},
@@ -114,7 +145,11 @@ func (c *HTTPAIClient) CreateDraft(ctx context.Context, req AIDraftRequest) (AID
 		req.Variant = 1
 	}
 	var out AIDraftResponse
-	if err := c.postJSON(ctx, "/internal/v1/drafts", req.RequestID, req, &out); err != nil {
+	path := "/internal/v1/drafts"
+	if req.Profile != nil {
+		path = "/internal/v2/drafts"
+	}
+	if err := c.postJSON(ctx, path, req.RequestID, req, &out); err != nil {
 		return AIDraftResponse{}, err
 	}
 	return out, nil
@@ -131,11 +166,26 @@ type aiErrorEnvelope struct {
 	} `json:"error"`
 }
 
-func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, body any, dst any) error {
+func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, body any, dst any) (result error) {
 	if c == nil {
 		return ErrAIUnavailable
 	}
 
+	started := time.Now()
+	status := http.StatusServiceUnavailable
+	defer func() {
+		if result != nil && status == http.StatusOK {
+			status = http.StatusBadGateway
+		}
+		c.Traffic.Record(status, time.Since(started))
+	}()
+	// Bound outbound work without queuing user profiles in memory.
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	default:
+		return ErrAIUnavailable
+	}
 	rawReq, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("%w: marshal request: %v", ErrAIUnavailable, err)
@@ -147,6 +197,16 @@ func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, bod
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
+	if strings.HasPrefix(path, "/internal/v2/") {
+		budget := c.httpClient.Timeout
+		if end, ok := ctx.Deadline(); ok {
+			budget = min(budget, time.Until(end))
+		}
+		if budget < time.Millisecond {
+			return ErrAIUnavailable
+		}
+		httpReq.Header.Set("X-AI-Budget-Ms", strconv.FormatInt(budget.Milliseconds(), 10))
+	}
 	httpReq.Header.Set(internalTokenHeader, c.internalToken)
 	if strings.TrimSpace(requestID) != "" {
 		httpReq.Header.Set(requestIDHeader, strings.TrimSpace(requestID))
@@ -157,6 +217,7 @@ func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, bod
 		return fmt.Errorf("%w: %v", ErrAIUnavailable, err)
 	}
 	defer resp.Body.Close()
+	status = resp.StatusCode
 
 	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBodyBytes+1))
 	if err != nil {
@@ -186,4 +247,24 @@ func (c *HTTPAIClient) postJSON(ctx context.Context, path, requestID string, bod
 		return fmt.Errorf("%w: decode data: %v", ErrAIUnavailable, err)
 	}
 	return nil
+}
+
+// RecallV2 never broadens the eligibility set provided by the caller.
+func (c *HTTPAIClient) RecallV2(ctx context.Context, release, text string, ids []string, snapshots map[string]string, requestID string) (map[string]float64, error) {
+	var out struct {
+		Release string
+		Hits    map[string]float64
+	}
+	err := c.postJSON(ctx, "/internal/v2/recall", requestID, map[string]any{"release": release, "text": text, "ids": ids, "snapshots": snapshots}, &out)
+	if err != nil || out.Release != release || len(out.Hits) > 100 {
+		return nil, ErrAIUnavailable
+	}
+	return out.Hits, nil
+}
+func (c *HTTPAIClient) ExplainV2(ctx context.Context, text string, evidence map[string]string, requestID string) map[string]string {
+	var out map[string]string
+	if c.postJSON(ctx, "/internal/v2/explain", requestID, map[string]any{"text": text, "evidence": evidence}, &out) != nil {
+		return nil
+	}
+	return out
 }

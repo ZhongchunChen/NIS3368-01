@@ -1,0 +1,6 @@
+[
+  {"id":"cs","name":"计算机科学","hasCitations":true,"hasActivity":true,"prefix":"CS","snapshots":"faculty_snapshots","vectorDefault":true},
+  {"id":"math","name":"数学","hasCitations":false,"hasActivity":true,"prefix":"MATH","snapshots":"math_snapshots","vectorDefault":false},
+  {"id":"microelectronics","name":"微电子（Microelectronics）","hasCitations":false,"hasActivity":true,"prefix":"MICRO","snapshots":"micro_snapshots","vectorDefault":false},
+  {"id":"bio","name":"生物学（Biology）","hasCitations":false,"hasActivity":false,"prefix":"BIO","snapshots":"bio_snapshots","vectorDefault":false}
+]

@@ -6,9 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 )
 
 func TestHTTPAIClient(t *testing.T) {
@@ -273,4 +276,59 @@ func TestMatchAndDraftServicesWithAIAndFallback(t *testing.T) {
 			t.Error("AI client should not be invoked for non-existent advisor")
 		}
 	})
+}
+
+func TestReleasedDraftNeedsNoLiveRows(t *testing.T) {
+	dto := &model.AdvisorDTO{ID: "alice", Name: "Alice Doe", School: "Test", Papers: []model.AdvisorPaperDTO{{Title: "Withdrawn", Kind: "other"}, {Title: "Current", Kind: "published", Year: 2026}}}
+	input := DraftInput{AdvisorID: "alice", SnapshotDate: "2026-12-07", Published: dto, Release: strings.Repeat("a", 32), OfficialTitle: "Professor"}
+	svc := NewDraftService(nil, nil)
+	svc.WithAIClient(&stubAIClient{draftFn: func(_ context.Context, req AIDraftRequest) (AIDraftResponse, error) {
+		if req.Profile == nil || req.Profile.Release != input.Release || len(req.Profile.Works) != 1 || req.Profile.Works[0].Title != "Current" {
+			t.Fatal(req.Profile)
+		}
+		return AIDraftResponse{AdvisorID: "bob", Subject: "Incorrect", Body: "Wrong person"}, nil
+	}}, nil)
+	draft, err := svc.CreateDraft(context.Background(), input)
+	if err != nil || draft.Mode != DraftModeVerifiedTemplate || !strings.Contains(draft.Body, "Professor Doe") {
+		t.Fatal(draft, err)
+	}
+}
+
+func TestV2BudgetAndSaturation(t *testing.T) {
+	started := make(chan struct{}, 1)
+	unblock := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ms, err := strconv.Atoi(r.Header.Get("X-AI-Budget-Ms"))
+		if err != nil || ms < 1 || ms > 1500 || r.Header.Get("X-Request-ID") != "test-request" {
+			t.Error("invalid deadline or request id")
+		}
+		started <- struct{}{}
+		<-unblock
+		w.Write([]byte(`{"data":{"release":"r","hits":{"cs__a":0.5}}}`))
+	}))
+	defer srv.Close()
+	defer close(unblock)
+	client := NewBoundedHTTPAIClient(srv.URL, "test", 3*time.Second, 1).(*HTTPAIClient)
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := client.RecallV2(ctx, "r", "robotics", []string{"cs__a"}, nil, "test-request")
+		result <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("request did not reach server")
+	}
+	if _, err := client.CreateDraft(ctx, AIDraftRequest{}); !errors.Is(err, ErrAIUnavailable) {
+		t.Fatal("expected immediate overload fallback")
+	}
+	unblock <- struct{}{}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if len(client.slots) != 0 {
+		t.Fatal("leaked AI slot")
+	}
 }

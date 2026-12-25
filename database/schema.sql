@@ -11,8 +11,9 @@ CREATE TABLE IF NOT EXISTS `users` (
   `password_hash` VARCHAR(255) NOT NULL COMMENT 'bcrypt 加盐哈希后的密码（严禁存明文）',
   `nickname` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '用户昵称',
   `avatar_url` VARCHAR(512) NOT NULL DEFAULT '' COMMENT '头像地址',
+  `email_verified_at` DATETIME NULL,
   `is_edu_verified` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否完成高校邮箱认证：0-未认证，1-已认证',
-  `role` TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '角色权限：1-普通学生，2-认证学长/导师，9-系统管理员',
+  `role` TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '角色权限：1-普通学生，2-认证学长/导师',
   `status` TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '账号状态：1-正常，2-冻结/封禁（用于拦截恶意爬虫与刷接口）',
   `ai_quota_tier` TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT 'AI 每日配额等级：1-基础版(如3次/天)，2-校园认证版(如10次/天)',
   `token_version` INT UNSIGNED NOT NULL DEFAULT 1 COMMENT 'JWT版本号，封禁或改密时自增1以使旧Token全端失效',
@@ -140,13 +141,13 @@ CREATE TABLE IF NOT EXISTS `publications` (
   KEY `idx_publications_venue_year` (`snapshot_date`, `venue`, `publication_year`),
   CONSTRAINT `fk_publications_snapshot` FOREIGN KEY (`snapshot_date`)
     REFERENCES `faculty_snapshots` (`snapshot_date`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='快照内按 DBLP 键去重的论文';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='快照内按论文键去重。dblp_key 兼容 DBLP 及 work 前缀键';
 
 CREATE TABLE IF NOT EXISTS `faculty_publications` (
   `snapshot_date` DATE NOT NULL,
   `faculty_id` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `dblp_key` VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-  `source_metadata` JSON NULL COMMENT '与 publications 不一致时保留该导师来源的论文元数据',
+  `source_metadata` JSON NULL COMMENT '多源论文保存每条署名证据、发表状态与来源，旧版仅保留差异',
   PRIMARY KEY (`snapshot_date`, `faculty_id`, `dblp_key`),
   KEY `idx_faculty_publications_work` (`snapshot_date`, `dblp_key`),
   CONSTRAINT `fk_author_works_faculty` FOREIGN KEY (`snapshot_date`, `faculty_id`)

@@ -9,7 +9,9 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
+import zlib
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -33,10 +35,16 @@ def download(cache):
     meta = cache / "snapshot.json"
     dest = cache / "dblp.xml.gz"
     saved = json.loads(meta.read_text()) if meta.exists() else {}
-    if saved.get("md5") == expected and dest.exists() and saved["bytes"] == dest.stat().st_size:
+    if (
+        saved.get("md5") == expected
+        and dest.exists()
+        and saved["bytes"] == dest.stat().st_size
+    ):
         return dest, saved
     headers = {"Accept-Encoding": "identity"}
-    with requests.head(SOURCE, headers=headers, timeout=(6, 25), allow_redirects=True) as r:
+    with requests.head(
+        SOURCE, headers=headers, timeout=(6, 25), allow_redirects=True
+    ) as r:
         r.raise_for_status()
         size = int(r.headers.get("Content-Length", 0))
         etag = r.headers.get("ETag")
@@ -44,7 +52,18 @@ def download(cache):
     parts = cache / ("parts-" + expected)
     parts.mkdir(exist_ok=True)
     tmp = cache / ("snapshot-" + expected + ".tmp")
-    block = 8 * 1024**2
+    block = 1024**2
+    local = threading.local()
+    sources = [SOURCE]
+    if size and etag:
+        mirror = "https://dblp.dagstuhl.de/xml/dblp.xml.gz"
+        try:
+            with requests.get(mirror + ".md5", timeout=(6, 12)) as answer:
+                if answer.ok and answer.text.lower().startswith(expected + " "):
+                    sources.append(mirror)
+        except requests.RequestException:
+            pass
+    stopped = threading.Event()
 
     def piece(offset):
         end = min(offset + block, size) - 1
@@ -52,28 +71,45 @@ def download(cache):
         pend = part.with_suffix(".part")
         if part.exists() and part.stat().st_size == end - offset + 1:
             return part
-        for attempt in range(3):
+        if not hasattr(local, "session"):
+            local.session = requests.Session()
+        for attempt in range(5):
+            if stopped.is_set():
+                raise RuntimeError(
+                    "DBLP download paused; completed segments are retained"
+                )
             try:
-                h = {**headers, "Range": f"bytes={offset}-{end}"}
+                start = offset + (pend.stat().st_size if pend.exists() else 0)
+                if start > end:
+                    start = offset
+                h = {**headers, "Range": f"bytes={start}-{end}"}
                 if etag:
                     h["If-Range"] = etag
-                with requests.get(SOURCE, headers=h, stream=True, timeout=(8, 55)) as response:
+                server = sources[(offset // block + attempt) % len(sources)]
+                with local.session.get(
+                    server, headers=h, stream=True, timeout=(8, 24)
+                ) as response:
+                    if response.status_code in (403, 429):
+                        stopped.set()
+                        raise RuntimeError("DBLP access limited")
                     if response.status_code == 200:
                         raise NotImplementedError("server returned full snapshot")
                     if (
                         response.status_code != 206
-                        or response.headers.get("Content-Range") != f"bytes {offset}-{end}/{size}"
+                        or response.headers.get("Content-Range")
+                        != f"bytes {start}-{end}/{size}"
                     ):
                         raise OSError("DBLP range changed during download")
-                    with pend.open("wb") as f:
-                        for data in response.iter_content(2**19):
+                    with pend.open("ab" if start > offset else "wb") as f:
+                        for data in response.iter_content(2**16):
                             f.write(data)
                 if pend.stat().st_size != end - offset + 1:
                     raise OSError("incomplete DBLP range")
                 os.replace(pend, part)
                 return part
             except (OSError, requests.RequestException):
-                if attempt == 2:
+                if attempt == 4:
+                    stopped.set()
                     raise
                 time.sleep(2**attempt)
 
@@ -97,13 +133,15 @@ def download(cache):
                 use_ranges = False
         with tmp.open("wb") as f:
             if use_ranges:
-                with ThreadPoolExecutor(4) as ex:
+                with ThreadPoolExecutor(4 * len(sources)) as ex:
                     for part in ex.map(piece, range(0, size, block)):
                         with part.open("rb") as segment:
                             while data := segment.read(2**20):
                                 write(f, data)
             else:
-                with requests.get(SOURCE, headers=headers, timeout=(8, 100), stream=True) as response:
+                with requests.get(
+                    SOURCE, headers=headers, timeout=(8, 100), stream=True
+                ) as response:
                     response.raise_for_status()
                     for data in response.iter_content(2**20):
                         write(f, data)
@@ -117,6 +155,7 @@ def download(cache):
             bytes=total,
             last_modified=modified,
             etag=etag,
+            verified_sources=sources,
         )
         os.replace(tmp, dest)
         writejson(meta, result)
@@ -226,6 +265,7 @@ def parse_pids(dump, wanted, year):
         key = m[1].decode("utf-8")
         entry = dict(
             dblp_key=key,
+            byline=[value(a) for a in AUTHOR.findall(raw)[:40]],
             year=y,
             title=title,
             venue=field(raw, b"booktitle") or field(raw, b"journal"),
@@ -234,26 +274,43 @@ def parse_pids(dump, wanted, year):
         for pid in hits:
             data[pid]["works"].append(entry)
     for a in data.values():
-        a["works"].sort(key=lambda w: (-w["year"], w["title"].casefold(), w["dblp_key"]))
+        a["works"].sort(
+            key=lambda w: (-w["year"], w["title"].casefold(), w["dblp_key"])
+        )
     for pid in wanted - set(data):
-        data[pid] = {"unavailable": "disambiguation" if pid in invalid else "pid_not_in_snapshot"}
+        data[pid] = {
+            "unavailable": "disambiguation" if pid in invalid else "pid_not_in_snapshot"
+        }
     return data
 
 
-def bibliography(cache, pids, year):
+def bibliography(
+    cache, pids, year, *, people=None, matched=None, current_snapshot=None
+):
+    from .author_index import records_for
     from .net import atomic
 
-    dump, meta = download(cache)
+    dump, meta = current_snapshot if current_snapshot is not None else download(cache)
     cache = Path(cache) / "dblp"
-    file = cache / f"index-v2-{meta['md5']}-{year}.json.gz"
-    prior = json.loads(gzip.decompress(file.read_bytes())) if file.exists() else {}
+    if people and matched is not None:
+        matched.update(records_for(people, dump, cache, meta["md5"]))
+        pids = set(pids) | {item["pid"] for item in matched.values()}
+    file = cache / f"index-v3-{meta['md5']}-{year}.json.gz"
+    try:
+        prior = json.loads(gzip.decompress(file.read_bytes())) if file.exists() else {}
+        if not isinstance(prior, dict):
+            prior = {}
+    except (ValueError, EOFError, OSError, zlib.error):
+        prior = {}
     missing = set(pids) - prior.keys()
     if missing:
         prior.update(parse_pids(dump, missing, year))
         atomic(
             file,
             gzip.compress(
-                json.dumps(prior, ensure_ascii=False, separators=(",", ":")).encode(), compresslevel=4, mtime=0
+                json.dumps(prior, ensure_ascii=False, separators=(",", ":")).encode(),
+                compresslevel=4,
+                mtime=0,
             ),
         )
         for stale in cache.glob("index-*.json.gz"):

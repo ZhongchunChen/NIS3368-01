@@ -107,6 +107,16 @@ def directstr(node):
     return [clean(s) for s in node.find_all(string=True, recursive=False) if clean(s)] if node else []
 
 
+def contact_key(address):
+    """Ephemeral join key for school-issued contacts, excluded from published records."""
+    import hashlib
+
+    addr = clean(address).casefold().removeprefix("mailto:").split("?")[0]
+    if re.fullmatch(r"[\w.+-]+@(?:[\w.-]+\.)?cmu\.edu", addr):
+        return hashlib.sha256(addr.encode()).hexdigest()
+    return None
+
+
 def row(n, profile, title, topics, photo, src, section=None, home=None, bio=None):
     n = clean(n)
     title = clean(title)
@@ -217,6 +227,27 @@ def extract(key, url, b):
                 if len(pars) > 3 and len(pars[-1]) < 300 and not re.search("email|website|office", pars[-1], re.I)
                 else []
             )
+            if not topics:
+                # Contact details and research areas can occupy one p.info.
+                for info in card.select("p.info:has(br)"):
+                    if "email" not in txt(info).casefold():
+                        continue
+                    for br in info.select("br"):
+                        br.replace_with("\n")
+                    lines = [clean(s) for s in info.get_text().splitlines() if clean(s)]
+                    if len(lines) < 2:
+                        continue
+                    value = lines[-1]
+                    if (
+                        3 <= len(value) <= 300
+                        and re.search(r"[A-Za-z]{3}", value)
+                        and not re.search(
+                            r"@|https?:|\.edu\b|\b(?:Email|Office|Ext|WWH|CIWW|Phone|Room|Fax|Website|Professor|Ph\.?D|Lecturer)\b|\d{3}",
+                            value,
+                            re.I,
+                        )
+                    ):
+                        topics = [clean(v) for v in re.split(r";\s*|,\s*(?=[A-Z])", value) if clean(v)]
         if key == "caltech0":
             a = card.select_one(".person-teaser__research_url a")
             home = resolve(url, a["href"]) if a else None
@@ -236,6 +267,10 @@ def extract(key, url, b):
             continue
         r = row(name, profile, title, topics, photo, url, section, home, bio)
         if r:
+            if key == "cmu1":
+                contacts = card.select('a[href^="mailto:"]')
+                if len(contacts) == 1:
+                    r["_contact"] = contact_key(contacts[0]["href"])
             rec.append(r)
     nxt = None
     if key in PAGES:

@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 )
 
@@ -19,27 +20,24 @@ var ErrDuplicateEmail = errors.New("email already exists")
 
 // UserRepository provides MySQL persistence for the `users` table.
 type UserRepository struct {
-	db *gorm.DB
+	db    *gorm.DB
+	Queue *mailer.Queue
 }
 
 func NewUserRepository(db *gorm.DB) *UserRepository {
 	return &UserRepository{db: db}
 }
 
-func (r *UserRepository) CreateUser(ctx context.Context, user *model.User) error {
-	if err := r.db.WithContext(ctx).Create(user).Error; err != nil {
-		var mysqlErr *mysqldriver.MySQLError
-		if errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlErrDuplicateEntry {
-			return ErrDuplicateEmail
-		}
-		return fmt.Errorf("create user: %w", err)
-	}
-	return nil
-}
+const userWithSchool = `users.*, (SELECT school FROM campus_domains
+ WHERE users.email_verified_at IS NOT NULL AND users.is_edu_verified=1
+ AND BINARY domain=LOWER(SUBSTRING_INDEX(users.email,'@',-1))) AS campus_school,
+ (SELECT DATE_ADD(MAX(changed_at), INTERVAL 30 DAY) FROM email_changes
+  WHERE email_changes.user_id=users.id AND email_changes.changed_at>NOW()-INTERVAL 30 DAY) AS email_change_available_at`
 
 func (r *UserRepository) GetActiveUserByEmail(ctx context.Context, email string) (*model.User, error) {
 	var user model.User
 	err := r.db.WithContext(ctx).
+		Select(userWithSchool).
 		Where("email = ?", email).
 		Take(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -54,6 +52,7 @@ func (r *UserRepository) GetActiveUserByEmail(ctx context.Context, email string)
 func (r *UserRepository) GetActiveUserByPublicID(ctx context.Context, publicID string) (*model.User, error) {
 	var user model.User
 	err := r.db.WithContext(ctx).
+		Select(userWithSchool).
 		Where("public_id = ?", publicID).
 		Take(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -85,13 +84,18 @@ func (r *UserRepository) UpdatePasswordAndBumpVersion(ctx context.Context, publi
 	var state CachedUserAuthState
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user model.User
-		if err := tx.Where("public_id = ?", publicID).Take(&user).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id = ?", publicID).Take(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
 			return fmt.Errorf("load user for password update: %w", err)
 		}
 
+		for _, purpose := range []string{mailer.ChangeEmail, mailer.Reset} {
+			if err := mailer.Cancel(tx, user.ID, purpose); err != nil {
+				return err
+			}
+		}
 		res := tx.Model(&model.User{}).
 			Where("id = ?", user.ID).
 			Updates(map[string]any{
@@ -103,45 +107,10 @@ func (r *UserRepository) UpdatePasswordAndBumpVersion(ctx context.Context, publi
 		}
 
 		state = CachedUserAuthState{
-			Status:       user.Status,
-			TokenVersion: user.TokenVersion + 1,
-			Role:         user.Role,
-		}
-		return nil
-	})
-	if err != nil {
-		return CachedUserAuthState{}, err
-	}
-	return state, nil
-}
-
-// SetUserStatusAndBumpVersion atomically updates account status and increments
-// token_version, returning the authoritative post-update state.
-func (r *UserRepository) SetUserStatusAndBumpVersion(ctx context.Context, publicID string, status uint8) (CachedUserAuthState, error) {
-	var state CachedUserAuthState
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var user model.User
-		if err := tx.Where("public_id = ?", publicID).Take(&user).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNotFound
-			}
-			return fmt.Errorf("load user for status update: %w", err)
-		}
-
-		res := tx.Model(&model.User{}).
-			Where("id = ?", user.ID).
-			Updates(map[string]any{
-				"status":        status,
-				"token_version": gorm.Expr("token_version + 1"),
-			})
-		if res.Error != nil {
-			return fmt.Errorf("update status and token_version: %w", res.Error)
-		}
-
-		state = CachedUserAuthState{
-			Status:       status,
-			TokenVersion: user.TokenVersion + 1,
-			Role:         user.Role,
+			EmailVerified: user.EmailVerifiedAt != nil,
+			Status:        user.Status,
+			TokenVersion:  user.TokenVersion + 1,
+			Role:          user.Role,
 		}
 		return nil
 	})
@@ -158,13 +127,19 @@ func (r *UserRepository) SoftDeleteAndRewriteEmail(ctx context.Context, publicID
 	var newVersion uint32
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user model.User
-		if err := tx.Where("public_id = ?", publicID).Take(&user).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id = ?", publicID).Take(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
 			return fmt.Errorf("load user for soft delete: %w", err)
 		}
 
+		if err := mailer.Cancel(tx, user.ID, ""); err != nil {
+			return err
+		}
+		if err := tx.Exec("UPDATE feedback_tickets SET owner_id=NULL WHERE owner_id=?", user.ID).Error; err != nil {
+			return err
+		}
 		// Format: del.<unix>.<36-char-uuid>@deleted.invalid (~67 chars <= VARCHAR(128))
 		rewrittenEmail := fmt.Sprintf("del.%d.%s@deleted.invalid", now.Unix(), user.PublicID)
 		if len(rewrittenEmail) > 128 {
@@ -188,4 +163,52 @@ func (r *UserRepository) SoftDeleteAndRewriteEmail(ctx context.Context, publicID
 		return 0, err
 	}
 	return newVersion, nil
+}
+
+var ErrEmailChangeLimit = errors.New("email change limit reached")
+
+func (r *UserRepository) SetNickname(ctx context.Context, id string, version uint32, nickname string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var user model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id=? AND status=1 AND token_version=?", id, version).Take(&user).Error; err != nil {
+			return err
+		}
+		return tx.Model(&user).Update("nickname", nickname).Error
+	})
+}
+
+func checkEmailChanges(tx *gorm.DB, uid uint64) error {
+	var count int
+	if err := tx.Raw("SELECT COUNT(*) FROM email_changes WHERE user_id=? AND changed_at>NOW()-INTERVAL 30 DAY", uid).Row().Scan(&count); err != nil {
+		return err
+	}
+	if count >= 1 {
+		return ErrEmailChangeLimit
+	}
+	return nil
+}
+
+// The password was checked against this token version. Keep the current
+// address and all its privileges until the new mailbox confirms ownership.
+func (r *UserRepository) ChangeEmail(ctx context.Context, id string, version uint32, email, binding string) error {
+	if r.Queue == nil {
+		return mailer.ErrDisabled
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var u model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("public_id=? AND status=1 AND token_version=?", id, version).Take(&u).Error; err != nil {
+			return err
+		}
+		if err := checkEmailChanges(tx, u.ID); err != nil {
+			return err
+		}
+		var taken bool
+		if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM users WHERE email=?)", email).Row().Scan(&taken); err != nil {
+			return err
+		}
+		if taken {
+			return ErrDuplicateEmail
+		}
+		return r.Queue.Issue(tx, u.ID, email, mailer.ChangeEmail, binding)
+	})
 }

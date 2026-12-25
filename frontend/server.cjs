@@ -6,6 +6,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const demoCatalog = require("./catalog.cjs");
 
+const previewDirectory = require("./preview.js");
 const api = "/api/v1";
 const academicFields = ["大语言模型", "自然语言处理", "多模态", "人工智能"];
 const pageSize = 30;
@@ -43,8 +44,10 @@ function loadSnapshot(file) {
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/app.css", ["app.css", "text/css; charset=utf-8"]],
+  ["/workspace.js", ["workspace.js", "text/javascript; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/api-client.js", ["api-client.js", "text/javascript; charset=utf-8"]],
+  ["/assets/logo.svg", ["assets/logo.svg", "image/svg+xml"]],
   ["/assets/evelyn.png", ["assets/evelyn.png", "image/png"]],
   ["/assets/maya.png", ["assets/maya.png", "image/png"]]
 ]);
@@ -135,10 +138,10 @@ function advisorById(catalog, id) {
 
 function publicAdvisor({ id, name, initials, school, college, majors, region, directions,
   academicField, publications, citations, paper, paperYear, hasProfile, officialProfile, portraitUrl,
-  papers, admissions, citationObservedAt }) {
+  papers, admissions, citationObservedAt, citationSources }) {
   return {
     id, name, initials, school, college, majors, region, directions, academicField, publications,
-    citations, paper, paperYear, hasProfile, officialProfile, portraitUrl, papers, admissions, citationObservedAt
+    citations, paper, paperYear, hasProfile, officialProfile, portraitUrl, papers, admissions, citationObservedAt, citationSources
   };
 }
 
@@ -252,6 +255,10 @@ function createDraft(catalog, record) {
 function createHandler({ port = 4173, generationLimit = 25, now = Date.now, snapshot = null } = {}) {
   const catalog = snapshot?.advisors ?? demoCatalog;
   const schema = makeSchema(catalog, snapshot);
+  const preview = previewDirectory(catalog.map(a => ({
+    ...publicAdvisor(a), languages: a.languages, tags: a.tags,
+    recent: a.recent, recentPublications: a.recentPublications
+  })), schema.snapshotDate);
   const headers = snapshot ? { ...securityHeaders,
     "Content-Security-Policy": securityHeaders["Content-Security-Policy"].replace("img-src 'self'", "img-src 'self' https:")
   } : securityHeaders;
@@ -272,19 +279,39 @@ function createHandler({ port = 4173, generationLimit = 25, now = Date.now, snap
         return;
       }
       const advisorId = /^\/api\/v1\/advisors\/([a-z0-9_-]{1,64})$/.exec(url.pathname)?.[1];
+      const v2AppointmentId = /^\/api\/v2\/advisors\/(cs__[a-z0-9_-]{1,64})$/.exec(url.pathname)?.[1];
       const getRoutes = new Map([
+        ["/api/v2/health", () => ({status:"ok"})],
+        ["/api/v2/disciplines", () => preview.catalog],
+        ["/api/v2/usage", () => preview.usage],
+        ["/api/v2/advisors", () => {
+          const params = paramsFor(url, ["q", "school", "field", "period", "sort", "order", "discipline", "page", "page_size", "id", "degree", "entryYear", "ranking"]);
+          const page = params.get("page") || "1";
+          if (!/^[1-9]\d{0,3}$/.test(page)) throw new RequestError(400, "invalid_parameter", "分页参数无效。");
+          return preview.browse({ ...Object.fromEntries(params), id: params.getAll("id"), page: Number(page) });
+        }],
         [`${api}/health`, () => ({ status: "ok", mode: schema.dataset, snapshotDate: schema.snapshotDate })],
         [`${api}/filters`, () => schema],
         [`${api}/advisors`, () => advisorList(catalog, schema, url)],
         [`${api}/rankings`, () => academicRankings(catalog, schema, url)]
       ]);
-      if (req.method === "GET" && (advisorId || getRoutes.has(url.pathname))) {
-        const data = advisorId ? publicAdvisor(advisorById(catalog, advisorId)) : getRoutes.get(url.pathname)();
+      if (req.method === "GET" && (advisorId || v2AppointmentId || getRoutes.has(url.pathname))) {
+        let data;
+        if (advisorId) {
+          data = publicAdvisor(advisorById(catalog, advisorId));
+        } else if (v2AppointmentId) {
+          const result = preview.browse({ id: [v2AppointmentId], page: 1 });
+          if (!result.items.length) throw new RequestError(404, "advisor_not_found", "没有找到这位导师。");
+          data = result.items[0];
+        } else {
+          data = getRoutes.get(url.pathname)();
+        }
         respond(res, 200, { data });
         return;
       }
       const isMatch = url.pathname === `${api}/matches`;
-      const isDraft = url.pathname === `${api}/drafts`;
+      const versionedDraft = url.pathname === "/api/v2/drafts";
+      const isDraft = versionedDraft || url.pathname === `${api}/drafts`;
       if (isMatch || isDraft) {
         if (req.method !== "POST") throw new RequestError(405, "method_not_allowed", "此接口要求 POST。");
         if (req.headers.origin !== `http://${host}` || req.headers["sec-fetch-site"] === "cross-site") {
@@ -298,12 +325,23 @@ function createHandler({ port = 4173, generationLimit = 25, now = Date.now, snap
         if (budget.count >= generationLimit) throw new RequestError(429, "rate_limited", "请求过于频繁，请稍后再试。");
         budget.count += 1;
         budgets.set(client, budget);
+        if (versionedDraft) {
+          const { appointmentId, releaseId, experience, variant } = await readRecord(req, ["appointmentId","releaseId","experience","variant","useAI"]);
+          if (releaseId !== preview.catalog.releaseId) throw new RequestError(409, "stale", "资料已更新");
+          if (typeof appointmentId !== "string" || !appointmentId.startsWith("cs__")) throw new RequestError(404, "not_found", "未知任职");
+          const draft = createDraft(catalog, {advisorId:appointmentId.slice(4),experience,variant});
+          return respond(res, 200, {data:{...draft,advisorId:appointmentId}});
+        }
         const record = await readRecord(req, isMatch ? ["direction", "summary"] : ["advisorId", "experience", "variant"]);
         respond(res, 200, { data: isMatch ? matchProfile(catalog, schema, record) : createDraft(catalog, record) });
         return;
       }
-      if (asset || advisorId || getRoutes.has(url.pathname)) {
+      if (asset || advisorId || v2AppointmentId || getRoutes.has(url.pathname)) {
         throw new RequestError(405, "method_not_allowed", "此接口要求 GET。");
+      }
+      if (req.method === "GET" && !url.pathname.startsWith("/api/") && req.headers.accept?.includes("text/html")) {
+        const page = await fs.readFile(path.join(__dirname, "public", "404.html"));
+        return respond(res, 404, page, "text/html; charset=utf-8", headers);
       }
       throw new RequestError(404, "not_found", "找不到对应资源。");
     } catch (error) {

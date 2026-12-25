@@ -1,0 +1,194 @@
+"""Offline coverage of the unified entrypoint and isolated database round trips."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from data_update import jobs, update_database
+from data_update.cs30.net import writejson
+from database import test_bio, test_math_release, test_micro, test_snapshot_merge
+
+
+class Jobs(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.config = dict(data_parent=self.root, timezone="Asia/Shanghai")
+
+    def test_events_dont_connect_during_offline_runs_or_interrupt_collection(self):
+        with patch.dict(os.environ, COLLECTION_METRICS="true", MYSQL_PASSWORD="disposable"), \
+                patch.object(jobs, "collect"), patch.object(jobs, "validate", return_value=(1, {})), \
+                patch.object(jobs, "publish") as publish, \
+                patch.object(jobs.subprocess, "run", side_effect=OSError()) as send:
+            jobs.job(self.config, "math", "collect")
+            jobs.job(self.config, "math", "verify")
+            jobs.record_event("math", "batch'unsafe", "collecting", None)
+            send.assert_not_called()
+            with self.assertLogs(jobs.LOG, "WARNING"):
+                jobs.job(self.config, "math", "sync")
+            publish.assert_called_once()
+            self.assertEqual(send.call_count, 2)
+            self.assertIn(b"imported", send.call_args.kwargs["input"])
+
+    def test_commands(self):
+        with patch.object(jobs, "dispatch") as dispatch, patch.object(update_database, "schedule") as schedule:
+            for action in ("collect", "verify", "sync", "run", "status"):
+                with patch.object(sys, "argv", ["worker", action, "--all"]):
+                    update_database.main()
+                    self.assertEqual(dispatch.call_args.args[1:], (jobs.SUBJECTS, action))
+            with patch.object(sys, "argv", ["worker", "schedule", "--all"]):
+                update_database.main()
+                self.assertEqual(schedule.call_args.args[1], jobs.SUBJECTS)
+            with patch.object(sys, "argv", ["worker", "collect", "bio"]):
+                update_database.main()
+                self.assertEqual(dispatch.call_args.args[1:], (("bio",), "collect"))
+
+    def test_scheduled_subset_has_no_effect_on_explicit_manual_jobs(self):
+        with patch.dict(os.environ, FACULTY_SCHEDULE_SUBJECTS="cs,Math,cs"), \
+                patch.object(jobs, "dispatch") as dispatch, patch.object(update_database, "schedule") as schedule:
+            with patch.object(sys, "argv", ["worker", "schedule", "--all"]):
+                update_database.main()
+                self.assertEqual(schedule.call_args.args[1], ("cs", "math"))
+                for invalid in ("cs,unknown", " , "):
+                    os.environ["FACULTY_SCHEDULE_SUBJECTS"] = invalid
+                    with self.assertRaises(ValueError):
+                        update_database.main()
+            with patch.object(sys, "argv", ["worker", "collect", "bio"]):
+                update_database.main()
+                self.assertEqual(dispatch.call_args.args[1:], (("bio",), "collect"))
+
+    def test_due_schedule_dispatches_all_even_if_one_fails(self):
+        history = self.root / "history"
+        writejson(history / "database-update.json", {"schedule_active_since": "2020-01-01T00:00:00+08:00"})
+        config = dict(self.config, history_dir=history, schedule={"time": "23:59"})
+        with patch.object(update_database, "update") as cs, \
+                patch.object(jobs, "job", side_effect=[ValueError(), None, None]) as job, \
+                patch.object(update_database.time, "sleep", side_effect=StopIteration), \
+                self.assertLogs(update_database.LOG, "ERROR"), self.assertRaises(StopIteration):
+            update_database.schedule(config, jobs.SUBJECTS)
+        self.assertEqual(cs.call_count, 2)
+        self.assertEqual([call.args[1] for call in job.call_args_list], list(jobs.SUBJECTS[1:]))
+        self.assertTrue(all(call.kwargs["cycle"] for call in job.call_args_list))
+
+    def test_per_subject_mysql_account_and_tls(self):
+        with patch.dict(os.environ, dict(MYSQL_USER="default", MYSQL_PASSWORD="common",
+                                         BIO_MYSQL_USER="biowriter", BIO_MYSQL_PASSWORD="bio"), clear=True):
+            command, env = jobs.mysql("bio")
+            self.assertIn("--ssl-mode=REQUIRED", command)
+            self.assertIn("--user=biowriter", command)
+            self.assertEqual(env["MYSQL_PWD"], "bio")
+            self.assertEqual(jobs.mysql("math")[1]["MYSQL_PWD"], "common")
+
+    def test_all_continues_on_failure_and_exits_nonzero(self):
+        with patch.object(jobs, "job", side_effect=[ValueError(), None, None, None]) as job, \
+                self.assertLogs(jobs.LOG, "ERROR"), self.assertRaisesRegex(SystemExit, "cs"):
+            jobs.dispatch(self.config, jobs.SUBJECTS, "collect")
+        self.assertEqual([call.args[1] for call in job.call_args_list], list(jobs.SUBJECTS))
+
+    def test_separate_manual_and_scheduled_batches_and_pending_retry(self):
+        day = date(2026, 12, 23)
+        with patch.object(jobs, "collect") as collect, patch.object(jobs, "validate", return_value=(1, {})), \
+                patch.object(jobs, "publish", side_effect=[OSError(), None, None, None]) as publish:
+            jobs.job(self.config, "math", "collect")
+            jobs.job(self.config, "math", "verify")
+            publish.assert_not_called()
+            with self.assertRaises(OSError), self.assertLogs(jobs.LOG, "ERROR"):
+                jobs.job(self.config, "math", "run", cycle=day, interval=7)
+            schedule = self.root / "jobs/math/schedule.json"
+            manual = self.root / "jobs/math/manual.json"
+            self.assertEqual(jobs.read(schedule)["phase"], "pending")
+            self.assertNotEqual(jobs.read(schedule)["batch"], jobs.read(manual)["batch"])
+            jobs.job(self.config, "math", "run", cycle=day, interval=7)
+            self.assertEqual(jobs.read(schedule)["phase"], "imported")
+            jobs.job(self.config, "math", "run", cycle=day + timedelta(days=6), interval=7)
+            self.assertEqual(collect.call_count, 2)
+            jobs.job(self.config, "math", "sync")
+            jobs.job(self.config, "math", "run", cycle=day + timedelta(days=7), interval=7)
+            self.assertEqual(collect.call_count, 3)
+            self.assertEqual(publish.call_count, 4)
+
+    def test_maintenance_restart_retries_pending_only(self):
+        day = date(2026, 12, 23)
+        with patch.object(jobs, "collect") as collect, patch.object(jobs, "validate", return_value=(1, {})), \
+                patch.object(jobs, "publish", side_effect=[OSError(), None]) as publish:
+            jobs.job(self.config, "bio", "run", cycle=day, pending_only=True)
+            self.assertFalse((self.root / "jobs/bio/schedule.json").exists())
+            with self.assertRaises(OSError), self.assertLogs(jobs.LOG, "ERROR"):
+                jobs.job(self.config, "math", "run", cycle=day)
+            jobs.job(self.config, "math", "run", cycle=day, pending_only=True)
+            jobs.job(self.config, "math", "run", cycle=day + timedelta(days=8), pending_only=True)
+            self.assertEqual(jobs.read(self.root / "jobs/math/schedule.json")["phase"], "imported")
+            self.assertEqual(collect.call_count, 1)
+            self.assertEqual(publish.call_count, 2)
+
+    def test_failed_collection_and_invalid_data_cannot_import(self):
+        with patch.object(jobs, "collect") as collect, patch.object(jobs, "publish") as publish:
+            with self.assertRaises(ValueError):
+                jobs.job(self.config, "bio", "run")
+            collect.side_effect = OSError()
+            with self.assertRaises(OSError):
+                jobs.job(self.config, "bio", "collect")
+            with self.assertRaisesRegex(ValueError, "No completed"):
+                jobs.job(self.config, "bio", "sync")
+            publish.assert_not_called()
+
+    def test_biology_full_gate(self):
+        pilot = self.root / "pilot"
+        full = self.root / "profiles/full"
+        directory = self.root / "directory-test"
+        test_bio.write_pilot_batch(pilot)
+        test_bio.write_profiles_batch(full)
+        writejson(directory / "report.json", {"uw": 1})
+        writejson(directory / "uw.jsonl", {})
+        c = jobs.read(pilot / "coverage.json")
+        c.update(limit_per_school=None)
+        c["schools"][0].update(directory_unique=1, sample_limited=False)
+        writejson(pilot / "coverage.json", c)
+        m = jobs.read(full / "manifest.json")
+        m["counts"]["uw"].update(downloaded=1, title=1, research_any=1)
+        writejson(full / "manifest.json", m)
+        with self.assertRaises(ValueError):
+            jobs.load_bio(self.root)
+        with patch.object(jobs, "RULES", {"uw"}), patch.object(jobs, "SOURCES", {"stanford"}):
+            sid, rows = jobs.load_bio(self.root)
+            self.assertNotIn("Accepting students", str(rows))
+            self.assertEqual(sid, jobs.import_bio.load(full, pilot.rename(self.root / "other"))[0])
+            for change in (dict(stage="pilot"), dict(schools=[]), dict(counts={"uw": dict(
+                    requested=1, matched=0, downloaded=1, title=0, research_any=0)})):
+                writejson(full / "manifest.json", {**m, **change})
+                with self.assertRaises(ValueError):
+                    jobs.load_bio(self.root)
+
+    @unittest.skipUnless(os.getenv("MYSQL_TEST_COMMAND"), "requires disposable MySQL")
+    def test_all_importers_same_database(self):
+        command = json.loads(os.environ["MYSQL_TEST_COMMAND"])
+        name = "jobs_" + uuid4().hex
+        self.addCleanup(subprocess.run, command + ["-e", "DROP DATABASE IF EXISTS " + name], check=True)
+        test_snapshot_merge.import_to_mysql(command, name)
+        for subject in ("math", "micro", "bio"):
+            sql = (test_bio.ROOT / f"{subject}_schema.sql").read_bytes()
+            subprocess.run(command + [name], input=sql, check=True)
+        pilot = self.root / "pilot"
+        test_bio.write_pilot_batch(pilot)
+        test_micro.fixture(self.root)
+        samples = {
+            "cs": test_snapshot_merge.SnapshotMergeTest().snapshot("2026-12-23"),
+            "math": test_math_release.sample(),
+            "microelectronics": jobs.import_micro.load(self.root),
+            "bio": jobs.import_bio.load(pilot),
+        }
+        with patch.object(jobs, "mysql", return_value=(command, os.environ.copy())), \
+                patch.dict(os.environ, MYSQL_DATABASE=name):
+            for subject, data in samples.items():
+                for _ in range(2):
+                    jobs.publish(subject, data)
+        for table in ("faculty_snapshots", "math_snapshots", "micro_snapshots", "bio_snapshots"):
+            count = subprocess.check_output(command + [name, "-NBe", "SELECT COUNT(*) FROM " + table])
+            self.assertEqual(count.strip(), b"1")

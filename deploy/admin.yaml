@@ -1,0 +1,12 @@
+# Overlay for compose.admin.yaml, independent of the public application network.
+services:
+  admin:
+    environment:
+      APP_ENV: production
+      LOCAL_ONLY: "false"
+      ADMIN_REDIS_URL: ${ADMIN_REDIS_URL:?set ADMIN_REDIS_URL}
+    volumes:
+      - /etc/jiaoliu/ca.pem:/etc/ssl/certs/jl.pem:ro
+  gateway:
+    ports:
+      - "${VPN_IP:?set VPN_IP}:443:443"

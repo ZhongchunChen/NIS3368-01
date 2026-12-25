@@ -159,3 +159,106 @@ def test_sync_snapshot_vectors_prunes_removed_faculty_without_affecting_other_sn
     # Earlier snapshot remains untouched
     nov_hits = [h.faculty_id for h in store.query("2026-11-30", [1.0, 0.0, 0.0], top_k=10)]
     assert nov_hits == ["stanford-alice-chen"]
+
+
+def test_bio_sync_snapshot_vectors_and_opt_in_gate(monkeypatch):
+    from app.services import sync_service
+    from worker.sync_vectors import SyncSummary
+
+    class _BioRepo:
+        def bio_documents(self):
+            return "b" * 64, [
+                FacultyDocument(
+                    snapshot_date="2026-12-23",
+                    faculty_id="stanford-bio-1",
+                    school_key="stanford",
+                    school_name_en="",
+                    name="",
+                    title="",
+                    role_group="bio",
+                    topics=("mouse cancer genetics", "小鼠", "肿瘤"),
+                )
+            ]
+
+    store = InMemoryVectorStore()
+    embedder = _FakeEmbedder()
+    summary = sync_snapshot_vectors(None, repo=_BioRepo(), llm_client=embedder, vector_store=store, bio=True)
+    assert summary.snapshot_date == "b" * 64
+    assert summary.upserted == 1
+
+    calls = []
+    monkeypatch.setattr(sync_service, "sync_snapshot_vectors", lambda day, **kw: (calls.append(kw["bio"]), SyncSummary("ok", 0, 0, 0))[1])
+    monkeypatch.setenv("V2_DISCIPLINES", "bio")
+    monkeypatch.delenv("BIO_VECTOR_SYNC_ENABLED", raising=False)
+    svc = sync_service.VectorSyncService(repo=_BioRepo(), llm_client=embedder, vector_store=store)
+    assert svc.sync_once().snapshot_date == "disabled"
+    assert calls == []
+    monkeypatch.setenv("BIO_VECTOR_SYNC_ENABLED", "true")
+    svc.sync_once()
+    assert calls == [True]
+
+
+def test_shared_live_vectors_limit_and_recall(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.config import load_settings
+    from app.routers import retrieval
+    from app.services.vector_store import ChromaVectorStore
+
+    cfg = load_settings({"CHROMA_PERSIST_DIR": str(tmp_path), "EMBEDDING_MODEL": "local"})
+    store = ChromaVectorStore(str(tmp_path))
+    monkeypatch.setenv("V2_EMBED_DAILY_DOCUMENTS", "3")
+    docs = _sample_docs()
+    repo = _FakeRepo(docs)
+    model = _FakeEmbedder()
+    options = dict(repo=repo, llm_client=model, vector_store=store, settings=cfg)
+    sync_snapshot_vectors("2026-12-07", **options)
+    assert len(model.calls) == 1
+    assert "Alice" not in str(model.calls)
+    day = "2026-12-08"
+    docs.extend([replace(d, snapshot_date=day) for d in docs])
+    assert sync_snapshot_vectors(day, **options).upserted == 3
+    assert len(model.calls) == 1
+    docs[-1] = replace(docs[-1], topics=("changed",))
+    with pytest.raises(OverflowError):
+        sync_snapshot_vectors(day, **options)
+    request = SimpleNamespace(state=SimpleNamespace(ai_deadline=None),
+                              app=SimpleNamespace(state=SimpleNamespace(settings=cfg)))
+    monkeypatch.setattr(retrieval, "_client", lambda cfg: model)
+    payload = retrieval.Recall(text="language", ids=["cs__stanford-alice-chen", "cs__stanford-bob-lee"],
+                               snapshots={"cs": day}, release="a"*32)
+    hits = retrieval.recall(payload, request)["data"]["hits"]
+    assert hits == pytest.approx({"cs__stanford-alice-chen": 1., "cs__stanford-bob-lee": 0.})
+    payload.snapshots["cs"] = "2026-12-09"
+    with pytest.raises(HTTPException) as exc:
+        retrieval.recall(payload, request)
+    assert exc.value.status_code == 409
+
+
+def test_directory_visibility_does_not_authorize_new_vector_uploads(monkeypatch):
+    from app.services import sync_service
+    from worker.sync_vectors import SyncSummary
+
+    calls = []
+
+    def sync(day, **kwargs):
+        calls.append(next((k for k in ("math", "micro", "bio") if kwargs[k]), "cs"))
+        return SyncSummary("ok", 0, 0, 0)
+
+    monkeypatch.setattr(sync_service, "sync_snapshot_vectors", sync)
+    monkeypatch.delenv("V2_DISCIPLINES", raising=False)
+    for prefix in ("CS", "MATH", "MICRO", "BIO"):
+        monkeypatch.delenv(prefix + "_VECTOR_SYNC_ENABLED", raising=False)
+    service = sync_service.VectorSyncService(repo=None, llm_client=None, vector_store=None)
+    service.sync_once()
+    assert calls == ["cs"]
+    monkeypatch.setenv("CS_VECTOR_SYNC_ENABLED", "false")
+    assert service.sync_once().snapshot_date == "disabled"
+    assert service.sync_once("2026-12-23").snapshot_date == "disabled"
+    monkeypatch.setenv("MATH_VECTOR_SYNC_ENABLED", "true")
+    service.sync_once()
+    assert calls == ["cs", "math"]
+    monkeypatch.setenv("V2_DISCIPLINES", "cs")
+    assert service.sync_once().snapshot_date == "disabled"

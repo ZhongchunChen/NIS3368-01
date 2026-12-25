@@ -54,6 +54,8 @@ def json_lines(archive, name):
 
 def public_profile(profile, school, works, first_year, last_year):
     official_topics = [clean(topic.get("value")) for topic in profile.get("official_topics", [])]
+    official_topics.extend((profile.get("public_registry") or {}).get("keywords", []))
+    official_topics.extend((profile.get("scholar_interests") or {}).get("topics", []))
     inferred_topics = [clean(topic.get("label")) for topic in profile.get("recent_topic_evidence", [])]
     conferences = [clean(topic.get("label")) for topic in (profile.get("csrankings") or {}).get("conference_topics", [])]
     topics = list(dict.fromkeys(label for label in official_topics + inferred_topics + conferences if label))
@@ -68,9 +70,10 @@ def public_profile(profile, school, works, first_year, last_year):
     annual = Counter(paper["year"] for paper in works)
     dblp = profile.get("dblp") or {}
     known_counts = bool(works) or metric(dblp.get("indexed_total")) is not None
-    recent = sorted(works, key=lambda paper: (-paper["year"], paper["dblp_key"]))[:5]
+    recent = sorted(works, key=lambda paper: (-paper["year"], paper.get("work_id") or paper["dblp_key"]))[:5]
     papers = [
-        {"title": clean(item["title"]), "year": item["year"], "url": https_url(item.get("url"))}
+        {"title": clean(item["title"]), "year": item["year"], "url": https_url(item.get("url")),
+         **({"kind": item["kind"], "sources": sorted({e["source"] for e in item["evidence"]})} if "kind" in item else {})}
         for item in recent
     ]
     notices = []
@@ -86,15 +89,23 @@ def public_profile(profile, school, works, first_year, last_year):
     if not name:
         raise ValueError("Faculty name is empty")
     official = https_url(profile.get("official_profile"))
+    citation_sources = []
+    for provider, data in [("Google Scholar", scholar), ("OpenAlex", profile.get("citation_metrics", {}).get("openalex",{})),
+                           ("Semantic Scholar", profile.get("citation_metrics", {}).get("semantic_scholar",{}))]:
+        value=metric(data.get("total_citations"))
+        status=data.get("status","observed")
+        if value is not None and (provider=="Google Scholar" or status in {"verified","retained"}):
+            citation_sources.append(dict(provider=provider,total=value,observedAt=clean(data.get("observed_at"),10),url=https_url(data.get("url")), status=status))
     return {
         "id": profile["id"], "name": name,
         "initials": "".join(word[:1] for word in name.split()[:2]).upper(),
         "school": clean(school["school"], 255), "college": "", "majors": ["计算机科学"], "region": "美国",
-        "directions": " · ".join(topics[:3]) or "未收录研究方向",
+        "directions": " · ".join(topics[:3]) or next((s[:300] for s in [*statements, curated] if s), "未收录研究方向"),
         "academicField": topics[0] if topics else "未收录",
         "publications": sum(annual.values()) if known_counts else None,
         "recentPublications": sum(annual[year] for year in range(max(first_year, last_year - 1), last_year + 1)) if known_counts else None,
         "citations": metric(scholar.get("total_citations")),
+        "citationSources":citation_sources,
         "citationObservedAt": clean(scholar.get("observed_at"), 30),
         "paper": papers[0]["title"] if papers else "",
         "paperYear": papers[0]["year"] if papers else None, "papers": papers, "admissions": notices,
@@ -132,11 +143,12 @@ def load_release(source):
                     raise ValueError(f"Faculty school does not match the release: {faculty_id}")
                 ids.add(faculty_id)
                 profiles[faculty_id] = (profile, {})
-            for work in json_lines(archive, ledger):
+            multi = "unified_author_work_rows" in school
+            for work in json_lines(archive, ledger.replace("publications_", "works_") if multi else ledger):
                 if work["faculty_id"] not in profiles or not first_year <= work["year"] <= last_year:
                     raise ValueError(f"Publication association is inconsistent in {package}")
                 _, works = profiles[work["faculty_id"]]
-                works[work["dblp_key"]] = work
+                works[work["work_id" if multi else "dblp_key"]] = work
             if len(profiles) != school["coverage"]["personnel"]:
                 raise ValueError(f"Faculty count does not match the manifest: {package}")
             advisors.extend(

@@ -1,0 +1,23 @@
+# Local only. Production connects to provisioned private TLS endpoints.
+services:
+  gateway:
+    ports: ["127.0.0.1:8081:443"]
+  sessions:
+    image: redis:7-alpine
+    environment:
+      SESSION_PASSWORD: ${SESSION_PASSWORD:?set admin Redis password}
+    command: ["sh","-ec","exec redis-server --save '' --appendonly no --maxmemory 128mb --maxmemory-policy noeviction --requirepass \"$${SESSION_PASSWORD}\""]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${SESSION_PASSWORD}\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+    restart: unless-stopped
+  admin:
+    environment:
+      ADMIN_REDIS_URL: ${ADMIN_REDIS_URL:-redis://:${SESSION_PASSWORD}@sessions:6379}
+    networks: [default, application]
+networks:
+  application:
+    external: true
+    name: jiaoliu-net

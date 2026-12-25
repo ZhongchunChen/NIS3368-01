@@ -10,6 +10,11 @@
     "time": "23:59"
   },
   "workers": 24,
+  "render_javascript": true,
+  "render_limit": 180,
+  "additional_citations": true,
+  "check_photos": true,
+  "protect_publication": true,
   "http_timeout_seconds": 12,
   "per_host_interval_seconds": 0.25,
   "admissions_year": null

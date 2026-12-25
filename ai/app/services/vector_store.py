@@ -26,6 +26,7 @@ class VectorRecord:
     content_hash: str
     document: str
     embedding: list[float]
+    model: str = ""
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,14 @@ class ChromaVectorStore:
                 hashes[str(doc_id)] = ""
         return hashes
 
+    def reusable(self, hashes: list[str]) -> dict[str, list[float]]:
+        """A digest includes the model and the exact sanitized provider input."""
+        with self._lock:
+            rows = self._get_collection().get(where={"content_hash": {"$in": hashes}},
+                                              include=["embeddings", "metadatas"], limit=len(hashes)*2)
+        return {meta["content_hash"]: vec.tolist()
+                for meta, vec in zip(rows["metadatas"], rows["embeddings"], strict=True)}
+
     def upsert_records(self, records: list[VectorRecord]) -> None:
         if not records:
             return
@@ -102,6 +111,7 @@ class ChromaVectorStore:
                         "school_key": r.school_key,
                         "role_group": r.role_group,
                         "content_hash": r.content_hash,
+                        "model": r.model,
                     }
                     for r in records
                 ],

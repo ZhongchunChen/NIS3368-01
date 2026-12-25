@@ -2,9 +2,11 @@ package repository
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -27,9 +29,10 @@ const (
 // Status == 0 represents a soft-deleted tombstone so stale cache fills can never revive
 // a deleted account's prior token_version.
 type CachedUserAuthState struct {
-	Status       uint8  `json:"status"`
-	TokenVersion uint32 `json:"token_version"`
-	Role         uint8  `json:"role"`
+	EmailVerified bool   `json:"email_verified"`
+	Status        uint8  `json:"status"`
+	TokenVersion  uint32 `json:"token_version"`
+	Role          uint8  `json:"role"`
 }
 
 // monotonicUserStateScript atomically writes user auth state only when no newer
@@ -45,7 +48,8 @@ local cur = redis.call("GET", key)
 if cur then
   local ok, decoded = pcall(cjson.decode, cur)
   if ok and decoded and decoded.token_version then
-    if tonumber(decoded.token_version) > incomingVer then
+    if tonumber(decoded.token_version) > incomingVer or
+       (tonumber(decoded.token_version) == incomingVer and decoded.email_verified and not cjson.decode(payload).email_verified) then
       return 0
     end
   end
@@ -55,9 +59,34 @@ redis.call("SET", key, payload, "PX", ttlMs)
 return 1
 `)
 
+func redisTLS(enabled bool) *tls.Config {
+	if enabled {
+		return &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	return nil
+}
+
+// Admin writes only this short-lived marker. While present, MySQL wins over
+// cached state, including any concurrent fill that started before a ban.
+func RevocationKey(id string) string { return "jiaoliu:auth:invalidate:" + id }
+
+// ResultCache returns the existing client when no separate instance is configured.
+// The optional instance connects lazily. Its outage must not block authentication
+// or redirect private result writes into the security state store.
+func ResultCache(primary *redis.Client, cfg config.RedisConfig) *redis.Client {
+	if cfg.Addr == "" {
+		return primary
+	}
+	return redis.NewClient(&redis.Options{TLSConfig: redisTLS(cfg.TLS),
+		Addr: cfg.Addr, Password: cfg.Password, DB: cfg.DB, PoolSize: redisPoolSize,
+		DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second,
+		MaxRetries: -1, DialerRetries: 1,
+	})
+}
+
 // OpenRedis initializes a go-redis/v9 client and verifies connectivity with Ping.
 func OpenRedis(ctx context.Context, cfg config.RedisConfig, log *zap.Logger) (*redis.Client, error) {
-	client := redis.NewClient(&redis.Options{
+	client := redis.NewClient(&redis.Options{TLSConfig: redisTLS(cfg.TLS),
 		Addr:         cfg.Addr,
 		Password:     cfg.Password,
 		DB:           cfg.DB,
@@ -129,12 +158,13 @@ func (s *RedisAuthStateStore) IsTokenBlacklisted(ctx context.Context, jti string
 }
 
 func (s *RedisAuthStateStore) GetUserAuthState(ctx context.Context, publicID string) (CachedUserAuthState, bool, error) {
-	raw, err := s.client.Get(ctx, authUserStateKeyPrefix+publicID).Result()
-	if errors.Is(err, redis.Nil) {
-		return CachedUserAuthState{}, false, nil
-	}
+	values, err := s.client.MGet(ctx, authUserStateKeyPrefix+publicID, RevocationKey(publicID)).Result()
 	if err != nil {
-		return CachedUserAuthState{}, false, fmt.Errorf("get user auth state: %w", err)
+		return CachedUserAuthState{}, false, err
+	}
+	raw, ok := values[0].(string)
+	if !ok || values[1] != nil || !strings.Contains(raw, `"email_verified":`) {
+		return CachedUserAuthState{}, false, nil
 	}
 	var state CachedUserAuthState
 	if err := json.Unmarshal([]byte(raw), &state); err != nil {
@@ -146,6 +176,9 @@ func (s *RedisAuthStateStore) GetUserAuthState(ctx context.Context, publicID str
 func (s *RedisAuthStateStore) SetUserAuthState(ctx context.Context, publicID string, state CachedUserAuthState, ttl time.Duration) error {
 	if ttl <= 0 {
 		return nil
+	}
+	if ttl > 5*time.Minute {
+		ttl = 5 * time.Minute
 	}
 	raw, err := json.Marshal(state)
 	if err != nil {

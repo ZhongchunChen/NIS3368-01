@@ -20,6 +20,46 @@ type countingRateLimitStore struct {
 	counts map[string]int
 }
 
+type trafficSample []int
+
+func (s *trafficSample) Record(status int, _ time.Duration) { *s = append(*s, status) }
+
+func routerTestConfig(t *testing.T) config.Config {
+	t.Helper()
+	cfg, err := config.LoadFromEnv(func(key string) (string, bool) {
+		if key == "APP_ENV" {
+			return "test", true
+		}
+		return "", false
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestTrafficExcludesOnlyRegisteredProbes(t *testing.T) {
+	cfg := routerTestConfig(t)
+	var sample trafficSample
+	router := newRouter(cfg, zap.NewNop(), RouterDeps{Traffic: &sample})
+	for _, target := range []string{"/healthz", "/readyz", "/api/v1/health", "/api/v2/health", "/api/unknown"} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, newLocalReq(http.MethodGet, target))
+		if w.Code == http.StatusBadRequest {
+			t.Fatalf("unexpected request rejection at %s: %s", target, w.Body)
+		}
+	}
+	if len(sample) != 1 || sample[0] != 404 {
+		t.Fatalf("unexpected traffic statuses: %v", sample)
+	}
+}
+
+func newLocalReq(method, target string) *http.Request {
+	req := httptest.NewRequest(method, target, nil)
+	req.Host = "127.0.0.1:8080"
+	return req
+}
+
 func (c *countingRateLimitStore) Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, int, time.Duration, error) {
 	c.counts[key]++
 	if c.counts[key] > limit {
@@ -29,23 +69,8 @@ func (c *countingRateLimitStore) Allow(ctx context.Context, key string, limit in
 }
 
 func TestRouter_HealthSecurityAndErrors(t *testing.T) {
-	cfg, err := config.LoadFromEnv(func(key string) (string, bool) {
-		if key == "APP_ENV" {
-			return "test", true
-		}
-		return "", false
-	})
-	if err != nil {
-		t.Fatalf("LoadFromEnv: %v", err)
-	}
-
+	cfg := routerTestConfig(t)
 	r := newRouter(cfg, zap.NewNop(), RouterDeps{})
-
-	newLocalReq := func(method, target string) *http.Request {
-		req := httptest.NewRequest(method, target, nil)
-		req.Host = "127.0.0.1:8080"
-		return req
-	}
 
 	t.Run("GET /healthz returns 200 with X-Request-ID and security headers", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -183,6 +208,69 @@ func TestRouter_SpoofedXForwardedForCannotBypassRateLimit(t *testing.T) {
 		}
 		if i == 2 && rec.Code != http.StatusTooManyRequests {
 			t.Fatalf("request 3 with rotated X-Forwarded-For=%s bypassed rate limit: status=%d, want 429", xff, rec.Code)
+		}
+	}
+}
+
+func TestAccountCompatibilitySharesLimitsAndDoesNotNeedSnapshots(t *testing.T) {
+	t.Setenv("RECAPTCHA_SITE_KEY", "site")
+	t.Setenv("RECAPTCHA_SECRET_KEY", "secret")
+	for _, legacy := range []bool{true, false} {
+		cfg, err := config.LoadFromEnv(func(k string) (string, bool) {
+			switch k {
+			case "APP_ENV":
+				return "test", true
+			case "LEGACY_API_ENABLED":
+				if legacy {
+					return "true", true
+				}
+				return "false", true
+			case "RATE_LIMIT_AUTH_PER_MIN":
+				return "1", true
+			}
+			return "", false
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		router := newRouter(cfg, zap.NewNop(), RouterDeps{AuthHandler: handler.NewAuthHandler(nil, 16384), RateLimiter: &countingRateLimitStore{counts: map[string]int{}}})
+		call := func(method, path string, want int) {
+			t.Helper()
+			req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+			req.Host = "127.0.0.1:8080"
+			req.Header.Set("Origin", "http://127.0.0.1:8080")
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != want || strings.Contains(w.Body.String(), "secret") {
+				t.Fatal(path, w.Code, w.Body.String())
+			}
+		}
+		call("GET", "/api/v2/health", 200)
+		call("GET", "/api/v2/auth/recaptcha", 200)
+		call("POST", "/api/v2/auth/login", 400)
+		if legacy {
+			call("GET", "/api/v1/auth/recaptcha", 200)
+			call("POST", "/api/v1/auth/login", 429)
+
+			req := httptest.NewRequest("GET", "/api/v1/auth/recaptcha", nil)
+			req.Host = "127.0.0.1:8080"
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Header().Get("Deprecation") != "true" || w.Header().Get("Link") != `</api/v2/auth/recaptcha>; rel="successor-version"` {
+				t.Fatalf("expected legacy deprecation and successor headers, got Deprecation=%q Link=%q", w.Header().Get("Deprecation"), w.Header().Get("Link"))
+			}
+
+			reqV2 := httptest.NewRequest("GET", "/api/v2/auth/recaptcha", nil)
+			reqV2.Host = "127.0.0.1:8080"
+			wV2 := httptest.NewRecorder()
+			router.ServeHTTP(wV2, reqV2)
+			if wV2.Header().Get("Deprecation") != "" {
+				t.Fatalf("v2 route must not emit Deprecation header, got %q", wV2.Header().Get("Deprecation"))
+			}
+		} else {
+			call("GET", "/api/v1/auth/recaptcha", 404)
+			call("POST", "/api/v1/auth/login", 404)
 		}
 	}
 }

@@ -13,6 +13,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.config import Settings, load_settings
+from app.logging_utils import configure_service_logger
+from app.routers.retrieval import router as retrieval_router
+from app.routers.release_drafts import router as release_draft_router
 from app.middleware.internal_auth import InternalAuthMiddleware, REQUEST_ID_HEADER
 from app.routers.drafts import router as drafts_router
 from app.routers.match import router as match_router
@@ -22,7 +25,7 @@ from app.services.factory import build_service_bundle
 from app.services.match_pipeline import TwoStageMatchService
 from app.services.sync_service import VectorSyncService
 
-logger = logging.getLogger("jiaoliu.ai")
+logger = configure_service_logger("jiaoliu.ai", service="ai")
 
 
 async def _vector_sync_loop(sync_service: VectorSyncService, interval_seconds: int) -> None:
@@ -41,7 +44,7 @@ async def _vector_sync_loop(sync_service: VectorSyncService, interval_seconds: i
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning("vector sync deferred/failed (will retry in %ds): %s", interval_seconds, exc)
+            logger.warning("vector sync deferred/failed (will retry in %ds): %s", interval_seconds, type(exc).__name__)
         await asyncio.sleep(interval_seconds)
 
 
@@ -95,6 +98,8 @@ def create_app(
 
     app.add_middleware(InternalAuthMiddleware, internal_token=cfg.internal_api_token)
     app.include_router(match_router)
+    app.include_router(retrieval_router)
+    app.include_router(release_draft_router)
     app.include_router(drafts_router)
     app.include_router(sync_router)
 

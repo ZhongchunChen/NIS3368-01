@@ -35,7 +35,8 @@ def main():
             # New copies use the embedded historical seed, so even the first comparison works offline.
             fallback = source / "baseline"
             if (
-                not (parent / TITLE / "覆盖与来源.json").is_file()
+                "data_update/initial-audit.json.gz" in archive.namelist()
+                and not (parent / TITLE / "覆盖与来源.json").is_file()
                 and not (fallback / TITLE / "覆盖与来源.json").is_file()
             ):
                 with tempfile.TemporaryDirectory(prefix=".baseline-stage-", dir=source) as temp:

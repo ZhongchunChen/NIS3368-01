@@ -23,7 +23,8 @@ def build_service_bundle(
     draft_svc = OutreachDraftService(context_loader=FacultyContextLoader(repo), llm_client=llm_client)
     sync_svc = VectorSyncService(
         repo=repo,
-        llm_client=llm_client,
+        settings=cfg,
+        llm_client=OpenAICompatibleLLMClient(cfg, max_retries=0),
         vector_store=vector_store,
         batch_size=cfg.vector_sync_batch_size,
         timezone=cfg.timezone,

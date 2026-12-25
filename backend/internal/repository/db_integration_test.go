@@ -16,7 +16,7 @@ import (
 func TestMySQLIntegration_SchemaAndMockSeed(t *testing.T) {
 	dsn := os.Getenv("TEST_MYSQL_DSN")
 	if dsn == "" {
-		dsn = "jiaoliu:mock-password@tcp(127.0.0.1:3307)/jiaoliu?charset=utf8mb4&parseTime=true&loc=Asia%2FShanghai&time_zone=%27%2B08%3A00%27"
+		t.Skip("set TEST_MYSQL_DSN for an isolated fixture database (database/mock/README.md)")
 	}
 
 	cfg, err := config.LoadFromEnv(func(key string) (string, bool) {

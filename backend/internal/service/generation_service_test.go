@@ -54,7 +54,7 @@ func seedGenerationServices() (*MatchService, *DraftService) {
 			{Faculty: carol, SchoolNameEN: "Massachusetts Institute of Technology"},
 		},
 		hydration: repository.FacultyHydration{
-			EvidenceByFaculty: rStore.evidence,
+			EvidenceByFaculty:   rStore.evidence,
 			AdmissionsByFaculty: map[string][]model.FacultyAdmissionNotice{},
 			PublicationsByFaculty: map[string][]model.Publication{
 				"stanford-alice-chen": {

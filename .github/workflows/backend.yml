@@ -1,0 +1,236 @@
+name: Backend integration
+on:
+  pull_request:
+    branches: [main, dev-backend]
+  push:
+    branches: [main, dev-backend]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Repository hygiene, Compose contracts, subject manifest, doctor and evaluation tests
+        run: |
+          python3 scripts/check_repo_hygiene.py
+          docker compose config -q
+          python3 scripts/check_compose.py
+          python3 -B -m unittest scripts.test_subjects scripts.test_doctor scripts.test_package_release backend.evaluation.test_blind backend.evaluation.test_calibrate
+      - name: Validate public and admin Nginx gateway configurations
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/certs"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj "/CN=ops.localhost" \
+            -keyout "$RUNNER_TEMP/certs/privkey.pem" \
+            -out "$RUNNER_TEMP/certs/fullchain.pem" 2>/dev/null
+          docker build --target public -t jl-ci-public -f nginx/Dockerfile .
+          docker build --target admin -t jl-ci-admin-gateway -f nginx/Dockerfile .
+          docker run --rm --entrypoint sh jl-ci-public -ec '
+            for f in admin.js maintenance.js runtime.js admin.css; do test ! -e "/usr/share/nginx/html/$f"; done'
+          docker run --rm --user nginx --entrypoint sh jl-ci-admin-gateway -ec '
+            cd /usr/share/nginx/html
+            for f in index.html admin.js maintenance.js runtime.js admin.css assets/logo.svg; do test -r "$f" && test -s "$f" || exit 1; done'
+          docker run --rm --add-host backend:127.0.0.1 \
+            -e 'APP_EDGE_HOSTS=localhost 127.0.0.1' -e 'NGINX_ENVSUBST_FILTER=^APP_EDGE_HOSTS$' \
+            -e NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx \
+            -v "$PWD/nginx/nginx.conf:/etc/nginx/templates/nginx.conf.template:ro" \
+            -v "$PWD/frontend/public:/usr/share/nginx/html:ro" \
+            jl-ci-public nginx -t
+          docker run --rm --add-host admin:127.0.0.1 \
+            -e ADMIN_HOST=ops.localhost -e 'NGINX_ENVSUBST_FILTER=^ADMIN_HOST$' \
+            -v "$RUNNER_TEMP/certs:/certs:ro" \
+            jl-ci-admin-gateway nginx -t
+
+  integration:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mailpit:
+        image: axllent/mailpit:v1.35.1
+        ports: ["1025:1025", "8025:8025"]
+      mysql:
+        image: mysql:8.4
+        ports: ["3307:3306"]
+        env:
+          MYSQL_ROOT_PASSWORD: disposable-ci
+          MYSQL_ROOT_HOST: "%"
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      MYSQL_PWD: disposable-ci
+      MYSQL_TEST_COMMAND: '["mysql","--host=127.0.0.1","--port=3307","--user=root","--default-character-set=utf8mb4"]'
+      TEST_MYSQL_DSN: "root:disposable-ci@tcp(127.0.0.1:3307)/jiaoliu"
+      TEST_REDIS_ADDR: "127.0.0.1:16381"
+      TEST_REDIS_PASSWORD: disposable-ci
+      JL_TEST_REDIS_SOCKET: /tmp/jl-test.sock
+      ANONYMIZED_TELEMETRY: "FALSE"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Initialize disposable MySQL schemas, least-privilege roles and Redis instances
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y redis-server mysql-client
+          redis-server --port 0 --unixsocket "$JL_TEST_REDIS_SOCKET" --daemonize yes --save ""
+          redis-server --bind 127.0.0.1 --port 16381 --requirepass "$TEST_REDIS_PASSWORD" --daemonize yes --save "" --maxmemory-policy noeviction
+          mysql -h127.0.0.1 -P3307 -uroot < database/schema.sql
+          mysql -h127.0.0.1 -P3307 -uroot < database/mock/seed.sql
+          mysql -h127.0.0.1 -P3307 -uroot < database/mail_admin.sql
+          mysql -h127.0.0.1 -P3307 -uroot < database/roles.sql
+          for subject in math micro bio; do
+            mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${subject}_schema.sql"
+            mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${subject}_roles.sql"
+            mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${subject}_admin.sql"
+          done
+          for component in rankings_schema rankings_roles governance governance_roles; do
+            mysql -h127.0.0.1 -P3307 -uroot jiaoliu < "database/${component}.sql"
+          done
+          mysql -h127.0.0.1 -P3307 -uroot jiaoliu <<'SQL'
+          CREATE USER 'app_test' IDENTIFIED BY 'disposable-ci',
+                      'ai_test' IDENTIFIED BY 'disposable-ci',
+                      'mail_test' IDENTIFIED BY 'disposable-ci',
+                      'admin_test' IDENTIFIED BY 'disposable-ci';
+          GRANT jl_api TO app_test;
+          GRANT jl_ai TO ai_test;
+          GRANT jl_mail TO mail_test;
+          GRANT jl_admin TO admin_test;
+          SET DEFAULT ROLE ALL TO app_test,ai_test,mail_test,admin_test;
+          INSERT INTO campus_domains VALUES ('campus.test','Test Campus');
+          SQL
+          # Verify restricted jl_ai can read public revision overlay columns but not private actor/reason columns.
+          MYSQL_PWD=disposable-ci mysql -h127.0.0.1 -P3307 -uai_test jiaoliu -e "SELECT appointment_id,field_name,revision,school_key,base_value,manual_value,decision FROM advisor_revisions LIMIT 0;"
+          if MYSQL_PWD=disposable-ci mysql -h127.0.0.1 -P3307 -uai_test jiaoliu -e "SELECT reason FROM advisor_revisions LIMIT 0;" 2>/dev/null; then
+            echo "jl_ai must not read private revision annotations" >&2
+            exit 1
+          fi
+          redis-server --bind 127.0.0.1 --port 16382 --daemonize yes --save "" --maxmemory-policy noeviction --user jl_revoke on '>disposable-ci' '%W~jiaoliu:auth:invalidate:*' +set +ping
+          redis-server --bind 127.0.0.1 --port 16383 --daemonize yes --save "" --maxmemory-policy noeviction
+      - name: Go format, vet, race tests, MySQL integration and multi-binary build
+        working-directory: backend
+        run: |
+          test -z "$(gofmt -l cmd internal pkg)"
+          go mod verify
+          go vet ./...
+          go test -race ./...
+          go test -race -p 1 -count=1 -tags=integration ./cmd/server ./internal/repository -run 'HTTPIntegration|MySQLIntegration'
+          go build ./cmd/server ./cmd/admin ./cmd/mail-worker
+      - name: Account and operations integration with restricted service logins
+        working-directory: backend
+        env:
+          OPS_DISPOSABLE: "1"
+          LOCAL_ONLY: "true"
+          TEST_APP_DSN: "app_test:disposable-ci@tcp(127.0.0.1:3307)/jiaoliu"
+          ADMIN_DSN: "admin_test:disposable-ci@tcp(127.0.0.1:3307)/jiaoliu"
+          MAIL_DSN: "mail_test:disposable-ci@tcp(127.0.0.1:3307)/jiaoliu"
+          ADMIN_REDIS_URL: "redis://127.0.0.1:16383"
+          REVOCATION_REDIS_URL: "redis://jl_revoke:disposable-ci@127.0.0.1:16382"
+          TEST_MAILPIT: "127.0.0.1:1025"
+          TEST_MAILPIT_HTTP: "http://127.0.0.1:8025"
+        run: go test -race -p 1 -count=1 ./internal/mailer ./internal/ops ./internal/service
+      - name: Python AI, Database, Frontend, Admin browser and Data Update suites
+        run: |
+          python -m pip install -r ai/requirements.lock
+          python -m pip check
+          (cd ai && python -m pytest -q tests)
+          python -m unittest database.test_bio database.test_micro database.test_rankings database.test_snapshot_merge database.test_releases backend.evaluation.test_blind backend.evaluation.test_calibrate
+          node frontend/test.cjs
+          node frontend/smoke.cjs
+          npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund playwright-core@1.66.0
+          NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_BIN="$(command -v google-chrome)" node --test frontend/preferences.test.cjs admin/maintenance.test.cjs
+          OPS_DISPOSABLE=1 NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_BIN="$(command -v google-chrome)" python -B -m scripts.smoke_v2
+          python -m unittest discover -s frontend -p 'test_*.py'
+          python -m venv "$RUNNER_TEMP/crawl"
+          "$RUNNER_TEMP/crawl/bin/pip" install -r data_update/requirements.lock
+          "$RUNNER_TEMP/crawl/bin/pip" check
+          PYTHONPATH=data_update "$RUNNER_TEMP/crawl/bin/python" -m unittest discover -s data_update/tests
+          "$RUNNER_TEMP/crawl/bin/python" -m unittest database.test_math_release
+
+  scan:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Scan tracked files and all production service images
+        run: |
+          set -eu
+          scanner=aquasec/trivy:0.65.0
+          mkdir -p "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/source"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
+          docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" "$scanner" image --download-db-only \
+            --db-repository public.ecr.aws/aquasecurity/trivy-db:2 --db-repository ghcr.io/aquasecurity/trivy-db:2
+          docker run --rm --network none -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+            -v "$RUNNER_TEMP/source:/src:ro" "$scanner" fs --skip-db-update --offline-scan \
+            --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 /src
+          build_and_scan() {
+            tag="$1"; file="$2"; ctx="$3"; shift 3
+            docker build -f "$file" -t "$tag" "$@" "$ctx"
+            docker save -o "$RUNNER_TEMP/service.tar" "$tag"
+            docker run --rm --network none -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+              -v "$RUNNER_TEMP/service.tar:/service.tar:ro" "$scanner" image --skip-db-update --offline-scan \
+              --input /service.tar --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
+            rm -f "$RUNNER_TEMP/service.tar"
+          }
+          build_and_scan jl-ci-backend backend/Dockerfile backend
+          build_and_scan jl-ci-admin backend/Dockerfile backend --build-arg COMMAND=admin
+          build_and_scan jl-ci-mail-worker backend/Dockerfile backend --build-arg COMMAND=mail-worker
+          build_and_scan jl-ci-public nginx/Dockerfile . --target public
+          build_and_scan jl-ci-admin-gateway nginx/Dockerfile . --target admin
+          build_and_scan jl-ci-ai ai/Dockerfile ai
+          build_and_scan jl-ci-data-update data_update/Dockerfile .
+
+  package:
+    needs: [integration, scan]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the deployable source archive outside the checkout
+        run: |
+          set -eu
+          python3 -B -m scripts.package_release --output "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          sha256sum -c "jiaoliu-$GITHUB_SHA.tar.gz.sha256"
+          tar -xzf "jiaoliu-$GITHUB_SHA.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/jiaoliu-$GITHUB_SHA"
+          python3 -B scripts/check_compose.py
+          python3 -B scripts/doctor.py --help >/dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jiaoliu-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/release/*.tar.gz
+            ${{ runner.temp }}/release/*.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

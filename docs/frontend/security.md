@@ -18,34 +18,38 @@ flowchart LR
 
 | 需求 | 可验收条件 | 当前状态 |
 |---|---|---|
-| SR-01 最小化申请材料 | 匹配只接收研究方向、摘要。草稿只接收导师 ID、经历、模板编号。附件、联系方式等额外字段不能进入接口。 | 界面能预览将提交的文本，适配器只组装约定字段，服务端拒绝额外字段。用例 S05、I01。 |
-| SR-02 校验数据与响应 | 筛选枚举、文本长度、媒体类型和正文体积在服务端校验。展示导师字段和草稿时按文本转义。 | 已有字段白名单、长度和 16 KiB 上限，前端转义，CSP 约束脚本、样式和嵌入。用例 S04、S06 至 S08、S11、I02。 |
-| SR-03 保护服务可用性 | 超过生成频率阈值返回 429，窗口结束后可继续。错误响应带稳定错误码。 | 已实现 25 次每分钟的本机演示限流，匹配和草稿共享额度。用例 S10。 |
-| SR-04 限制请求来源与公开内容 | 本地服务接受已配置 Host，生成请求来源与前端同源。公开详情只返回约定字段。 | 已实现来源校验和公开字段映射。用例 S01 至 S03、S09、S12。 |
-| SR-05 保护账号与申请档案 | 登录用户只能访问自己负责的申请档案，普通用户和数据管理员使用各自权限。 | 正式后端验收项。联调服务使用临时请求计算，草稿与收藏由浏览器持有。 |
+| SR-01 最小化申请材料 | 匹配只接收研究方向、摘要与结构化偏好。草稿只接收任职 ID、经历、模板编号。附件、联系方式等额外字段不能进入接口。 | 已取消浏览器文件上传；适配器严格按字段白名单组装，Go 与 Pydantic 服务端拒绝未知字段；AI 调用前自动执行 PII 脱敏。用例 S05、I01。 |
+| SR-02 校验数据与响应 | 筛选枚举、文本长度、媒体类型和正文体积在服务端校验。展示导师字段、工单与草稿时按文本转义。 | 已有字段白名单、长度与 16 KiB 上限，主站与管理端全量 HTML 转义，双网关强制 CSP/nosniff/DENY/no-store。用例 S04、S06–S08、S11、I02 及 `admin/maintenance.test.cjs`。 |
+| SR-03 保护服务可用性 | 超过生成/认证频率阈值返回 429，窗口结束后可继续；错误响应带稳定错误码与 `X-Request-ID`。 | 已实现 Redis 滑窗限流、每日 AI 配额及降级退还、AI 并发信号量与分层超时控制。用例 S10 及 Go 并发测试。 |
+| SR-04 限制请求来源与公开内容 | 仅允许配置 Host 与同源写请求；公开详情仅返回白名单字段，隐藏管理审计与原始档案。 | 已实现 Host/Origin 校验、MySQL 最小权限角色（`jl_api`/`jl_ai` 列级授权）与静态资源白名单。用例 S01–S03、S09、S12。 |
+| SR-05 保护账号、治理与审计 | 登录用户只能访问本人资料与反馈；管理操作强制独立 VPN HTTPS 站点、密码 + TOTP 认证、角色 RBAC 与不可变审计。 | 已完成 JWT + Redis `noeviction` 单调吊销、reCAPTCHA v2、30 天换绑冷却、管理站 6 角色 RBAC、只追加 `advisor_revisions` 与 `admin_audit`，通过 `OPS_DISPOSABLE=1` 受限角色集成验收。 |
 
 ## 滥用用例与 STRIDE 威胁
 
 | 威胁 | STRIDE | 场景与对策 | 代码或验收位置 |
 |---|---|---|---|
-| T-01 | S 仿冒 | 非同源页面试图触发生成请求。验证 Host 和 Origin，正式环境另接账号及会话身份。 | [`server.cjs`](../../frontend/server.cjs) 的 `createHandler`。S01 至 S03 已过，账号身份待接入。 |
-| T-02 | T 篡改 | 客户端传入任意排序键，试图控制榜单或导师查询。对参数名和枚举值做白名单，数据库接入后使用参数化查询。 | `paramsFor`、`enumParam`。S08 已过，数据库回归待执行。 |
-| T-03 | T 篡改 | 导师资料或模型输出中的标记被当作页面内容解释。渲染时转义文本，同时用 CSP 限制资源来源。 | [`public/app.js`](../../frontend/public/app.js) 的 `escapeHTML` 和 [`server.cjs`](../../frontend/server.cjs) 的 `securityHeaders`。I02、S11 已过。 |
-| T-04 | R 抵赖 | 导师数据和榜单权重变更后，无法追查版本和操作人。记录数据版本、操作者、时间和变更摘要。 | 正式数据后台验收项。审计日志避免记录简历正文或模型密钥。 |
-| T-05 | I 信息泄露 | 用户简历、联系方式等被多余地提交给后端或未来的模型。先预览，再由客户端按字段组装和服务端复核。 | [`public/api-client.js`](../../frontend/public/api-client.js)、`readRecord`。S05、I01 已过。 |
-| T-06 | I 信息泄露 | 公开接口返回后台字段或服务文件。按白名单序列化导师资料，并对静态资源采用固定路径表。 | `publicAdvisor`、`assets`。S09、S12 已过。 |
-| T-07 | D 拒绝服务 | 反复生成草稿或发送过大请求，占用计算资源和连接。限制正文、请求时间和调用频率。 | `readRecord`、`createHandler`。S07、S10 已过。 |
-| T-08 | E 权限提升 | 普通申请者访问另一人的申请档案，或修改管理员控制的榜单。对用户档案做对象级授权，对后台写操作做角色授权。 | 正式后端验收项。分别设计水平越权与垂直越权回归。 |
-| T-09 | T 篡改 | 简历、论文或外部资料中的文本影响模型的草稿行为。接模型时把资料作为数据输入，限制输出字段，并让用户编辑确认草稿。 | 当前草稿为模板输出。正式模型的提示词注入与输出约束待验证。 |
+| T-01 | S 仿冒 | 非同源页面或伪造代理触发写请求；未验证账号冒充校内身份。强制 Host/Origin、单 IP `TRUSTED_PROXIES`、reCAPTCHA v2、邮箱确认令牌与 `campus_domains` 精确域名匹配。 | `backend/internal/middleware/`、`auth_handler.go`、`router.go`；S01–S03 及 Go 认证集成测试已通过。 |
+| T-02 | T 篡改 | 客户端传入任意排序键或 SQL 注入参数。所有查询参数枚举白名单、GORM 参数化查询，管理端修订执行 `ValidEdit` 与 HTTPS URL 净化。 | `backend/internal/handler/params.go`、`discipline/revisions.go`；S08 与 Go 集成测试已通过。 |
+| T-03 | T 篡改 | 导师资料、反馈内容或模型输出含脚本标签。主站与管理端统一转义，双网关强制 CSP 禁止内联脚本与外域加载。 | `frontend/public/app.js`、`admin/public/admin.js`、`nginx/*.conf`；I02、S11 与 `admin/maintenance.test.cjs` 已通过。 |
+| T-04 | R 抵赖 | 导师修订、榜单发布、封禁或校园域名变更不可追查。所有管理高危写操作强制二次 TOTP 与操作原因，原子写入只追加 `advisor_revisions` 与 `jl_management.admin_audit` 并关联 `X-Request-ID`。 | `backend/internal/ops/`、`database/governance*.sql`；`TestGovernanceRestrictedRoles` 已通过。 |
+| T-05 | I 信息泄露 | 用户敏感信息进入 AI 模型、日志或部署体检输出。AI 侧执行 `pii_redactor`；日志仅记路由模板与脱敏计数；`doctor.py` 与 `calibrate.py` 内置防密钥/PII 泄漏守卫。 | `ai/app/services/pii_redactor.py`、`scripts/doctor.py`、`backend/evaluation/calibrate.py`；对应单测已通过。 |
+| T-06 | I 信息泄露 | 公开接口返回后台管理字段或服务文件。DTO 严格白名单映射、Nginx 静态路径白名单、`jl_api`/`jl_ai` 列级最小权限隔离。 | `model/advisor_dto.go`、`nginx/nginx.conf`、`database/governance_roles.sql`；S09、S12 及 CI `jl_ai` 权限测试已通过。 |
+| T-07 | D 拒绝服务 | 恶意高频匹配/起草或大包耗尽资源。Nginx 边缘限体、Go 16 KiB 严格解码、Redis 滑窗限流、每日配额与 `AI_MAX_IN_FLIGHT` 并发上限。 | `middleware/rate_limit.go`、`service/ai_client.go`、`quota_service.go`；S07、S10 与压测已通过。 |
+| T-08 | E 权限提升 | 普通用户访问他人反馈或管理接口；数据管理员篡改用户状态。对象级 `owner_id` 校验、主站阻断 `/api/v1/admin/`、独立管理站点 6 角色矩阵与 MySQL 分角色授权。 | `handler/account_actions.go`、`internal/ops/auth.go`、`database/*roles.sql`；CI 受限角色集成测试已通过。 |
+| T-09 | T 篡改 | 外部简历、论文或网页文本实施提示词注入。AI 侧执行 `prompt_guard` 隔离数据与指令、限制纯文本输出模式并由用户最终编辑确认。 | `ai/app/services/prompt_guard.py`、`draft_pipeline.py`；AI 62 项 `pytest` 已通过。 |
 
 ## 可用于答辩的证据链
 
-**MU-01 多提交申请者联系方式 → T-05 → SR-01 → S05 与 I01。** 在智能匹配页面点「查看将提交的内容」，确认只有研究方向和摘要。查看 `api-client.js` 中 `match` 的请求组装，再看 `server.cjs` 的 `readRecord` 如何拒绝约定外字段。S05 验证后端返回 400，I01 验证前端适配器组装的请求体中没有简历文件名或额外字段。
+**MU-01 最小化个人资料提交**。在我的收藏填写经历并确认名单。I01 检查 CS 草稿仅提交导师 ID、经历和模板变体。S05 检查本地接口拒绝额外的联系方式字段。
 
-另一路证据可以讲 **MU-02 草稿中的普通字符被解释为页面内容 → T-03 → SR-02 → I02 与 S11**。I02 用带有尖括号和与字符的普通文本生成草稿，确认页面以文本显示。S11 校验 CSP、禁止嵌入以及缓存控制等响应头。
+I02 验证目录请求失败时转义错误文本，并确认重试只调用新版目录。浏览器测试验证含尖括号的经历以文本显示在草稿编辑器中。S11 检查响应头。
 
 ## 当前测试与正式课程验收
 
-已运行 22 个功能检查、12 个安全检查及 2 个界面与适配层联调检查，另通过本机 HTTP 首页和草稿接口冒烟验证。检查见 [`test.cjs`](../../frontend/test.cjs)。其中界面联调为事件与渲染模拟，ZAP 扫描及正式环境的浏览器测试单独记录。
+已运行 22 个功能检查、12 个安全检查及 4 个界面与适配层联调检查，另通过本机 HTTP 首页和草稿接口冒烟验证。检查见 [`test.cjs`](../../frontend/test.cjs)。其中界面联调为事件与渲染模拟，ZAP 扫描及正式环境的浏览器测试单独记录。
 
 课程模板的认证、权限、组织、公告、请假五个模块仍以教师确认的验收口径为准。正式版应补账号及对象级授权测试、入库与榜单修改审计、数据库输入处理和正式部署配置。如果组内使用 Django/Python，按课程模板在最终后端执行 Bandit 和 `check --deploy`。ZAP 在授权的课程测试环境用虚构申请资料走正常页面流程，保留告警、修复与复测证据。
+
+## v2 回归
+
+用隔离的回环网关和三个研究 robotics 的合成导师，关闭外部 AI 后运行 `JL_TEST_URL=http://127.0.0.1:29863 CHROME_BIN=/path/to/chrome node frontend/v2-smoke.cjs`。需可加载 playwright-core。仅向临时环境提交合成经历。验证双入口、排序、免费重排、勾选去重、逐封生成及移动端溢出。身份切换时中止请求、清空草稿和选择。收藏分组按浏览器本地账号区分，共用设备的本机存储不提供加密或访问控制。
