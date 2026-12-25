@@ -27,15 +27,51 @@ class TemporarySourceError(ValueError):
     """An upstream gateway failure, never a permission or policy response."""
 
 
+class CaltechProfileRedirect(ValueError):
+    """A named Caltech department must check its own robots rules before use."""
+
+    def __init__(self, target):
+        super().__init__("Caltech department profile")
+        self.target = target
+
+
+def department_target(url, location):
+    """Only the known campus profile routes may move. Never send a plain HTTP request."""
+    src = urlsplit(url)
+    dest = urlsplit(urljoin(url, location))
+    if not location or dest.query or dest.fragment or src == dest:
+        raise ValueError("unsafe profile redirect")
+    if (src.netloc == "www.bbe.caltech.edu"
+            and re.fullmatch(r"/people/[\w-]+/?", src.path)
+            and dest.netloc in {"www.cce.caltech.edu", "www.gps.caltech.edu", "www.hss.caltech.edu",
+                                "cce.caltech.edu", "eas.caltech.edu"}
+            and (dest.scheme == "https" or (dest.netloc == "www.hss.caltech.edu" and dest.scheme == "http"))
+            and re.fullmatch(r"/(?:people|faculty)/[\w-]+/?", dest.path)):
+        raise CaltechProfileRedirect(dest._replace(scheme="https").geturl())
+    route = r"/biological-sciences/bio/[\w-]+/?"
+    if (src.netloc == "as.vanderbilt.edu" and dest.netloc == src.netloc and dest.scheme == "https"
+            and re.fullmatch(route, src.path) and re.fullmatch(route, dest.path)):
+        return dest.geturl()
+    raise ValueError("unsafe profile redirect")
+
+
 class Reader:
     def __init__(self, origin):
         self.session = requests.Session()
         self.host = urlsplit(origin).netloc
-        self.delay, self.last = 2.0, 0.0
+        self.delay = 10.0 if self.host == "biology.washington.edu" else 2.0
+        self.last = 0.0
         self.rules = RobotFileParser()
-        robots = self.get("https://" + self.host + "/robots.txt", robots=True)
+        try:
+            robots = self.get("https://" + self.host + "/robots.txt", robots=True)
+        except (requests.RequestException, ValueError):
+            self.session.close()
+            raise
         self.rules.parse(robots.decode("utf-8", "replace").splitlines())
         self.delay = max(self.delay, self.rules.crawl_delay(AGENT) or 0)
+        rate = self.rules.request_rate(AGENT)
+        if rate and rate.requests > 0:
+            self.delay = max(self.delay, rate.seconds / rate.requests)
         self.blocked = False
 
     def get(self, url, robots=False, redirects=0):
@@ -63,6 +99,13 @@ class Reader:
                           allow_redirects=False, stream=True) as res:
             if robots and res.status_code in (404, 410):
                 return b""
+            if (not robots and not redirects and res.status_code in (301, 302, 307, 308)
+                    and self.host in ("www.bbe.caltech.edu", "as.vanderbilt.edu")
+                    and re.fullmatch(r"/(?:people|biological-sciences/bio)/[\w-]+/?", parts.path)
+                    and parts.path.rstrip("/") != "/people/faculty"):
+                target = department_target(url, res.headers.get("Location", ""))
+                res.close()
+                return self._read(target, False, redirects + 1)
             if (self.host == "profiles.utsouthwestern.edu" and not robots and redirects < 2
                     and res.status_code in (301, 308)):
                 target = urljoin(url, res.headers.get("Location", ""))
@@ -84,7 +127,10 @@ class Reader:
                 return self._read(target, False, redirects + 1)
             if res.status_code in (403, 429):
                 self.blocked = True
-            if res.status_code in (502, 503, 504) and "Retry-After" not in res.headers:
+            if res.status_code in (502, 503, 504) and "Retry-After" in res.headers:
+                self.blocked = True
+                raise ValueError("upstream requested pause")
+            if res.status_code in (502, 503, 504):
                 raise TemporarySourceError(f"HTTP {res.status_code}")
             if res.status_code != 200:
                 raise ValueError(f"HTTP {res.status_code}")

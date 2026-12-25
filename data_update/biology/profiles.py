@@ -15,8 +15,8 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 from requests import RequestException
 
-from biology import passed
-from biology.__main__ import Reader, output_root, verify
+from biology import passed, ucla
+from biology.__main__ import CaltechProfileRedirect, Reader, output_root, verify
 from biology.directory_index import RULES
 from biology.facets import FACETS, annotate
 from biology.records import classify_role, laboratory, statement, topic
@@ -74,6 +74,16 @@ def fetch(k, rows, folder):
         print("paused", k, flush=True)
         return
     readers = {}
+
+    def read(url):
+        host = urlsplit(url).netloc
+        if host not in readers:
+            readers[host] = None
+            readers[host] = Reader(url)
+        if not readers[host]:
+            raise ValueError("robots unavailable")
+        return readers[host].get(url)
+
     try:
         for r in rows:
             dest = folder / (r["directory_id"] + ".html")
@@ -82,17 +92,16 @@ def fetch(k, rows, folder):
             url = r["official_profile"]
             host = urlsplit(url).netloc
             try:
-                if host not in readers:
-                    readers[host] = None
-                    readers[host] = Reader(url)
-                if not readers[host]:
-                    raise ValueError("robots unavailable")
                 try:
-                    body = readers[host].get(
+                    body = read(
                         url + "/"
                         if k in ("vanderbilt", "rockefeller") and not url.endswith("/")
                         else url
                     )
+                except CaltechProfileRedirect as move:
+                    # Only the original campus link identifies the appointment.
+                    # The destination needs its own robots check and name match.
+                    body = read(move.target)
                 except ValueError as exc:
                     if (
                         str(exc) not in ("HTTP 301", "HTTP 308")
@@ -100,14 +109,14 @@ def fetch(k, rows, folder):
                         or k in ("vanderbilt", "rockefeller")
                     ):
                         raise
-                    body = readers[host].get(url + "/")
+                    body = read(url + "/")
                 tmp = dest.with_suffix(".tmp")
                 tmp.write_bytes(body)
                 tmp.replace(dest)
             except (RequestException, ValueError) as ex:
                 with (folder / "errors.log").open("a", encoding="utf8") as f:
                     print(dest.stem, str(ex)[:160], file=f)
-                if str(ex) in ("HTTP 403", "HTTP 429"):
+                if str(ex) in ("HTTP 403", "HTTP 429", "upstream requested pause"):
                     stop.write_text(str(ex), encoding="utf8")
                     break
                 if readers[host] is None:
@@ -551,7 +560,7 @@ def export(folder, items):
         tmp.replace(folder / (key + ".jsonl"))
 
 
-def evaluate(k, items, cache, dest, names):
+def evaluate(k, items, cache, dest, names, *, online=False):
     rows = []
     papers = []
     issues = []
@@ -569,6 +578,8 @@ def evaluate(k, items, cache, dest, names):
             continue
         rows.append(row)
         papers.extend(ps)
+    if k == "ucla":
+        ucla.supplement(rows, cache, tokens, online=online)
     verify(rows, papers)
     export(dest / k, dict(faculty=rows, publications=papers, issues=issues))
     return counts_for(
@@ -713,7 +724,7 @@ def run():
             data = data[:20]
         if not args.offline:
             fetch(k, data, cache)
-        stat = evaluate(k, data, cache, args.batch / stage, names)
+        stat = evaluate(k, data, cache, args.batch / stage, names, online=not args.offline)
         print(
             stage,
             k,
