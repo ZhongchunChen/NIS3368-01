@@ -39,8 +39,10 @@
       title: "隐私政策",
       sections: [
         ["账户与用量", "交留使用邮箱、昵称和登录记录管理账户。服务使用 IP 地址或账户标识进行限流和配额统计。账户页显示经过掩码处理的网络地址。"],
+        ["验证码和邮件", "使用站内图片验证码时，服务会将验证信息与当前网络地址关联，提交一次或三分钟后失效。申请注册、找回密码或换绑邮箱时，邮件服务商会处理收件地址和确认邮件。请勿转发确认链接。"],
         ["浏览器中的数据", "同一浏览器会话中的本站窗口共享登录状态，在任一窗口退出会同步退出其他窗口。收藏与分组按访客或账户保存在当前浏览器，退出后仍会保留。你可以取消收藏、删除分组，或通过浏览器清除本站数据。"],
         ["匹配与起草", "提交匹配时，服务会接收研究方向、项目摘要和偏好。起草时会提交个人经历输入框中的文字。语义检索、推荐理由和部分草稿可能使用外部模型。系统会尝试遮盖邮箱、电话号码等信息，仍请在提交前移除敏感内容。"],
+        ["模型服务", "使用 AI 搜索时，通义将查询文字转成向量，以便与导师公开研究资料匹配。生成推荐理由和部分草稿时，DeepSeek 会处理相关的输入和导师研究资料。只使用目录筛选时，无需提供个人经历。"],
         ["结果保存", "为支持分页和重排，服务端会将匹配候选、评分特征和推荐理由等缓存最多 15 分钟。个人经历和草稿在前端仅保留于当前页面，刷新、退出或切换账户前请复制需要的内容。"],
       ],
     },
@@ -82,6 +84,20 @@
   function renderInfo(page) {
     return `<article class="info-page">${page.sections.map(([title, text]) =>
       `<section><h2>${title}</h2><p>${text}</p></section>`).join("")}</article>`;
+  }
+
+  // Keep the registration fields intact even when a new tab cannot load.
+  function readAgreement(key) {
+    const page = infoPages[key];
+    const reader = document.createElement("dialog");
+    reader.className = "policy-reader";
+    reader.setAttribute("aria-labelledby", "policy-title");
+    reader.innerHTML = `<header><h2 id="policy-title">${page.title}</h2>
+      <button type="button" class="outline" autofocus>返回表单</button></header>${renderInfo(page)}`;
+    reader.querySelector("button").onclick = () => reader.close();
+    reader.addEventListener("close", () => reader.remove(), {once:true});
+    document.body.append(reader);
+    reader.showModal();
   }
 
   let mailAction;
@@ -471,9 +487,29 @@
 
   let captchaScript;
   async function mountCaptcha(box) {
+    delete box.dataset.token;
+    box.textContent = "正在加载人机验证…";
     try {
-      const { siteKey } = await api.captchaConfig();
+      const { siteKey, provider, id } = await api.captchaConfig();
       if (!box.isConnected) return;
+      if (provider === "image" && /^[a-f0-9]{48}$/.test(id)) {
+        box.innerHTML = `<label class="input-label" for="captcha-digits">图片验证码</label>
+          <div class="captcha-row"><img width="180" height="60" alt="六位数字验证码">
+          <button type="button" class="text-button">换一张</button></div>
+          <input class="field" id="captcha-digits" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+            autocomplete="off" required placeholder="输入图中 6 位数字，3 分钟内有效">`;
+        const image = box.querySelector("img");
+        const input = box.querySelector("input");
+        image.onerror = () => { image.alt = "加载失败，请换一张"; };
+        image.src = "/api/v2/auth/captcha/" + id;
+        box.querySelector("button").onclick = () => void mountCaptcha(box);
+        input.oninput = () => {
+          if (/^[0-9]{6}$/.test(input.value)) box.dataset.token = id + "." + input.value;
+          else delete box.dataset.token;
+        };
+        return;
+      }
+      if (!siteKey) throw Error("人机验证暂未配置。");
       if (!window.grecaptcha?.render) {
         captchaScript ??= new Promise((resolve, reject) => {
           const script = document.createElement("script");
@@ -501,7 +537,14 @@
         "error-callback": () => { delete box.dataset.token; }
       });
     } catch (error) {
+      if (!box.isConnected) return;
       box.textContent = error.message || "无法加载人机验证。";
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "text-button";
+      retry.textContent = "重试";
+      retry.onclick = () => void mountCaptcha(box);
+      box.append(retry);
     }
   }
 
@@ -605,7 +648,7 @@
     if (forgot) void mountCaptcha(form.querySelector("#captcha"));
     form.onsubmit = async event => {
       event.preventDefault();
-      const send = form.querySelector("button"), error = form.querySelector("[role=alert]");
+      const send = form.querySelector(".primary"), error = form.querySelector("[role=alert]");
       if (send.disabled) return;
       send.disabled = true;
       error.textContent = "";
@@ -983,6 +1026,12 @@
   }
 
   document.addEventListener("click", event => {
+    const agreement = event.target.closest(".auth-consent a");
+    if (["#terms", "#privacy"].includes(agreement?.hash) && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      readAgreement(agreement.hash.slice(1));
+      return;
+    }
     const button = event.target.closest("[data-action]");
     if (!button || button.disabled) return;
     const { action, id, value } = button.dataset;
@@ -1077,6 +1126,7 @@
   }, true);
 
   document.addEventListener("keydown", event => {
+    if (document.querySelector("dialog.policy-reader[open]")) return;
     if (event.key === "Escape" && dialog.open && !dialog.matches(":modal")) dialog.close();
     if (event.key !== "Escape" || dialog.open) return;
     if (state.panel) closePanel();

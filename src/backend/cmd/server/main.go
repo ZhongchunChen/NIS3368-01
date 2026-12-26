@@ -122,6 +122,14 @@ func run() error {
 	draftSvc := service.NewDraftService(snapshotSvc, facultyRepo).WithAIClient(aiClient, log)
 	authSvc := service.NewAuthService(userRepo, authStateStore, jwtMgr, cfg.Location, log)
 	quotaSvc := service.NewQuotaService(quotaStore, cfg.Location, cfg.Quota.Tier1Daily, cfg.Quota.Tier2Daily)
+	accounts := handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc)
+	switch os.Getenv("CAPTCHA_PROVIDER") {
+	case "image":
+		accounts.WithImageCaptcha(redisClient)
+	case "", "recaptcha":
+	default:
+		return errors.New("invalid CAPTCHA_PROVIDER")
+	}
 
 	generation := handler.NewGenerationHandler(matchSvc, draftSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc, authSvc, log)
 	generation.Releases = &discipline.Store{DB: db, Enabled: cfg.V2Disciplines, AllowFixtures: cfg.AppEnv == "test"}
@@ -144,7 +152,7 @@ func run() error {
 		PublicationHandler: handler.NewPublicationHandler(publicationSvc),
 		GenerationHandler:  generation,
 		V2:                 &handler.V2{Observe: metrics.record, Registry: registry, Source: generation.Releases, Redis: resultRedis, Generation: generation, AI: retrieval, Production: cfg.AppEnv == "production"},
-		AuthHandler:        handler.NewAuthHandler(authSvc, cfg.Security.MaxJSONBodyBytes).WithQuotaService(quotaSvc),
+		AuthHandler:        accounts,
 	})
 
 	srv := &http.Server{

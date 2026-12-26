@@ -499,13 +499,16 @@ test("登录与注册须主动同意两份协议，阅读协议保留表单，�
     assert.equal(await consent.evaluate(el => el.validity.valueMissing), true);
     assert.equal(registrations, 0);
     for (const [hash, name] of [["terms", "服务条款"], ["privacy", "隐私政策"]]) {
-      const opened = context.waitForEvent("page");
       await page.locator(`.auth-consent a[href="#${hash}"]`).click();
-      const tab = await opened;
-      await tab.getByRole("heading", { level: 1, name }).waitFor();
-      await tab.close();
+      const reader = page.getByRole("dialog", {name});
+      await reader.getByRole("heading", {name, exact:true}).waitFor();
+      assert.ok((await reader.locator(".info-page").innerText()).length > 200);
+      if (hash === "terms") await reader.getByRole("button", {name:"返回表单"}).click();
+      else await page.keyboard.press("Escape");
+      await reader.waitFor({state:"hidden"});
       assert.equal(await consent.isChecked(), false);
       assert.equal(await page.locator("#auth-email").inputValue(), "reader@example.org");
+      assert.equal(await page.locator("#auth-password").inputValue(), "demo-password");
     }
     await consent.check();
     await submit.click();

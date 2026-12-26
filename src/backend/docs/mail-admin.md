@@ -37,7 +37,10 @@ sudo docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql 
 sudo docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' < database/roles.sql
 ```
 
-在主站 `.env` 中填入 [Google reCAPTCHA v2 复选框](https://www.google.com/recaptcha/admin/create) 的 `RECAPTCHA_SITE_KEY` 和 `RECAPTCHA_SECRET_KEY`。本机测试添加域名 `localhost`，使用 http://localhost:8080 访问。浏览器仅在打开账号表单时加载验证码，后端通过 www.recaptcha.net 校验令牌和访问主机名。密钥缺失或验证服务不可达时，注册、登录和找回密码不可用。更改密钥后重新创建 backend 容器。
+注册、登录和找回密码通过 `CAPTCHA_PROVIDER` 选择人机验证方式。更改配置后重新创建 backend 容器。
+
+- `image` 使用站内六位图片验证码。Redis 将验证码与客户端 IP 绑定，三分钟过期，验证时一次性消费。代理需正确传递客户端地址。生成和取图合计每 IP 每分钟限 30 次。
+- 默认的 `recaptcha` 使用 [Google reCAPTCHA v2 复选框](https://www.google.com/recaptcha/admin/create)。填写 `RECAPTCHA_SITE_KEY` 和 `RECAPTCHA_SECRET_KEY`，将主站域名加入白名单。后端通过 www.recaptcha.net 校验令牌和访问主机名。
 
 注册申请写入 `pending_registrations`，仅存 bcrypt 密码哈希、令牌摘要、邮箱、昵称及时间。注册邮件与申请在同一事务入队，使用保留的 user_id 0。30 分钟内确认才在 users 中创建已验证账户，同时删除申请。重新提交申请会替换旧链接，每地址间隔 60 秒，每天最多 5 封。邮件进程清除过期申请。注册申请和确认均不签发 JWT，用户随后自行登录。旧版未验证账户凭正确密码登录时触发原地址验证，确认前不签发新令牌。
 

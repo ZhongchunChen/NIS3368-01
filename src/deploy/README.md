@@ -116,7 +116,7 @@ ACL SETUSER jl_revoke reset on >REVOKE_PASS %W~jiaoliu:auth:invalidate:* +ping +
 ACL GETUSER jl_revoke
 ```
 
-**人机验证**。注册和登录要求 Google reCAPTCHA v2 复选框。在主站环境文件设置 `RECAPTCHA_SITE_KEY` 和 `RECAPTCHA_SECRET_KEY`，将站点主机名加入 Google 控制台，确保后端可访问 www.recaptcha.net。详见[账户部署说明](../backend/docs/mail-admin.md)。
+**人机验证**。在主站环境文件设置 `CAPTCHA_PROVIDER=image` 可使用依赖 Redis 的站内一次性图片验证码。默认的 `recaptcha` 模式需要 `RECAPTCHA_SITE_KEY` 和 `RECAPTCHA_SECRET_KEY`，将站点主机名加入 Google 控制台，确保后端可访问 www.recaptcha.net。详见[账户部署说明](../backend/docs/mail-admin.md)。
 
 **邮件**。样例开启真实投递。先完成发件域验证、SPF、DKIM、DMARC、支持邮箱收件和配额配置。填通知地址、支持地址及隐式 TLS SMTP 凭据，示例使用 465。先用受控收件人验收。没有发信服务时先不启动 Worker，也不要开放注册。生产模式下关闭 MAIL_LIVE 会导致 Worker 退出。收件、退信和投诉需要另外接入可信适配器，按[回执协议](../backend/docs/mail-admin.md#4-生产边界与邮件适配)配置 MAIL_WEBHOOK_SECRET 和内网 POST /receipts。仅配 SMTP 不会自动收取用户回信。需要模拟投递时另用隔离的开发栈和 Mailpit。
 

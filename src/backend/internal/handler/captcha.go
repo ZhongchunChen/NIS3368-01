@@ -24,6 +24,10 @@ func newCaptcha() captchaVerifier {
 }
 
 func (h *AuthHandler) CaptchaConfig(c *gin.Context) {
+	if h.images != nil {
+		h.newImageChallenge(c)
+		return
+	}
 	v := h.captcha
 	if v.site == "" || v.secret == "" {
 		response.ServiceUnavailable(c, "尚未配置人机验证。")
@@ -33,6 +37,9 @@ func (h *AuthHandler) CaptchaConfig(c *gin.Context) {
 }
 
 func (h *AuthHandler) checkCaptcha(c *gin.Context, token string) bool {
+	if h.images != nil {
+		return h.verifyImageChallenge(c, token)
+	}
 	v := h.captcha
 	if v.site == "" || v.secret == "" {
 		response.ServiceUnavailable(c, "尚未配置人机验证。")

@@ -3,6 +3,7 @@ module github.com/ZhongchunChen/NIS3368-01/backend
 go 1.26.0
 
 require (
+	github.com/dchest/captcha v1.1.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-sql-driver/mysql v1.8.1
 	github.com/joho/godotenv v1.5.1

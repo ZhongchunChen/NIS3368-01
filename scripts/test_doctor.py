@@ -121,6 +121,11 @@ class Checks(unittest.TestCase):
                 status = doctor.main(args)
             self.assertNotIn(SENSITIVE, out.getvalue())
             self.assertEqual(status, 0, out.getvalue())
+            app.write_text(app.read_text().replace("CAPTCHA_PROVIDER=recaptcha", "CAPTCHA_PROVIDER=image")
+                           .replace("RECAPTCHA_SITE_KEY=site", "RECAPTCHA_SITE_KEY=")
+                           .replace("RECAPTCHA_SECRET_KEY=" + SENSITIVE, "RECAPTCHA_SECRET_KEY="))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(doctor.main(args), 0, out.getvalue())
             ops.write_text(ops.read_text().replace("?tls=true", "?tls=skip-verify")
                            .replace("v1:" + KEY, "v2:" + KEY).replace("10.8.0.1", "0.0.0.0"))
             app.write_text(app.read_text().replace("V2_DISCIPLINES=cs,math", "V2_DISCIPLINES=unknown")

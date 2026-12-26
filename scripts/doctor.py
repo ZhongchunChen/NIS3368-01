@@ -338,9 +338,12 @@ def check_services(services, production, report):
     report.require(app.get("INTERNAL_API_TOKEN") == ai.get("INTERNAL_API_TOKEN"),
                    "INTERNAL_API_TOKEN differs between backend and AI")
     report.require(app.get("JWT_SECRET") != app.get("INTERNAL_API_TOKEN"), "Use distinct JWT and AI credentials")
-    for name in ("RECAPTCHA_SITE_KEY", "RECAPTCHA_SECRET_KEY"):
-        report.require(secret(app.get(name, "")), f"Set {name} to enable account access")
-    report.require(app.get("RECAPTCHA_SITE_KEY") != app.get("RECAPTCHA_SECRET_KEY"), "Use distinct reCAPTCHA keys")
+    provider = app.get("CAPTCHA_PROVIDER", "recaptcha")
+    report.require(provider in ("recaptcha", "image"), "Invalid CAPTCHA_PROVIDER")
+    if provider == "recaptcha":
+        for name in ("RECAPTCHA_SITE_KEY", "RECAPTCHA_SECRET_KEY"):
+            report.require(secret(app.get(name, "")), f"Set {name} to enable account access")
+        report.require(app.get("RECAPTCHA_SITE_KEY") != app.get("RECAPTCHA_SECRET_KEY"), "Use distinct reCAPTCHA keys")
     report.require(key32(admin.get("ADMIN_KEY", "")) and admin.get("ADMIN_KEY") not in app.get("MAIL_KEYS", ""),
                    "Set a dedicated base64 ADMIN_KEY")
     report.require(admin.get("MAIL_DAILY_LIMIT") == app.get("MAIL_DAILY_LIMIT"), "MAIL_DAILY_LIMIT differs across services")

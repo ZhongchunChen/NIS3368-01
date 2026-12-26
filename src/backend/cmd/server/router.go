@@ -159,7 +159,9 @@ func registerAccounts(api *gin.RouterGroup, cfg config.Config, deps RouterDeps, 
 	if deps.AuthHandler != nil {
 		authRateLimit := middleware.RateLimit(deps.RateLimiter, "auth", cfg.RateLimit.AuthPerMin, time.Minute)
 		authGroup := api.Group("/auth")
-		authGroup.GET("/recaptcha", deps.AuthHandler.CaptchaConfig)
+		captchaLimit := middleware.RateLimit(deps.RateLimiter, "captcha", 30, time.Minute)
+		authGroup.GET("/recaptcha", captchaLimit, deps.AuthHandler.CaptchaConfig)
+		authGroup.GET("/captcha/:id", captchaLimit, deps.AuthHandler.CaptchaImage)
 		authGroup.POST("/register/confirm", sameOrigin, authRateLimit, deps.AuthHandler.ConfirmRegistration)
 		authGroup.POST("/register", sameOrigin, authRateLimit, deps.AuthHandler.Register)
 		authGroup.POST("/password-reset/request", sameOrigin, authRateLimit, deps.AuthHandler.ResetRequest)

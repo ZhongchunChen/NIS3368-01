@@ -85,6 +85,9 @@ h3 { font-size: 1.16rem; }
 }
 .auth-tab.active { color: var(--ink); border-bottom-color: var(--blue); }
 .auth-form { display: grid; gap: 14px; margin-top: 14px; }
+.captcha-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 5px 0; }
+.captcha-row img { max-width: 100%; background: white; border: 1px solid var(--line); border-radius: 5px; }
+#captcha-digits { width: 100%; }
 .auth-consent { display: flex; align-items: flex-start; gap: 8px; font-size: .92rem; cursor: pointer; }
 .auth-consent input { margin: .2em 0 0; accent-color: var(--blue); flex: none; }
 .auth-error:empty { display: none; }
@@ -395,6 +398,8 @@ button.danger { color: #a23225; }
 .info-page section { padding: 18px 0; border-top: 1px solid var(--line); }
 .info-page h2 { font-size: 1.15rem; margin-bottom: 8px; }
 .info-page p { line-height: 1.85; overflow-wrap: anywhere; }
+.policy-reader { width: min(680px, calc(100% - 32px)); max-height: 85dvh; padding-block-start: 0; }
+.policy-reader header { position: sticky; top: 0; padding-block: 16px; margin: 0; background: var(--panel); }
 .site-footer { border-top: 1px solid var(--line); background: var(--panel); font-size: .92rem; color: var(--muted); }
 .footer-inner, .footer-brand, .site-footer nav {
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px;

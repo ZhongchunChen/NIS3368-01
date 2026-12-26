@@ -15,6 +15,7 @@ import (
 // password change, and soft-deletion.
 type AuthHandler struct {
 	captcha          captchaVerifier
+	images           challengeStore
 	auth             *service.AuthService
 	quotas           *service.QuotaService
 	maxJSONBodyBytes int64
