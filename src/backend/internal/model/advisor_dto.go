@@ -61,11 +61,13 @@ var AcademicFieldAliases = map[string][]string{
 
 // AdvisorPaperDTO represents a recent paper entry inside AdvisorDTO.
 type AdvisorPaperDTO struct {
-	Kind   string  `json:"kind,omitempty"`
-	WorkID string  `json:"workId,omitempty"`
-	Title  string  `json:"title"`
-	Year   int     `json:"year"`
-	URL    *string `json:"url"`
+	// CitationOnly marks display text that has no corresponding indexed title.
+	CitationOnly bool    `json:"-"`
+	Kind         string  `json:"kind,omitempty"`
+	WorkID       string  `json:"workId,omitempty"`
+	Title        string  `json:"title"`
+	Year         int     `json:"year"`
+	URL          *string `json:"url"`
 }
 
 // AdvisorAdmissionDTO represents a verified admission notice inside AdvisorDTO.

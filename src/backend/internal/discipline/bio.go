@@ -208,9 +208,11 @@ func (c *Catalog) loadBio(db *gorm.DB) error {
 			continue
 		}
 		title := ""
-		if v.Title != nil && *v.Title != "" {
+		if v.Title != nil {
 			title = model.CleanText(*v.Title, 512)
-		} else {
+		}
+		citationOnly := title == ""
+		if citationOnly {
 			title = model.CleanText(v.Citation, 240)
 		}
 		year := 0
@@ -218,11 +220,12 @@ func (c *Catalog) loadBio(db *gorm.DB) error {
 			year = *v.PublicationYear
 		}
 		e.Advisor.Papers = append(e.Advisor.Papers, model.AdvisorPaperDTO{
-			Kind:   "selection",
-			WorkID: v.WorkID,
-			Title:  title,
-			Year:   year,
-			URL:    model.SanitizeHTTPSURL(v.URL),
+			CitationOnly: citationOnly,
+			Kind:         "selection",
+			WorkID:       v.WorkID,
+			Title:        title,
+			Year:         year,
+			URL:          model.SanitizeHTTPSURL(v.URL),
 		})
 		if e.Advisor.Paper == "" {
 			e.Advisor.Paper = title

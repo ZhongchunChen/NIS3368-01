@@ -96,8 +96,16 @@ func evidence(e *d.Entry) string {
 		return string([]rune(e.Research)[:min(450, len([]rune(e.Research)))])
 	}
 	for _, p := range e.Advisor.Papers {
-		if p.Kind != "other" {
+		if p.Kind != "other" && !p.CitationOnly && strings.TrimSpace(p.Title) != "" {
 			return p.Title
+		}
+	}
+	// Biology vectors also include the public facets, in addition to research and titles.
+	if e.Bio != nil {
+		for _, kind := range d.BioFacetKinds {
+			if values := e.Bio.Facets[kind]; len(values) > 0 {
+				return values[0]
+			}
 		}
 	}
 	return ""

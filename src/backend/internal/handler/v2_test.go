@@ -21,6 +21,7 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/middleware"
 
 	d "github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/model"
 	r "github.com/ZhongchunChen/NIS3368-01/backend/internal/recommendation"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
@@ -295,6 +296,26 @@ func TestMultiDisciplineRanking(t *testing.T) {
 	g.ServeHTTP(w, req)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "archives") || strings.Contains(w.Body.String(), "DBLP") {
 		t.Fatal(w.Body)
+	}
+}
+
+func TestBioEvidenceExcludesUnindexedCitations(t *testing.T) {
+	e := &d.Entry{Discipline: d.Bio, Bio: &d.BioFeatures{}}
+	e.Advisor.Papers = []model.AdvisorPaperDTO{{Kind: "selection", Title: "Smith et al. 2025", CitationOnly: true}}
+	if got := evidence(e); got != "" {
+		t.Fatalf("citation-only record would invalidate vector recall: %q", got)
+	}
+	raw, err := json.Marshal(e.Advisor.Papers[0])
+	if err != nil || !strings.Contains(string(raw), "Smith et al. 2025") || strings.Contains(string(raw), "CitationOnly") {
+		t.Fatalf("unexpected public citation: %s (%v)", raw, err)
+	}
+	e.Bio.Facets = map[string][]string{"subfields": {"生态学"}, "model_organisms": {"小鼠"}}
+	if got := evidence(e); got != "生态学" {
+		t.Fatalf("missing indexed facet: %q", got)
+	}
+	e.Advisor.Papers = append(e.Advisor.Papers, model.AdvisorPaperDTO{Kind: "selection", Title: "Forest ecology"})
+	if got := evidence(e); got != "Forest ecology" {
+		t.Fatalf("expected first real title, got %q", got)
 	}
 }
 
