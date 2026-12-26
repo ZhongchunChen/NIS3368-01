@@ -1,0 +1,85 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+left to right direction
+actor 申请者 as U
+actor 已验证用户 as V
+actor 管理员 as A
+actor 调度与运维 as O
+U <|-- V
+rectangle 交留 {
+ usecase "UC-01 检索任职与详情" as u1
+ usecase "UC-02 排名与证据" as u2
+ usecase "UC-03 注册确认与登录" as u3
+ usecase "UC-04 账号与配额" as u4
+ usecase "UC-05 匹配候选" as u5
+ usecase "UC-06 从收藏起草" as u6
+ usecase "UC-07 管理账号状态" as u7
+ usecase "UC-08 更新快照" as u8
+ usecase "UC-09 本机收藏分组" as u9
+ usecase "UC-10 多学科筛选" as u10
+ usecase "UC-11 调权与重排" as u11
+ usecase "UC-12 发布学科与榜单" as u12
+ usecase "UC-13 提交反馈与查进度" as u13
+ usecase "UC-14 质检、修订与答复" as u14
+ usecase "UC-15 运行监测与审计" as u15
+}
+U --> u1
+U --> u2
+U --> u3
+V --> u4
+U --> u5
+U --> u6
+U --> u9
+u10 ..> u1 : 扩展
+u11 ..> u5 : 扩展
+V --> u13
+u7 <-- A
+u14 <-- A
+u15 <-- A
+u12 <-- A
+u8 <-- O
+u12 <-- O
+@enduml

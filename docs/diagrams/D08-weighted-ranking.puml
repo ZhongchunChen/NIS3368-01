@@ -1,0 +1,66 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+actor 浏览器 as U
+participant 主站API as G
+database Redis as R
+participant 评分引擎 as E
+U -> G : 首次匹配及可选幂等键
+G -> E : 在所选学科内计算候选特征
+G -> R : 按会话归属存储，至多 10 组
+G --> U : matchId 与分项贡献
+U -> G : POST /matches/reorder
+G -> R : 归属前缀 + matchId
+alt 未命中
+ G --> U : 410 重新匹配
+else 发布或召回模式变化
+ G --> U : 409 重新匹配
+else 权重有效
+ G -> E : 复用候选值及原始模式
+ E -> E : 归一化、排序、已知身份去重
+ E --> G : 分数、覆盖率与贡献
+ G --> U : 分页结果，不调用模型
+end
+@enduml

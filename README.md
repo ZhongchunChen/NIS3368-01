@@ -1,6 +1,10 @@
 # 交留（Jiaoliu）· 多学科研究生导师检索、智能匹配、套磁与数据治理平台
 
+> 应用源码与配置位于 [src/](src/)，运维及测试脚本位于 [scripts/](scripts/)。从仓库根目录执行 `cd src` 后，再运行下文的开发、测试和部署命令。
+
 **交留（Jiaoliu）** 是面向计算机科学（CS）、数学（Math）、微电子（Microelectronics / EE）与生物学（Biology）研究生申请者的全栈导师检索与智能匹配平台。系统集成了多学科官方名录与多源论文/引用快照采集、MySQL 8.4 最小权限关系存储、Go/Gin 统一 `/api/v2` 核心业务 API、独立部署的管理与数据治理中心（`admin` + HTTPS `gateway`）、异步加密邮件服务（`mail-worker`）、Redis 7 会话/吊销/配额/限流存储，以及 Python FastAPI + Chroma 内部语义匹配与套磁信微服务。
+
+> [结项材料与答辩演示](docs/结项材料.md)
 
 > 项目完整交付架构、信任边界、学科接入规范与运维验收清单见 [DELIVERY.md](DELIVERY.md)。
 
@@ -39,15 +43,15 @@
 
 | 目录 / 文件 | 职责 | 文档入口 |
 | --- | --- | --- |
-| `frontend/` | 原生 HTML/CSS/JS 主站前端、`/api/v2` 适配层、本地联调服务与契约/浏览器测试 | [docs/frontend/README.md](docs/frontend/README.md) |
-| `admin/` | 独立管理中心前端（运行看板、数据维护五子页、工单与审计）及 Playwright 契约测试 | [backend/docs/mail-admin.md](backend/docs/mail-admin.md) |
-| `backend/` | Go 1.26 三入口服务：`cmd/server`（主站）、`cmd/admin`（管理）、`cmd/mail-worker`（邮件） | [backend/README.md](backend/README.md) |
-| `backend/evaluation/` | 离线盲评、统计显著性、自适应权重标定与准入门禁工具 | [backend/evaluation/README.md](backend/evaluation/README.md) |
-| `ai/` | Python 3.12 / FastAPI 内部 AI 微服务：PII 脱敏、注入防护、Chroma 同步（含修订叠加）、语义召回与套磁信 | [backend/README.md](backend/README.md) |
-| `database/` | MySQL 8.4 四学科 Schema、排名表、邮件/管理表、数据治理表与最小权限角色脚本 | [database/README.md](database/README.md) |
-| `data_update/` | 四学科统一采集、校验、入库、定时调度与多榜单排名更新 Worker | [data_update/README.md](data_update/README.md) |
-| `nginx/` | 主站与管理站 Nginx 网关配置（`S11` 安全头、`S12` 静态白名单、脱敏 JSON 日志） | [nginx/nginx.conf](nginx/nginx.conf) |
-| `deploy/` | 生产独立部署叠加配置、HTTPS 模板、最小权限初始化与上线操作手册 | [deploy/README.md](deploy/README.md) |
+| `src/frontend/` | 原生 HTML/CSS/JS 主站前端、`/api/v2` 适配层、本地联调服务与契约/浏览器测试 | [系统设计说明书](docs/系统设计说明书.md) |
+| `src/admin/` | 独立管理中心前端（运行看板、数据维护五子页、工单与审计）及 Playwright 契约测试 | [backend/docs/mail-admin.md](src/backend/docs/mail-admin.md) |
+| `src/backend/` | Go 1.26 三入口服务：`cmd/server`（主站）、`cmd/admin`（管理）、`cmd/mail-worker`（邮件） | [backend/README.md](src/backend/README.md) |
+| `src/backend/evaluation/` | 离线盲评、统计显著性、自适应权重标定与准入门禁工具 | [backend/evaluation/README.md](src/backend/evaluation/README.md) |
+| `src/ai/` | Python 3.12 / FastAPI 内部 AI 微服务：PII 脱敏、注入防护、Chroma 同步（含修订叠加）、语义召回与套磁信 | [backend/README.md](src/backend/README.md) |
+| `src/database/` | MySQL 8.4 四学科 Schema、排名表、邮件/管理表、数据治理表与最小权限角色脚本 | [database/README.md](src/database/README.md) |
+| `src/data_update/` | 四学科统一采集、校验、入库、定时调度与多榜单排名更新 Worker | [data_update/README.md](src/data_update/README.md) |
+| `src/nginx/` | 主站与管理站 Nginx 网关配置（`S11` 安全头、`S12` 静态白名单、脱敏 JSON 日志） | [nginx/nginx.conf](src/nginx/nginx.conf) |
+| `src/deploy/` | 生产独立部署叠加配置、HTTPS 模板、最小权限初始化与上线操作手册 | [deploy/README.md](src/deploy/README.md) |
 | `scripts/` | 部署前只读体检 `doctor.py`、Compose 边界校验 `check_compose.py`、学科契约与仓储合规检查 | [DELIVERY.md](DELIVERY.md) |
 
 ---
@@ -62,25 +66,25 @@ install -m 600 .env.mail.example .env.mail
 install -m 600 .env.admin.example .env.admin
 ```
 
-按 [backend/docs/mail-admin.md](backend/docs/mail-admin.md) 填写数据库与 Redis 密码、`JWT_SECRET`、`INTERNAL_API_TOKEN`、`MAIL_KEYS`、`ADMIN_KEY`、`RECAPTCHA_SITE_KEY`/`RECAPTCHA_SECRET_KEY`，并在 `certs/admin/` 准备本地 `ops.localhost` 证书。
+按 [backend/docs/mail-admin.md](src/backend/docs/mail-admin.md) 填写数据库与 Redis 密码、`JWT_SECRET`、`INTERNAL_API_TOKEN`、`MAIL_KEYS`、`ADMIN_KEY`、`RECAPTCHA_SITE_KEY`/`RECAPTCHA_SECRET_KEY`，并在 `certs/admin/` 准备本地 `ops.localhost` 证书。
 
 ### 2. 部署前配置体检与启动
 
 ```bash
 # 脱敏只读配置体检（不泄露密钥）
-python3 scripts/doctor.py
+python3 ../scripts/doctor.py
 
 # 启动主站全栈（含 MySQL、Redis、Backend、AI、Nginx、Mail-Worker、Mailpit）
 docker compose --env-file .env --env-file .env.mail \
   -f compose.yaml -f compose.mail.yaml --profile capture up -d --build
 
 # 初始化本地管理数据库账号并启动独立管理站
-python3 scripts/check_admin_db.py --create
+python3 ../scripts/check_admin_db.py --create
 docker compose --env-file .env.admin \
   -f compose.admin.yaml -f compose.admin.local.yaml up -d --build
 
 # 运行实时只读探活与权限核对
-python3 scripts/doctor.py --live
+python3 ../scripts/doctor.py --live
 ```
 
 ### 3. 采集导师数据与按需向量同步
@@ -101,10 +105,10 @@ docker compose exec ai python -m worker.sync_vectors --trigger-api
 
 | 检查项 | 命令 |
 | --- | --- |
-| 仓储合规、Compose 边界、学科契约、Doctor 与评估套件 | `python3 scripts/check_repo_hygiene.py && python3 scripts/check_compose.py && python3 -B -m unittest scripts.test_subjects scripts.test_doctor backend.evaluation.test_blind backend.evaluation.test_calibrate` |
+| 仓储合规、Compose 边界、学科契约、Doctor 与评估套件 | `python3 ../scripts/check_repo_hygiene.py && python3 ../scripts/check_compose.py && PYTHONPATH=.. python3 -B -m unittest scripts.test_subjects scripts.test_doctor backend.evaluation.test_blind backend.evaluation.test_calibrate` |
 | Go 格式化、静态检查、竞态单测与三入口构建 | `cd backend && test -z "$(gofmt -l cmd internal pkg)" && go vet ./... && go test -race ./... && go build ./cmd/server ./cmd/admin ./cmd/mail-worker` |
 | Python AI 离线测试（含修订叠加与结构化日志） | `cd ai && ANONYMIZED_TELEMETRY=FALSE pytest -q tests` |
 | 前端契约、冒烟与管理/主站 Playwright 浏览器测试 | `node frontend/test.cjs && node frontend/smoke.cjs && NODE_PATH=... CHROME_BIN=... node --test frontend/preferences.test.cjs admin/maintenance.test.cjs` |
 | 采集脚本与数据库集成回归测试 | `PYTHONPATH=data_update python3 -B -m unittest discover -s data_update/tests` |
 
-生产环境从空库上线、最小权限初始化、灰度切换与回退操作请严格遵循 [deploy/README.md](deploy/README.md) 与 [backend/docs/verification.md](backend/docs/verification.md)。
+生产环境从空库上线、最小权限初始化、灰度切换与回退操作请严格遵循 [deploy/README.md](src/deploy/README.md) 与 [backend/docs/verification.md](src/backend/docs/verification.md)。

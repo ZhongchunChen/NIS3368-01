@@ -1,0 +1,64 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+[调度与补跑] --> [CS]
+[调度与补跑] --> [数学]
+[调度与补跑] --> [微电子]
+[调度与补跑] --> [生物学]
+[CS] --> [分科校验]
+[数学] --> [分科校验]
+[微电子] --> [分科校验]
+[生物学] --> [分科校验]
+[分科校验] --> [按学科事务入库] : 通过
+[分科校验] --> [保留待复核批次] : 异常
+[按学科事务入库] --> [快照]
+[排名任务] --> [待审核榜单]
+[待审核榜单] --> [已发布排名] : 审核
+[快照] --> [统一目录]
+[已发布排名] --> [统一目录]
+[修订账本] --> [统一目录]
+[快照] --> [按授权同步向量]
+[修订账本] --> [按授权同步向量]
+@enduml

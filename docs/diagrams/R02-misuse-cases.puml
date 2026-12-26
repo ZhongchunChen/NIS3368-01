@@ -1,0 +1,82 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+left to right direction
+actor 非授权方 as X
+rectangle "安全需求" {
+(M-01 冒用会话) as m1 #E0E0E0
+(SR-01/02 身份确认与吊销) as s1
+X --> m1
+m1 ..> s1 : 缓解
+(M-02 跨账号访问) as m2 #E0E0E0
+(SR-03/13 会话及角色隔离) as s2
+X --> m2
+m2 ..> s2 : 缓解
+(M-03 注入不可信内容) as m3 #E0E0E0
+(SR-05/06/07 输入与输出约束) as s3
+X --> m3
+m3 ..> s3 : 缓解
+(M-04 耗尽资源) as m4 #E0E0E0
+(SR-09/15 配额与并发上限) as s4
+X --> m4
+m4 ..> s4 : 缓解
+(M-05 冒充可信来源) as m5 #E0E0E0
+(SR-04/17 同源与头部校验) as s5
+X --> m5
+m5 ..> s5 : 缓解
+(M-06 篡改资料) as m6 #E0E0E0
+(SR-11/14 版本检查与审计) as s6
+X --> m6
+m6 ..> s6 : 缓解
+(M-07 转移内部凭证) as m7 #E0E0E0
+(SR-08/18 内部鉴权与禁跟随) as s7
+X --> m7
+m7 ..> s7 : 缓解
+(M-08 伪造回执) as m8 #E0E0E0
+(SR-19 签名与去重) as s8
+X --> m8
+m8 ..> s8 : 缓解
+}
+@enduml

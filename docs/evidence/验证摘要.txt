@@ -1,0 +1,264 @@
+交留  |  2026-12-25  |  结项版功能与网络防护验证
+仅摘录测试名、状态与汇总。省略请求日志、凭据、路径及临时实例标识。
+
+Go -race
+pass cmd/admin TestProvisionFailure
+pass cmd/admin TestProvisionInvalidPassword
+pass internal/config TestLoadFromEnv_Defaults
+pass internal/config TestLoadFromEnv_ExplicitOverrides
+pass internal/discipline TestStoreLoadMissingTableReturnsErrorWithoutPanic
+pass internal/discipline TestRejectDuplicateAppointments
+pass internal/config TestLoadFromEnv_ValidationErrors
+pass internal/config TestNewLogger
+pass internal/config TestProductionGateway
+pass internal/config TestMatchingSwitch
+pass internal/discipline TestMixedProjection
+pass internal/config TestAILimit
+pass internal/discipline TestAvailableDisciplines
+pass internal/discipline TestRevisionConflictPolicy
+pass internal/discipline TestRevisionFieldSafety
+pass internal/config TestV2DisciplineAllowlist
+pass internal/config TestResultCacheConfig
+pass cmd/server TestRouterAIIntegrationQuotaAndGracefulOutageFallback
+pass cmd/server TestTrafficExcludesOnlyRegisteredProbes
+pass cmd/server TestRouter_HealthSecurityAndErrors
+pass cmd/server TestRouter_SpoofedXForwardedForCannotBypassRateLimit
+pass cmd/server TestAccountCompatibilitySharesLimitsAndDoesNotNeedSnapshots
+pass internal/telemetry TestConcurrentLatencyCounts
+pass pkg/response TestSuccessEnvelopes
+pass pkg/response TestErrorEnvelopes
+pass internal/subjects TestManifestMatchesDisciplineAndRecommendationRegistries
+pass internal/mailer TestRenderActionLayoutAndLinkExtraction
+pass internal/mailer TestRenderNoticeEscapesHTML
+pass internal/model TestIndependentCitationSources
+pass internal/ops TestQualityUsesRawAppointments
+pass internal/mailer TestFormatMIMEMultipartAlternative
+pass internal/ops TestQualityAggregatesAnomaliesAndGovernanceUplift
+pass internal/mailer TestWebhookRejectsForgery
+pass internal/ops TestCampusDomainValidation
+skip internal/ops TestGovernanceRestrictedRoles
+skip internal/mailer TestActionLifecycle
+skip internal/mailer TestResendExpiryAndDeletion
+pass internal/model TestSanitizeHTTPSURL
+skip internal/mailer TestSMTPRefusal
+pass internal/ops TestBoundary
+skip internal/ops TestOperations
+pass internal/model TestClassifyAcademicFields
+pass internal/mailer TestWebhookAmbiguousHeaders
+pass internal/ops TestAdminAmbiguousHeaders
+pass internal/ops TestRankingsPermissionsAndTriggerValidation
+pass internal/private TestMySQLFailure
+pass internal/ops TestLatencyBounds
+skip internal/ops TestMonitorAggregation
+pass internal/ops TestEveryRegisteredSubjectHasOpsQualityAndOverviewQueries
+pass internal/model TestBuildAdvisorDTO_NullSafetyAndWhitelisting
+pass internal/model TestUserJSON_NeverExposesInternalIDOrSecrets
+pass internal/model TestJSONRaw_ScanAndValue
+pass internal/model TestMultiSourceCount
+pass internal/recommendation TestBioFacetPreferencesAndCrossDiscipline
+pass internal/repository TestNormalizeMySQLDSN
+pass internal/recommendation TestScore
+pass internal/repository TestNormalizeMySQLDSN_OverwritesConflictingCharsetAndTimezone
+pass internal/repository TestNormalizeMySQLDSN_InvalidDSN
+pass internal/repository TestPingMySQL_NilDB
+pass internal/recommendation TestPolicies
+pass internal/repository TestPingRedis_NilClient
+pass internal/recommendation TestMathPolicy
+pass internal/handler TestAdvisorHandler_ValidationAndSecurity
+pass internal/repository TestEmailVerificationSurvivesLateCacheFill
+pass internal/recommendation TestKeywordQuery
+pass internal/recommendation TestMicroPolicy
+pass internal/middleware TestAuthAndRBACMiddleware
+pass internal/recommendation TestAdapterContract
+pass internal/middleware TestUnverifiedSessionUsesGuestPermissions
+pass internal/middleware TestRequestID_GeneratesAndPropagates
+pass internal/repository TestResultCacheIsolation
+pass internal/middleware TestRequestID_PreservesValidAndSanitizesInvalid
+pass internal/middleware TestLoggerAndRecovery
+pass internal/middleware TestSecurityMiddleware_HostOriginAndHeaders
+pass internal/middleware TestDecodeStrictJSON
+pass internal/middleware TestRejectAmbiguousHeaders
+pass internal/middleware TestRequestLogPrivacy
+pass internal/middleware TestDuplicateNestedInput
+pass internal/middleware TestRateLimit_S10LimitAndWindowRecovery
+pass internal/service TestHTTPAIClient
+pass internal/service TestMatchAndDraftServicesWithAIAndFallback
+pass internal/service TestReleasedDraftNeedsNoLiveRows
+pass internal/service TestV2BudgetAndSaturation
+pass internal/service TestAIRejectsRedirects
+pass internal/service TestJWTManager_SignVerifyAndAttacks
+pass internal/service TestAuthService_LifecycleRevocationAndAuditLogs
+pass internal/service TestAuthService_StaleCacheFillCannotOverwriteRevocation
+pass internal/service TestToUserProfileDTOEmailChangeCooldown
+pass internal/service TestFacultyService_ListAndValidation
+pass internal/service TestMatchService
+pass internal/service TestDraftService
+pass internal/service TestPasswordPolicy
+skip internal/service TestProfileChanges
+pass internal/service TestQuotaService_DailyLimitRefundAndShanghaiRollover
+pass internal/service TestSnapshotAwareQueryCache_InvalidatesAutomaticallyOnNewSnapshot
+pass internal/service TestRankingService_PeriodNullRankAndFieldFilter
+pass internal/service TestPublicationService_ListAndVenueStats
+pass internal/service TestSnapshotService_ResolveSnapshot
+pass internal/service TestSchoolService_GetFilters
+pass internal/service TestSchoolService_ListAndDetail
+pass internal/repository TestSlidingWindow
+pass internal/handler TestAuthHandler_RegisterLoginLogoutAndRBAC
+pass internal/handler TestCaptchaEnforcement
+pass internal/handler TestReleaseDraftUsesValidatedCSAppointment
+pass internal/handler TestGenerationHandler_SecurityContract
+pass internal/handler TestHealthz
+pass internal/handler TestAPIHealth
+pass internal/handler TestReadyz_AllHealthy
+pass internal/handler TestReadyz_DependencyUnavailable
+skip internal/handler TestCatalogLoad
+pass internal/handler TestValidateAllowedParams_MalformedQueryStrings
+quality_test.go:94: balanced recall@10 against full scoring: k50=0.831 k100=0.959 k200=1.000 mixed100=1.000
+quality_test.go:94: research recall@10 against full scoring: k50=0.994 k100=1.000 k200=1.000 mixed100=1.000
+quality_test.go:94: activity recall@10 against full scoring: k50=0.791 k100=0.981 k200=1.000 mixed100=0.997
+quality_test.go:94: school recall@10 against full scoring: k50=0.272 k100=0.553 k200=0.922 mixed100=1.000
+pass internal/handler TestRecallSensitivity
+pass internal/handler TestRankingAndPublicationHandlers_Validation
+pass internal/handler TestV2MultiProviderRankingsAndUserSelection
+pass internal/handler TestFilterHandler
+pass internal/handler TestSchoolHandler_ValidationAndResponses
+pass internal/handler TestCatalogUnavailable
+pass internal/handler TestV2Catalog
+pass internal/handler TestV2PartialCatalog
+pass internal/handler TestPrivateReorder
+pass internal/handler TestMultiDisciplineRanking
+pass internal/handler TestDirectoryIndexIntersection
+pass internal/handler TestStructuredEvaluationCounts
+pass internal/handler TestExplanationBudget
+pass internal/handler TestReorderRejectsDisabledDiscipline
+pass internal/handler TestResultStoreFailureDoesNotStartAI
+pass internal/handler TestMathMatchAndReorder
+pass internal/handler TestMicroCatalogAndMatch
+pass internal/handler TestBioCatalogAndMatch
+
+Go -race -tags=integration
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/GET_/api/v1/health_resolves_latest_snapshotDate_from_MySQL
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/GET_/api/v1/filters_matches_mock_seed_contract
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/GET_/api/v1/filters_rejects_unknown_query_parameter
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/GET_/api/v1/schools_supports_rank/name_sort,_Chinese_query,_and_LIKE_escaping
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/GET_/api/v1/schools/:school_key_returns_detail_and_404
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/GET_/api/v1/advisors_supports_sorting_with_NULLs_last,_NLP_search,_repeatable_id,_and_backend_filters
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/GET_/api/v1/advisors/:id_returns_whitelisted_DTO_with_papers_and_admissions,_or_404
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/GET_/api/v1/rankings_supports_period,_field_filter,_rankScore=null,_and_NULL-last_sorting
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/GET_/api/v1/publications_and_/api/v1/stats/venues_deduplicate_co-authored_conf/icml/Shared2026
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/POST_/api/v1/matches_and_/api/v1/drafts_satisfy_F19-F22_and_S02-S07_against_mock_MySQL
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/registration_requires_same_origin,_captcha_and_single-use_email_confirmation
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools/Redis_monotonic_revocation,_RBAC,_transactional_soft-delete,_quota,_and_rate_limit
+pass cmd/server TestHTTPIntegration_SnapshotsFiltersAndSchools
+pass internal/repository TestMySQLIntegration_SchemaAndMockSeed
+
+loadlog
+load_test.go:70: cold pair 48.514665ms
+load_test.go:101: browse n=103166 p95=3.128271ms
+load_test.go:101: keyword n=25812 p95=101.663756ms
+--- PASS: TestCatalogLoad (30.20s)
+
+ai2
+65 passed in 2.67s
+
+front
+ok 1 - F01 前端首页引用适配层
+ok 2 - F02 样式文件可读取
+ok 3 - F03 头像资源可读取
+ok 4 - F04 健康检查
+ok 5 - F05 学院筛选字典
+ok 6 - F06 专业筛选字典
+ok 7 - F07 默认导师列表
+ok 8 - F08 搜索姓名
+ok 9 - F09 空搜索结果
+ok 10 - F10 按院校筛选
+ok 11 - F11 按学院筛选
+ok 12 - F12 组合学院与专业
+ok 13 - F13 按姓名排序
+ok 14 - F14 详情保留论文信息
+ok 15 - F15 未知导师返回 404
+ok 16 - F16 榜单按研究领域筛选
+ok 17 - F17 榜单按地区筛选
+ok 18 - F18 切换统计年份
+ok 19 - F19 匹配返回候选及论文依据
+ok 20 - F20 单个方向返回重合较少
+ok 21 - F21 低匹配可独立生成草稿
+ok 22 - F22 两种草稿模板可切换
+ok 23 - S01 校验 Host
+ok 24 - S02 生成拒绝其他来源
+ok 25 - S03 匹配拒绝缺失来源
+ok 26 - S04 拒绝未约定的媒体类型
+ok 27 - S05 拒绝多余的联系方式字段
+ok 28 - S06 拒绝过长研究方向
+ok 29 - S07 对流式请求执行体积上限
+ok 30 - S08 校验排序参数白名单
+ok 31 - S09 公开接口仅暴露公开字段
+ok 32 - S10 限流返回 429 并在窗口后恢复
+ok 33 - S11 固定响应标头与缓存策略
+ok 34 - S12 静态路径仅允许公开资源
+ok 35 - I01 前端通过学科目录读取任职并使用 CS 草稿接口
+ok 36 - I02 学科目录失败时隐藏原始报错，重试成功后只显示双导航
+ok 37 - I03 适配器支持注册、登录、携带 Bearer 令牌、配额头与登出清理
+ok 38 - I04 账号弹窗支持登录、配额展示、HTML 转义与登出
+ok 39 - I05 用户设置可切换多榜单排名来源或关闭排名显示
+ok 40 - I06 品牌 SVG Logo、页脚 GitHub 图标、换绑冷却禁用态与 mail-action 返回按钮
+ok 41 - 浏览器未知路径显示 404 页面，API 保留 JSON
+ok 42 - API rollout probes once and never replays a failed write
+# pass 42
+# fail 0
+
+browser
+ok 1 - data role can review quality scores, drill down anomalies, resolve tickets, and manage campus domains
+ok 2 - operations role sees ranking and campus maintenance without raw advisor governance
+ok 3 - 偏好只在可用范围生效，重排失败保留原匹配
+ok 4 - 离线演示与本地联调共用双导航，套磁信只能从收藏起草
+ok 5 - 空目录可重试，重试后按旧链接打开收藏且不请求旧页面接口
+ok 6 - 多选收藏、分组管理和取消收藏互相独立
+ok 7 - 账户信息页显示登录资料、用量与本机统计，退出后不再展示个人数据
+ok 8 - 页脚信息页独立打开，标题和正文与三个业务页面对齐
+ok 9 - 登录与注册须主动同意两份协议，阅读协议保留表单，统计区间采用学科年份
+ok 10 - 导师长列表保留侧栏位置，按学科限制筛选项，院校排名和主页跟随导师
+ok 11 - 小屏账户编辑、反馈页和未知地址
+ok 12 - 同源窗口共享会话，旧请求不能清除新登录，排名和退出按钮齐平
+ok 13 - 账户独立于导师目录，迟到的 503 不覆盖资料或阻止退出
+# pass 13
+# fail 0
+
+smoke
+Loopback HTTP smoke check passed.
+
+v2log
+v2 browser smoke passed
+Microelectronics browse, scoring, reorder, favorite and draft passed
+
+gateway
+seen=127.0.0.1|127.0.0.1|https||||||end
+Strict-Transport-Security: max-age=86400
+Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=()
+Cross-Origin-Resource-Policy: same-origin
+Cross-Origin-Opener-Policy: same-origin-allow-popups
+public gateway passed
+seen=127.0.0.1|127.0.0.1|https||||||end
+Strict-Transport-Security: max-age=86400
+Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=()
+Cross-Origin-Resource-Policy: same-origin
+Cross-Origin-Opener-Policy: same-origin-allow-popups
+admin gateway passed
+
+crawl2
+Ran 196 tests in 1.612s
+OK
+
+checks
+Ran 27 tests in 0.583s
+OK
+
+补测 · 独立临时 MySQL、Redis、回环 SMTP 捕获器、仅读取最近一封的本地 HTTP 夹具
+pass internal/mailer TestActionLifecycle
+pass internal/mailer TestResendExpiryAndDeletion
+pass internal/mailer TestSMTPRefusal
+pass internal/ops TestGovernanceRestrictedRoles
+pass internal/ops TestOperations
+pass internal/ops TestMonitorAggregation
+pass internal/service TestProfileChanges
+pass cmd/server TestAccountAdminBrowser

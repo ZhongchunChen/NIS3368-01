@@ -1,0 +1,131 @@
+交留　2026-12-26　开发快照与隔离环境补测
+验证对象为交留结项版。省略原始记录、请求标识、凭据及连接参数。
+
+一　TestRecallSensitivity　固定种子，每组 32 × 500，参照全量前十
+quality_test.go:94: balanced recall@10 against full scoring: k50=0.831 k100=0.959 k200=1.000 mixed100=1.000
+quality_test.go:94: research recall@10 against full scoring: k50=0.994 k100=1.000 k200=1.000 mixed100=1.000
+quality_test.go:94: activity recall@10 against full scoring: k50=0.791 k100=0.981 k200=1.000 mixed100=0.997
+quality_test.go:94: school recall@10 against full scoring: k50=0.272 k100=0.553 k200=0.922 mixed100=1.000
+--- PASS: TestRecallSensitivity (0.19s)
+
+二　TestTopicPilot　开发库 2026-12-25 的计算机方向标签
+v1 方向前 100。v2 方向前 80 加最多 20 个首选院校候选，余位按方向补足。
+每行分子为各算法前十与全部命中记录重排后前十的交集大小。
+recall_pilot_test.go:116: q01 研究优先 eligible=291 v1=10/10 v2=10/10
+recall_pilot_test.go:116: q02 研究优先 eligible=321 v1=10/10 v2=10/10
+recall_pilot_test.go:116: q03 研究优先 eligible=251 v1=10/10 v2=10/10
+recall_pilot_test.go:116: q04 研究优先 eligible=128 v1=10/10 v2=10/10
+recall_pilot_test.go:116: q05 均衡 eligible=328 v1=8/10 v2=10/10
+recall_pilot_test.go:116: q06 均衡 eligible=253 v1=8/10 v2=10/10
+recall_pilot_test.go:116: q07 均衡 eligible=163 v1=10/10 v2=10/10
+recall_pilot_test.go:116: q08 均衡 eligible=332 v1=4/10 v2=10/10
+recall_pilot_test.go:116: q09 院校优先 eligible=249 v1=10/10 v2=10/10
+recall_pilot_test.go:116: q10 院校优先 eligible=321 v1=7/10 v2=10/10
+recall_pilot_test.go:116: q11 院校优先 eligible=354 v1=10/10 v2=10/10
+recall_pilot_test.go:116: q12 院校优先 eligible=360 v1=10/10 v2=10/10
+--- PASS: TestTopicPilot (0.03s)
+source fingerprint 8d0ce53782d118aa473e0462fea95d25ef4f7e53d48bfbe80b8a905575145dc8
+目录候选 966。两轮表单各 133 行。生成两次，冻结 JSON 逐字节一致。
+浏览器测试覆盖 390 和 1366 像素宽度，检查未评完禁止导出、保存、重载、导出、回读。
+未收人工评分。无人工 κ、NDCG、解释忠实度或推荐质量提升结论。
+
+三　bash scripts/check_gateway.sh --limits　临时 Nginx、回显服务、隔离回环 TLS
+same IP: 64 x 200, next 429; other IP 200; after release 200
+public gateway passed
+same IP: 32 x 200, next 429; other IP 200; after release 200
+admin gateway passed
+首次调试保留了客户端套接字，释放后立刻复测仍返回 429。关闭客户端并等候 100 ms 后，两轮均通过。
+该检查验证释放后可再次请求，不测精确的限流恢复时延。
+
+四　bash scripts/check_recovery.sh --mail
+临时 MySQL 8.4、Redis 7 与回环 SMTP 捕获器。两库一致性备份。角色由仓库 SQL 复建。
+verified_ms 包含新实例启动、备份导入、表校验、恢复点标记检查、角色复建与读权限抽查。
+backup_bytes=77966
+tables=58 checksums matched; before marker present, later marker absent
+jl_api: allowed and denied reads verified
+jl_ai: allowed and denied reads verified
+jl_mail: allowed and denied reads verified
+jl_admin: allowed and denied reads verified
+jl_import: allowed and denied reads verified
+jl_math_import: allowed and denied reads verified
+jl_micro_import: allowed and denied reads verified
+jl_bio_import: allowed and denied reads verified
+jl_ranking_import: allowed and denied reads verified
+startup_ms=7233 import_ms=1556 verified_ms=9873
+Redis ACL, noeviction and AOF marker passed; restart_read_ms=447
+ok  	github.com/ZhongchunChen/NIS3368-01/backend/cmd/server	11.323s
+ok  	github.com/ZhongchunChen/NIS3368-01/backend/internal/repository	1.021s
+--- PASS: TestActionLifecycle (0.12s)
+--- PASS: TestResendExpiryAndDeletion (0.05s)
+--- PASS: TestSMTPRefusal (0.03s)
+ok  	github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer	1.211s
+--- PASS: TestGovernanceRestrictedRoles (0.06s)
+--- PASS: TestOperations (9.25s)
+--- PASS: TestMonitorAggregation (0.02s)
+ok  	github.com/ZhongchunChen/NIS3368-01/backend/internal/ops	10.343s
+--- PASS: TestProfileChanges (0.28s)
+ok  	github.com/ZhongchunChen/NIS3368-01/backend/internal/service	1.300s
+在另一轮相同样例的恢复演练中，启动至角色校验耗时 15.161 秒。
+两次观测不能作为生产恢复承诺。Redis 测试为正常重启后读回，非故障切换。
+邮件未外发。真实收件和回执需要独立验收。
+
+五　TestCatalogLoad　Go 1.27.4，30 万条合成任职，50 个并发工作协程
+5 分钟，宿主机默认 Go 并行度，独立 Redis Unix 套接字。
+load_test.go:70: cold pair 43.940917ms
+load_test.go:107: minute=1 browse n=212988 p95=2.992634ms
+load_test.go:107: minute=1 keyword n=53267 p95=99.516843ms
+load_test.go:107: minute=2 browse n=216663 p95=2.768774ms
+load_test.go:107: minute=2 keyword n=54169 p95=97.699315ms
+load_test.go:107: minute=3 browse n=206659 p95=3.008909ms
+load_test.go:107: minute=3 keyword n=51661 p95=103.39227ms
+load_test.go:107: minute=4 browse n=207004 p95=3.084195ms
+load_test.go:107: minute=4 keyword n=51754 p95=103.082573ms
+load_test.go:107: minute=5 browse n=210713 p95=2.93003ms
+load_test.go:107: minute=5 keyword n=52678 p95=100.965382ms
+load_test.go:116: browse n=1054027 p95=2.954721ms
+load_test.go:116: keyword n=263529 p95=100.759415ms
+--- PASS: TestCatalogLoad (300.35s)
+
+15 分钟，GOMAXPROCS=2，GIN_MODE=release，独立无外网容器，Redis 7 Unix 套接字。
+首次 15 分钟任务收到终止信号，已排除该次全部数据。以下为重新完整执行的结果。
+load_test.go:70: cold pair 48.223112ms
+load_test.go:107: minute=1 browse n=68996 p95=475.866µs
+load_test.go:107: minute=1 keyword n=17274 p95=231.013683ms
+load_test.go:107: minute=2 browse n=68980 p95=476.476µs
+load_test.go:107: minute=2 keyword n=17245 p95=233.306545ms
+load_test.go:107: minute=3 browse n=69424 p95=471.907µs
+load_test.go:107: minute=3 keyword n=17356 p95=230.49348ms
+load_test.go:107: minute=4 browse n=69332 p95=473.936µs
+load_test.go:107: minute=4 keyword n=17333 p95=230.7734ms
+load_test.go:107: minute=5 browse n=70196 p95=466.297µs
+load_test.go:107: minute=5 keyword n=17549 p95=227.404439ms
+load_test.go:107: minute=6 browse n=70464 p95=466.003µs
+load_test.go:107: minute=6 keyword n=17616 p95=226.897157ms
+load_test.go:107: minute=7 browse n=70518 p95=465.989µs
+load_test.go:107: minute=7 keyword n=17629 p95=225.596071ms
+load_test.go:107: minute=8 browse n=70651 p95=465.962µs
+load_test.go:107: minute=8 keyword n=17662 p95=223.235043ms
+load_test.go:107: minute=9 browse n=70935 p95=465.088µs
+load_test.go:107: minute=9 keyword n=17734 p95=225.663377ms
+load_test.go:107: minute=10 browse n=70960 p95=464.183µs
+load_test.go:107: minute=10 keyword n=17741 p95=223.696422ms
+load_test.go:107: minute=11 browse n=70676 p95=466.837µs
+load_test.go:107: minute=11 keyword n=17669 p95=223.536719ms
+load_test.go:107: minute=12 browse n=70706 p95=467.911µs
+load_test.go:107: minute=12 keyword n=17676 p95=224.736043ms
+load_test.go:107: minute=13 browse n=71122 p95=466.543µs
+load_test.go:107: minute=13 keyword n=17781 p95=221.711576ms
+load_test.go:107: minute=14 browse n=71184 p95=465.39µs
+load_test.go:107: minute=14 keyword n=17796 p95=221.572392ms
+load_test.go:107: minute=15 browse n=71248 p95=464.112µs
+load_test.go:107: minute=15 keyword n=17811 p95=221.303324ms
+load_test.go:116: browse n=1055392 p95=468.029µs
+load_test.go:116: keyword n=263872 p95=225.938763ms
+--- PASS: TestCatalogLoad (900.31s)
+PASS
+
+六　其他复验
+Go handler、recommendation 两包通过竞态测试。go vet ./internal/handler 通过。
+仓库卫生、Compose 契约通过。学科、预检、打包与推荐评估共 28 项 Python 测试通过。
+既有开发栈只读检查发现网关 /healthz 和后端 /api/v2/health 为 404，采集目录无法写入。
+隔离测试独立运行，未改变现有容器、线上权重或网关上限。

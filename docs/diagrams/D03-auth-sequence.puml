@@ -1,0 +1,68 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+actor 申请者 as U
+participant 主站API as G
+database MySQL as D
+participant 邮件任务 as W
+database Redis as R
+U -> G : 注册及人机验证
+G -> D : 待确认记录与加密发件箱
+W -> D : 领取通知任务
+W --> U : 经邮件服务发送确认链接
+U -> G : 提交确认令牌
+G -> D : 消费有效令牌，确认注册
+U -> G : 登录及人机验证
+G -> D : 核对账号状态及密码哈希
+G --> U : 签发限时 JWT
+U -> G : 携令牌查询本人反馈
+G -> R : 检查吊销与账号版本
+alt 身份有效且邮箱已验证
+ G -> D : 按用户归属读取
+ G --> U : 本人可见内容
+else 会话失效
+ G --> U : 401
+end
+@enduml

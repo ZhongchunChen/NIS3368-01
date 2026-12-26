@@ -1,0 +1,65 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+left to right direction
+[主站前端] --> [主站网关]
+[主站网关] --> [Go 业务 API] : /api/v2
+[管理前端] --> [管理网关]
+[管理网关] --> [Go 管理 API] : /ops/v1
+database MySQL as D
+database 应用Redis as R
+[Go 业务 API] --> R : 会话与结果
+[Go 业务 API] --> D : jl_api
+[Go 业务 API] --> [FastAPI] : 内部令牌
+[FastAPI] --> D : jl_ai
+[FastAPI] --> [Chroma]
+[FastAPI] --> [嵌入与对话服务]
+[Go 管理 API] --> D : jl_admin
+[Go 管理 API] --> [管理会话 Redis]
+[Go 管理 API] ..> R : 仅吊销
+[采集与排名任务] --> D : 导入角色
+[邮件 Worker] --> D : jl_mail
+[邮件 Worker] --> [投递服务]
+@enduml

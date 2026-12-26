@@ -1,0 +1,76 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+actor 主站 as U
+participant Go as G
+database Redis as R
+participant FastAPI as A
+participant 模型 as M
+U -> G : POST /api/v2/matches
+G -> G : 版本、参数、硬筛选
+G -> R : 结果存储检查及 AI 预扣
+alt 额度耗尽
+ G --> U : 429
+else 允许尝试语义召回
+ G -> A : 内部令牌、文本及候选范围
+ A -> A : 令牌、预算、脱敏
+ A -> M : 生成查询向量
+ A -> A : 按授权索引召回
+ A --> G : 候选与相似度，或失败
+ alt 语义召回有效
+  G -> G : 核对 ID、分值及证据
+  opt 预算允许
+   G -> A : 请求证据说明
+  end
+ else 上游异常或 3xx
+  G -> G : 本地关键词回退
+ end
+ G -> R : 保存会话，期限 900 秒
+ opt 未完成有效语义结果
+  G -> R : 尝试退还已预扣额度
+ end
+ G --> U : 返回结果，存储故障返回 503
+end
+@enduml

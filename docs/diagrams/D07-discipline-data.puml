@@ -1,0 +1,86 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+hide empty members
+class "学科清单" as S
+class "学科快照" as V {
+ 日期或快照 ID
+ 统计时间窗
+}
+class "任职记录" as E {
+ appointmentId
+ schoolKey
+ personId 可选
+}
+class "导师修订" as R {
+ appointment_id
+ field_name
+ revision
+ base_value
+ manual_value
+ decision
+}
+class "排名版本" as K {
+ provider
+ discipline_id
+ edition_year
+ status
+}
+class "在线目录" as C {
+ releaseId
+}
+class "勘误工单" as T
+S "1" -- "*" V
+V "1" -- "*" E
+E "1" .. "*" R : 按字段叠加
+T ..> R : 关联依据
+V --> C
+R --> C
+K --> C
+note bottom of C
+跨表读取视图
+不合并跨科自然人
+end note
+@enduml

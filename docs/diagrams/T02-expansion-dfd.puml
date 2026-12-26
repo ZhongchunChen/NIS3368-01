@@ -1,0 +1,74 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+actor "E4 VPN 管理员" as U
+cloud "E5 公开来源" as S
+cloud "E6 邮件服务及回执适配器" as X
+rectangle "TB4 管理网络" {
+ rectangle "P4 管理网关" as N
+ rectangle "P5 管理 API" as G
+ database "DS4 管理会话" as V
+}
+rectangle "TB2 后台任务" {
+ rectangle "P6 采集与排名" as C
+ rectangle "P7 邮件任务" as M
+ database "DS5 采集卷" as F
+}
+rectangle "TB3 私网存储" {
+ database "DS1 MySQL" as D
+ database "DS2 应用 Redis" as R
+}
+U --> N : F12 HTTPS
+N --> G : F13 会话与写请求
+G --> V : F14 会话
+G --> R : F15 受限吊销
+G --> D : F16 修订与审计
+S --> C : F17 来源
+C --> F : F18 校验批次
+C --> D : F19 快照与排名
+M --> D : F20 发件箱与回执
+M --> X : F21 投递
+X ..> M : F22 可选签名回执
+@enduml

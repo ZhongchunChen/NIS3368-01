@@ -1,0 +1,73 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+start
+:核验任职，在本机收藏并选择导师;
+:填写经历，提交任职 ID、发布版本与模板;
+if (版本和任职有效？) then (否)
+ :版本变化返回 409，未知任职返回 404;
+ stop
+endif
+if (显式请求 AI？) then (是)
+ if (计算机科学任职？) then (否)
+  :拒绝不支持的组合，400;
+  stop
+ endif
+ if (超过额度？) then (是)
+  :提示 429;
+  stop
+ endif
+ :按可用性调用内部服务;
+ if (生成成功？) then (否)
+  :使用核验模板，尝试退还预扣;
+ else (是)
+  :返回受证据约束的草稿;
+ endif
+else (否)
+ :生成免费本地模板;
+endif
+:用户核对、编辑与复制;
+stop
+@enduml

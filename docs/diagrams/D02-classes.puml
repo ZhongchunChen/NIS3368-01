@@ -1,0 +1,108 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+hide empty members
+class V2 {
+ +Advisors()
+ +Match()
+ +Reorder()
+ +Template()
+}
+class Catalog {
+ ID
+ Entries
+ ByID
+ Sources
+}
+class Entry {
+ ID
+ PersonID
+ Discipline
+ School
+ Advisor
+}
+class Registry
+class Engine {
+ Policy
+ P95
+ +Observe()
+ +Score()
+}
+class Preferences
+class Result {
+ Score
+ Coverage
+ Parts
+}
+class Part {
+ ID
+ Weight
+ Contribution
+ Missing
+}
+class session {
+ ID
+ Release
+ Rows
+ Mode
+ Expires
+}
+class candidate {
+ ID
+ Values
+ Reason
+}
+V2 --> Catalog : 读取
+Catalog "1" *-- "*" Entry
+V2 --> Registry
+Registry --> Engine : Build
+Engine ..> Preferences
+Engine ..> Entry
+Engine --> Result
+Result *-- Part
+V2 --> session : 保存与读取
+session *-- candidate
+candidate ..> Entry : 任职 ID
+@enduml

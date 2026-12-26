@@ -1,0 +1,74 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam defaultFontSize 15
+skinparam dpi 155
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam monochrome true
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam DefaultFontColor black
+skinparam roundcorner 9
+skinparam classAttributeIconSize 0
+skinparam componentStyle rectangle
+skinparam sequenceMessageAlign center
+skinparam wrapWidth 210
+skinparam rectangleBackgroundColor white
+skinparam rectangleBorderColor black
+skinparam componentBackgroundColor white
+skinparam componentBorderColor black
+skinparam classBackgroundColor white
+skinparam classBorderColor black
+skinparam usecaseBackgroundColor white
+skinparam usecaseBorderColor black
+skinparam participantBackgroundColor white
+skinparam participantBorderColor black
+skinparam databaseBackgroundColor white
+skinparam databaseBorderColor black
+skinparam nodeBackgroundColor white
+skinparam nodeBorderColor black
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam actorBackgroundColor white
+skinparam actorBorderColor black
+skinparam packageBackgroundColor white
+skinparam packageBorderColor black
+skinparam noteBackgroundColor white
+skinparam noteBorderColor black
+skinparam cloudBackgroundColor white
+skinparam cloudBorderColor black
+skinparam folderBackgroundColor white
+skinparam folderBorderColor black
+skinparam sequenceGroupBackgroundColor white
+skinparam sequenceGroupBorderColor black
+skinparam sequenceLifeLineBackgroundColor white
+skinparam sequenceLifeLineBorderColor black
+start
+:选择学科，分开提交硬筛选与偏好;
+:检查版本、学科能力和权重;
+if (筛选后超过 20,000 条？) then (是)
+ :提示缩小范围;
+ stop
+endif
+if (研究权重大于零？) then (是)
+ :校验研究文本和调用条件;
+ if (AI 配额超限？) then (是)
+  :返回 429;
+  stop
+ endif
+ if (语义召回有效？) then (是)
+  :仅接收范围内有证据的候选;
+ else (否)
+  :按双语概念关键词匹配;
+ endif
+else (否)
+ :按结构化指标评估;
+endif
+:剔除缺项，重算权重与覆盖率;
+:保存至多 100 条候选，返回分数与贡献;
+if (调整权重？) then (是)
+ :检查归属、版本、有效期及召回模式;
+ :在有效候选内重排，或提示重新匹配;
+endif
+stop
+@enduml
