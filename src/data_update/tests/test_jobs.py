@@ -11,6 +11,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from data_update import jobs, update_database
+from data_update.biology import directory_index
 from data_update.cs30.net import writejson
 from database import test_bio, test_math_release, test_micro, test_snapshot_merge
 
@@ -137,6 +138,48 @@ class Jobs(unittest.TestCase):
                 jobs.job(self.config, "bio", "collect")
             with self.assertRaisesRegex(ValueError, "No completed"):
                 jobs.job(self.config, "bio", "sync")
+            publish.assert_not_called()
+
+    def test_resume_biology_retries_only_failed_directories(self):
+        directory = self.root / "directory-test"
+        report = {key: 1 for key in jobs.RULES}
+        report["harvard"] = {"error": "timeout"}
+        writejson(directory / "report.json", report)
+        for key in jobs.RULES.keys() - {"harvard"}:
+            writejson(directory / (key + ".jsonl"), {})
+        calls = []
+
+        def fetch(key, url):
+            calls.append(key)
+            return b"page"
+
+        with patch.object(directory_index, "extract", return_value=[]):
+            directory_index.run(directory, fetch, resume=True)
+        with self.assertRaisesRegex(ValueError, "failed: harvard"):
+            jobs.check_directories(directory)
+        with patch.object(directory_index, "extract", return_value=[{"name": "Example"}]):
+            directory_index.run(directory, fetch, resume=True)
+        self.assertEqual(calls, ["harvard", "harvard"])
+        self.assertEqual(jobs.check_directories(directory)["harvard"], 1)
+
+    def test_resume_bio_keeps_batch_and_checks_before_sync(self):
+        base = jobs.workspace(self.config, "bio")
+        batch = "20261226-113028-1f91f8dd"
+        root = base / batch
+        writejson(base / "manual.json", {"phase": "collection_failed", "batch": batch})
+        writejson(root / "pilot/coverage.json", {})
+        directory = root / "directory-test"
+        writejson(directory / "report.json", {})
+        with patch.object(jobs.subprocess, "run") as run, patch.object(jobs, "publish") as publish:
+            with self.assertRaisesRegex(ValueError, "Missing biology directories"):
+                jobs.job(self.config, "bio", "resume")
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0][-3:], ["biology.directory_index", "--resume", directory])
+            self.assertEqual(jobs.read(base / "manual.json")["phase"], "collection_failed")
+            with patch.object(jobs, "check_directories"), patch.object(jobs, "validate", return_value=(1, {})):
+                jobs.job(self.config, "bio", "resume")
+            self.assertIn("biology.profiles", run.call_args.args[0])
+            self.assertEqual(jobs.read(base / "manual.json"), {"phase": "verified", "batch": batch})
             publish.assert_not_called()
 
     def test_biology_full_gate(self):

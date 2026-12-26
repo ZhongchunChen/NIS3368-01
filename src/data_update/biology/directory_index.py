@@ -111,29 +111,46 @@ def extract(k, url, data):
             items[link.rstrip('/')]["lab_url"] = lab
     return list(items.values())
 
-def run(out, read):
-    out.mkdir(parents=True,exist_ok=False)
+def run(out, read, *, resume=False):
+    if __package__ == "biology":
+        from cs30.net import atomic, writejson
+    else:
+        from ..cs30.net import atomic, writejson
+
+    report = out / "report.json"
+    if resume:
+        results = json.loads(report.read_text(encoding="utf-8"))
+        if set(results) != set(RULES):
+            raise ValueError("Unexpected biology directory report")
+    else:
+        out.mkdir(parents=True, exist_ok=False)
+        results = {}
     urls=json.loads(Path(__file__).with_name('urls.json').read_text(encoding='utf-8-sig'))
-    results={}
     for k in RULES:
+        if resume and type(results[k]) is int and results[k] > 0:
+            continue
         try:
             rows=extract(k,urls[k],read(k,urls[k]))
             if not rows: raise ValueError('no matching cards')
-            with (out/(k+'.jsonl')).open('w',encoding='utf-8') as f:
-                for row in rows:f.write(json.dumps(row,ensure_ascii=False)+'\n')
+            data = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+            atomic(out / (k + ".jsonl"), data.encode("utf-8"))
             results[k]=len(rows)
         except Exception as exc:
             results[k]={'error':str(exc)[:160]}
         print(k,results[k],flush=True)
-    (out/'report.json').write_text(json.dumps(results,indent=2),encoding='utf-8')
+    writejson(report, results)
 
 if __name__=='__main__':
+    import argparse
     from .__main__ import Reader
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--resume", type=Path)
+    args = parser.parse_args()
     def fetch(k,url):
         reader=Reader(url)
         try: return reader.get(url)
         finally: reader.session.close()
     from .__main__ import output_root
-    location = output_root() / datetime.now(timezone.utc).strftime("directory-%Y%m%dT%H%M%SZ")
+    location = args.resume or output_root() / datetime.now(timezone.utc).strftime("directory-%Y%m%dT%H%M%SZ")
     print(location)
-    run(location,fetch)
+    run(location, fetch, resume=args.resume is not None)

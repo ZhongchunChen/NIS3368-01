@@ -219,8 +219,8 @@ def main():
     config = settings(args.config.resolve())
     if args.all and args.subject:
         parser.error("Choose one subject or --all")
-    if args.command == "resume" and args.subject != "microelectronics":
-        parser.error("Specify resume microelectronics for an interrupted manual collection")
+    if args.command == "resume" and args.subject not in ("microelectronics", "bio"):
+        parser.error("Specify resume microelectronics or resume bio for an interrupted manual collection")
     subjects = jobs.SUBJECTS if args.all or not args.subject else (args.subject,)
     if args.command == "schedule":
         schedule(config, subjects if args.subject else scheduled(os.environ), skip_missed=args.skip_missed)

@@ -45,13 +45,19 @@ def single(root, pattern):
     return matches[0]
 
 
-def collect_bio(root):
+def collect_bio(root, *, resume=False):
     def invoke(module, *args):
         subprocess.run([sys.executable, "-u", "-m", module, *args], cwd=CODE, check=True,
                        env={**os.environ, "JIAOLIU_BIO_OUTPUT": str(root)})
 
-    invoke("biology", "--all-profiles")
-    invoke("biology.directory_index")
+    if resume:
+        single(root, "*/coverage.json")
+        directory = single(root, "directory-*")
+        require(directory.is_dir() and not directory.is_symlink(), "Invalid directory batch")
+        invoke("biology.directory_index", "--resume", directory)
+    else:
+        invoke("biology", "--all-profiles")
+        invoke("biology.directory_index")
     directory = single(root, "directory-*")
     check_directories(directory)
     invoke("biology.profiles", "--directory", directory, "--batch", root / "profiles", "--full")
@@ -223,10 +229,10 @@ def job(config, subject, action, *, cycle=None, interval=1, pending_only=False):
                 record_event(subject, state["batch"], state["phase"], cycle)
 
         if action == "resume":
-            require(subject == "microelectronics" and not cycle
+            require(subject in ("microelectronics", "bio") and not cycle
                     and state.get("phase") in ("collecting", "collection_failed")
                     and re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{8}", state.get("batch", "")),
-                    "Only an interrupted manual microelectronics batch can be resumed")
+                    "Expected an interrupted manual microelectronics or biology batch")
             root = base / state["batch"]
             require(root.resolve().parent == base.resolve() and not root.is_symlink()
                     and not (root / "verified.json").exists(), "Invalid interrupted batch")
@@ -240,7 +246,9 @@ def job(config, subject, action, *, cycle=None, interval=1, pending_only=False):
             checkpoint()
             LOG.info("%s collecting in %s", subject, root)
             try:
-                if action == "resume":
+                if action == "resume" and subject == "bio":
+                    collect_bio(root, resume=True)
+                elif action == "resume":
                     discipline.run(config, root / "export", CODE / "microelectronics_sources.json", resume=True)
                 else:
                     collect(config, subject, root)
