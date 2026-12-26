@@ -56,7 +56,11 @@ docker compose run --rm data-update sync --all
 
 也可直接执行 `docker compose run --rm data-update run --all` 完成一次四学科采集、校验和入库。每次 run 都开始新一轮，入库失败后请用 sync 重试。将 --all 换为 cs、math、microelectronics 或 bio 可只操作一个学科。为兼容早期命令，不指定学科的 run 和 sync 仍分别执行 CS 增量更新和 CS 历史发布包补导。
 
-生物学手动任务在生成目录报告后遇到连接超时，可以先恢复网络。若需代理，请将 `FACULTY_PROXY` 设为容器可达的代理地址。使用同一数据卷执行 `docker compose run --rm data-update resume bio`，保留 MIT、斯坦福批次和已成功的学校目录，只重抓失败目录，再继续采集主页。该命令仅采集和校验。状态为 `verified` 后，执行 `docker compose run --rm data-update sync bio` 入库。学校拒绝访问或覆盖率不足时，整批仍不能发布。
+生物学手动任务在生成目录报告后遇到连接超时，可以先恢复网络。若需代理，请将 `FACULTY_PROXY` 设为容器可达的代理地址。使用同一数据卷执行 `docker compose run --rm data-update resume bio`，保留 MIT、斯坦福批次和已成功的学校目录，只重抓失败目录，再继续采集主页。该命令仅采集和校验。状态为 `verified` 后，执行 `docker compose run --rm data-update sync bio` 入库。
+
+生物学的 `run bio` 和 `sync bio` 按学校校验。若目录抓取失败、主页采集暂停或覆盖率不足，系统从当前已发布快照保留该校的任职和论文，沿用原观测日期。其余学校正常更新，合并后在同一事务中入库。`verified.json` 的 `retainedSchools` 列出沿用旧数据的学校。若缺少对应历史记录、文件计数不一致或没有合格的新数据，停止发布。
+
+离线校验不访问数据库。如果主页采集已生成全量报告，但因部分学校未通过而标记为 `invalid`，可运行 `docker compose run --rm data-update sync bio` 重新校验并合并历史记录，无需重新采集。
 
 - **CS** 手动指定学科或 --all 时使用独立的全新采集目录。核对 30 校、档案、论文与归属，质量报告存在严重告警时停止导入。定时任务保留原来的增量历史和失败恢复。
 - **数学** 采集当前五校，每院系最多额外请求 10000 个主页，每校每年最多 100 页论文。检查快照摘要、项目名录、五校任职和论文引用关系，无匹配论文时停止导入。查看 completeQueries 判断论文查询是否完整，样本统计仍按样本口径使用。

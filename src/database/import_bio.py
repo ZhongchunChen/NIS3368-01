@@ -112,7 +112,7 @@ def discover_batch(root):
     raise ValueError(f"missing biology coverage.json or manifest.json in {root}")
 
 
-def load(*roots):
+def load(*roots, exclude_by_root=None):
     check(bool(roots), "at least one biology batch directory is required")
     rows = {name: [] for name in COLUMNS}
     schools_seen = {}
@@ -126,6 +126,11 @@ def load(*roots):
 
     batches = [(root, *discover_batch(root)) for root in map(Path, roots)]
     for root, day, meta, school_keys in sorted(batches, key=lambda batch: sorted(batch[3])):
+        excluded = (exclude_by_root or {}).get(root, set())
+        if excluded:
+            school_keys = [key for key in school_keys if key not in excluded]
+            if not school_keys:
+                continue
         check(1904 <= day.year <= 2200, "invalid observed year")
         observed_days.append(day)
         batch_manifests.append({"observed_on": day.isoformat(), "schools": sorted(school_keys)})

@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -15,7 +17,7 @@ from zoneinfo import ZoneInfo
 from database import import_bio, import_micro
 from database.init_mysql import import_to_mysql, load_snapshot
 
-from .biology import passed
+from .biology import passed, history
 from .biology.directory_index import RULES
 from .biology.sources import SOURCES
 from .cs30 import discipline
@@ -59,47 +61,76 @@ def collect_bio(root, *, resume=False):
         invoke("biology", "--all-profiles")
         invoke("biology.directory_index")
     directory = single(root, "directory-*")
-    check_directories(directory)
+    check_directories(directory, allow_failed=True)
     invoke("biology.profiles", "--directory", directory, "--batch", root / "profiles", "--full")
 
 
-def check_directories(directory):
+def check_directories(directory, *, allow_failed=False):
     report = read(directory / "report.json")
     require(set(report) == set(RULES), "Missing biology directories")
     for key, count in report.items():
+        if allow_failed and isinstance(count, dict) and count.get("error"):
+            require(not (directory / f"{key}.jsonl").exists(), f"Unexpected failed directory data: {key}")
+            continue
         require(type(count) is int and count > 0, f"Biology directory failed: {key}")
         require(sum(1 for _ in import_bio.read_jsonl(directory / f"{key}.jsonl")) == count,
                 f"Biology directory count mismatch: {key}")
     return report
 
 
-def load_bio(root):
+def load_bio(root, *, retain=False):
     pilot = single(root, "*/coverage.json").parent
     full = root / "profiles/full"
-    directories = check_directories(single(root, "directory-*"))
+    directories = check_directories(single(root, "directory-*"), allow_failed=retain)
     coverage = read(pilot / "coverage.json")
     reports = coverage["schools"]
     require(coverage["limit_per_school"] is None and "replayed_from" not in coverage
             and len(reports) == len(SOURCES) and {r["school_key"] for r in reports} == set(SOURCES),
             "Expected a full, live MIT/Stanford batch")
-    expected = {}
+    expected, failed = {}, set()
     for r in reports:
         key = r["school_key"]
-        require(r["status"] == "ok" and not r["sample_limited"]
-                and r["sample_size"] == r["directory_unique"] > 0,
+        if r["status"] in ("failed", "partial"):
+            failed.add(key)
+            continue
+        require(r["status"] == "ok" and not r["sample_limited"] and r["sample_size"] == r["directory_unique"] > 0,
                 f"Incomplete biology profiles: {key}")
         expected[key] = r["sample_size"]
     manifest = read(full / "manifest.json")
-    require(manifest["stage"] == "full" and sorted(manifest["schools"]) == sorted(RULES),
-            "Expected all biology schools to pass the pilot")
+    schools = set(manifest["schools"])
+    require(manifest["stage"] == "full" and schools <= set(RULES)
+            and len(schools) == len(manifest["schools"]), "Invalid biology full manifest")
     for key, n in directories.items():
+        if isinstance(n, dict):
+            require(key not in schools, f"Unexpected full data for failed directory: {key}")
+            failed.add(key)
+            continue
+        if key not in schools:
+            require(retain, f"Missing biology school: {key}")
+            pilot_stats = read(root / "profiles/pilot/manifest.json")["counts"][key]
+            require(pilot_stats["requested"] == min(n, 20) and not passed(pilot_stats), f"Missing successful biology school: {key}")
+            failed.add(key)
+            continue
         stats = manifest["counts"][key]
-        require(stats["requested"] == n and n >= stats["downloaded"] >= stats["matched"]
-                and passed(stats)
-                and not (root / "profiles/cache" / key / "paused.txt").exists(),
-                f"Biology full coverage failed: {key}")
+        require(stats["requested"] == n and n >= stats["downloaded"] >= stats["matched"] >= 0,
+                f"Biology counts inconsistent: {key}")
+        if not passed(stats) or (root / "profiles/cache" / key / "paused.txt").exists():
+            failed.add(key)
+            continue
         expected[key] = stats["matched"]
-    sid, rows = import_bio.load(pilot, full)
+    require(expected, "No fresh biology schools")
+    if failed:
+        require(retain, f"Biology schools require published history: {sorted(failed)}")
+        command, env = mysql("bio")
+        command.append("--database=" + os.getenv("MYSQL_DATABASE", "jiaoliu"))
+        with TemporaryDirectory() as tmp:
+            roots, counts = history.restore(command, env, failed, Path(tmp))
+            expected.update(counts)
+            sid, rows = import_bio.load(pilot, full, *roots,
+                                        exclude_by_root={pilot: failed, full: failed})
+        LOG.warning("Retained published biology schools: %s", sorted(failed))
+    else:
+        sid, rows = import_bio.load(pilot, full)
     actual = import_bio.audit(sid, rows)["schools"]
     require({k: v["faculty"] for k, v in actual.items()} == expected, "Biology roster mismatch")
     return sid, rows
@@ -120,7 +151,7 @@ def collect(config, subject, root):
         raise ValueError(subject)
 
 
-def validate(subject, root):
+def validate(subject, root, *, retain=False):
     if subject == "cs":
         release = single(root, "isolated/*/history/versions/*")
         verify(release)
@@ -143,8 +174,11 @@ def validate(subject, root):
                 "Missing microelectronics directory cards")
         return (sid, rows), import_micro.audit(sid, rows)
     if subject == "bio":
-        sid, rows = load_bio(root)
-        return (sid, rows), import_bio.audit(sid, rows)
+        sid, rows = load_bio(root, retain=retain)
+        summary = import_bio.audit(sid, rows)
+        summary["retainedSchools"] = sorted(k for batch in json.loads(rows["snapshots"][0][2])
+                                            if batch.get("stage") == "retained" for k in batch["schools"])
+        return (sid, rows), summary
     raise ValueError(subject)
 
 
@@ -264,7 +298,10 @@ def job(config, subject, action, *, cycle=None, interval=1, pending_only=False):
             root = base / state["batch"]
             require(root.resolve().parent == base.resolve() and not root.is_symlink(), "Invalid batch path")
         try:
-            data, summary = validate(subject, root)
+            if subject == "bio" and action in ("run", "sync"):
+                data, summary = validate(subject, root, retain=True)
+            else:
+                data, summary = validate(subject, root)
         except Exception:
             state["phase"] = "invalid"
             checkpoint()
