@@ -11,9 +11,11 @@ import sys
 import tempfile
 import time
 
+ROOT = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(ROOT))
+
 from database import test_micro
 
-ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
 
 

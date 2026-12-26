@@ -15,6 +15,9 @@ import sys
 from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+# Release archives place the application beside scripts/.
+if (ROOT / "src/compose.yaml").is_file():
+    ROOT = ROOT / "src"
 sys.path.insert(0, str(ROOT))
 
 from ai.app.config import load_settings

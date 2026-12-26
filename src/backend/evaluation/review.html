@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>研究方向与院校偏好 · 独立评审</title>
+<style>
+*{box-sizing:border-box}body{max-width:800px;margin:4vh auto;padding:0 20px;color:#191919;font:16px/1.6 system-ui,sans-serif}
+header,nav,footer{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+h1{font-size:24px;margin:0}h2{font-size:15px;margin:18px 0 4px;color:#525252}
+progress{width:100%;accent-color:#222;height:9px}article{border-block:1px solid #bbb;margin:16px 0;padding:0 0 20px}
+#profile{font-size:20px;font-weight:600}#facts{margin:6px 0 18px;padding-left:22px}
+button{font:inherit;border:1px solid #777;background:white;border-radius:6px;padding:8px 14px;cursor:pointer}
+button:hover{border-color:#000;background:#eee}button[aria-pressed=true],#export:enabled{background:#171717;color:white}
+button:disabled{opacity:.48;cursor:default}#choices{display:grid;gap:8px;grid-template-columns:1fr 1fr}
+#choices button{text-align:left}small,footer{color:#555;font-size:14px}footer{margin-top:22px}p{margin:8px 0}
+@media(max-width:540px){#choices{grid-template-columns:1fr}button{padding:8px 10px}h1{font-size:21px}}
+</style>
+<header><h1>研究方向与院校偏好</h1><strong id="count"></strong></header>
+<progress id="progress"></progress>
+<p>请独立判断候选与申请需求的契合度。按题目给出的偏好权衡方向和院校，仅使用列出的证据。相同标签可能对应不同任职。</p>
+<article>
+<h2 id="index"></h2><div id="profile"></div>
+<h2>候选证据</h2><ul id="facts"></ul>
+<div id="choices" role="group" aria-label="相关性评分">
+<button>0　无关</button><button>1　仅有局部交集</button>
+<button>2　符合主要需求</button><button>3　证据直接且高度吻合</button>
+</div>
+</article>
+<nav><button id="prev">上一项</button><button id="missing">跳到未评项</button><button id="next">下一项</button></nav>
+<footer><span id="status" role="status"></span><button id="export" disabled>导出完整评分</button></footer>
+<small>可按 0–3 评分，按左右键翻页。请在同一浏览器、同一文件中完成。全部评完后导出 JSON 文件交给组织者。</small>
+<script id="bundle" type="application/json">__FORM_DATA__</script>
+<script>
+const el=id=>document.getElementById(id);
+const form=JSON.parse(el('bundle').textContent), rows=form.rows;
+const key='review:'+form.fingerprint+':'+form.round;
+let i=0;
+const buttons=Array.from(el('choices').children);
+try{
+ const saved=JSON.parse(localStorage.getItem(key));
+ if(Array.isArray(saved)&&saved.length===rows.length)
+  saved.forEach((v,j)=>{if([0,1,2,3].includes(v))rows[j].grade=v});
+ i=Math.max(0,rows.findIndex(r=>r.grade===null));
+}catch{}
+function render(){
+ const row=rows[i], n=rows.filter(r=>r.grade!==null).length;
+ el('count').textContent='已评 '+n+' / '+rows.length;
+ el('progress').max=rows.length;el('progress').value=n;
+ el('index').textContent='第 '+(i+1)+' 项　申请需求';
+ el('profile').textContent=row.profile;
+ el('facts').replaceChildren(...row.evidence.map(text=>{const li=document.createElement('li');li.textContent=text;return li}));
+ buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(row.grade===j)));
+ el('prev').disabled=i===0;el('next').disabled=i===rows.length-1;
+ el('missing').disabled=n===rows.length;el('export').disabled=n!==rows.length;
+}
+function select(j){
+ rows[i].grade=j;
+ try{localStorage.setItem(key,JSON.stringify(rows.map(r=>r.grade)));el('status').textContent='已保存在本机浏览器'}
+ catch{el('status').textContent='浏览器禁用了本地保存，请在关闭前完成并导出。'}
+ render();
+}
+buttons.forEach((b,j)=>b.onclick=()=>select(j));
+el('prev').onclick=()=>{i--;render()};
+el('next').onclick=()=>{i++;render()};
+el('missing').onclick=()=>{i=rows.findIndex(r=>r.grade===null);render()};
+document.onkeydown=e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;
+ if(/^[0-3]$/.test(e.key))select(Number(e.key));
+ if(e.key==='ArrowLeft')el('prev').click();
+ if(e.key==='ArrowRight')el('next').click();
+};
+el('export').onclick=()=>{
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(form)],{type:'application/json'}));
+ a.download='grades-'+form.round+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+render();
+</script>
+</html>

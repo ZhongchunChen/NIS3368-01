@@ -1,5 +1,7 @@
 # 交留（Jiaoliu）项目交付说明书
 
+> 应用源码与配置位于 [src/](src/)，运维及测试脚本位于 [scripts/](scripts/)。从仓库根目录执行 `cd src` 后，再运行下文的开发、测试和部署命令。
+
 本文档面向项目验收、运维交接与后续演进，汇总最终交付的系统架构、信任边界、学科接入规范、数据治理与质量评估体系、科学化推荐评估体系、统一可观测性、CI/CD 质量门禁及生产交付清单。
 
 ---
@@ -19,7 +21,7 @@
 
 **明确不在本期交付（远期规划）**：
 - **统一导师身份体系**（跨学科全局人物合并）：按规划暂不实现，当前按「学科 × 任职」隔离并在单学科已知 `personId` 时去重。
-- **数据库高可用与灾难恢复演练自动化**：按规划暂缓，生产环境按 [deploy/README.md](deploy/README.md#7-升级备份和回退) 采用一致性备份、异地密钥保管与隔离恢复演练。
+- **数据库高可用与灾难恢复演练自动化**：按规划暂缓，生产环境按 [deploy/README.md](src/deploy/README.md#7-升级备份和回退) 采用一致性备份、异地密钥保管与隔离恢复演练。
 
 ---
 
@@ -76,8 +78,8 @@ flowchart LR
 6. **管理端展示与验收**：更新 `admin/public/maintenance.js` 与 `admin/public/admin.js` 学科选项，并运行以下契约门禁：
    ```bash
    (cd backend && go test ./internal/subjects ./internal/ops ./internal/discipline ./internal/recommendation)
-   python3 scripts/check_compose.py
-   python3 -B -m unittest scripts.test_subjects scripts.test_doctor
+   python3 ../scripts/check_compose.py
+   PYTHONPATH=.. python3 -B -m unittest scripts.test_subjects scripts.test_doctor
    ```
 
 ---
@@ -111,18 +113,18 @@ flowchart LR
 
 - **统一日志与追踪**：`nginx`、`admin-gateway`、`backend`、`admin`、`mail-worker`、`ai`、`data-update` 全部输出单行 JSON 日志（统一 `ts`、`level`、`service`、`msg`、`request_id` 键名），所有日志与聚合表严禁记录用户查询词、邮箱明文、凭证或任意 URL 路径。
 - **运行看板**：管理端「运行看板」汇总核心组件心跳、24 小时服务请求/延迟分桶/5xx 错误率与可用性 SLO、MySQL 连接池、四学科向量索引覆盖率、7 天语义/关键词/结构化匹配趋势、邮件队列、手动排名任务、工单积压及采集事件流。
-- **部署前体检**：上线与变更前必须执行 `python3 scripts/doctor.py --production [--strict]`；容器就绪后执行 `python3 scripts/doctor.py [--production] --live` 验证容器健康、Nginx 配置语法、Redis `noeviction`、数据库最小权限与证书有效期。
+- **部署前体检**：上线与变更前必须执行 `python3 ../scripts/doctor.py --production [--strict]`；容器就绪后执行 `python3 ../scripts/doctor.py [--production] --live` 验证容器健康、Nginx 配置语法、Redis `noeviction`、数据库最小权限与证书有效期。
 - **CI/CD 流水线（`.github/workflows/backend.yml`）**：覆盖 `main` / `dev-backend` 与手动触发，包含 `preflight`（仓储合规、Compose 边界、学科契约、Doctor、评估套件、双网关 `nginx -t`）、`integration`（全量 Schema + 最小权限角色、Go 竞态与限制账号集成、AI `pytest`、数据库 6 项测试、前端契约/冒烟与主站+管理端 Playwright 浏览器测试、采集器 184 项测试）与 `scan`（Trivy 代码库漏洞/密钥扫描及全部 6 个生产镜像构建与扫描）。
 
 ---
 
 ## 7. 交付验收检查清单
 
-- [x] `python3 scripts/check_repo_hygiene.py` 通过（无 `.env`、`docs/README.md`、`*.tex` 或私钥进入 Git）
-- [x] `python3 scripts/check_compose.py` 与 `scripts.test_subjects` / `scripts.test_doctor` 全部通过
+- [x] `python3 ../scripts/check_repo_hygiene.py` 通过（无 `.env`、`docs/README.md`、`*.tex` 或私钥进入 Git）
+- [x] `python3 ../scripts/check_compose.py` 与 `scripts.test_subjects` / `scripts.test_doctor` 全部通过
 - [x] `nginx/nginx.conf` 与 `nginx/admin.conf` 经 `nginx:alpine nginx -t` 实测通过
 - [x] Go `gofmt` / `go vet -tags=integration` / `go test -race ./...` / MySQL 与受限角色 `OPS_DISPOSABLE=1` 集成测试及三入口构建全部通过
-- [x] 完整双站浏览器端到端联测 `TestAccountAdminBrowser`（[browser_test.go](backend/cmd/server/browser_test.go) + [admin/smoke.cjs](admin/smoke.cjs)）在隔离回环 MySQL/Redis/Mailpit/Chromium 环境通过（覆盖注册、邮件确认、管理站 TLS 登录、工单认领/内部备注隔离/公开回复及密码重置）
+- [x] 完整双站浏览器端到端联测 `TestAccountAdminBrowser`（[browser_test.go](src/backend/cmd/server/browser_test.go) + [admin/smoke.cjs](src/admin/smoke.cjs)）在隔离回环 MySQL/Redis/Mailpit/Chromium 环境通过（覆盖注册、邮件确认、管理站 TLS 登录、工单认领/内部备注隔离/公开回复及密码重置）
 - [x] Python AI（62 项 `pytest`）、Data Update（184 项单测）、Database（21 项集成测试）、Evaluation（18 项单测）全部通过，并完成四学科 5,436 条真实任职关键词回放
 - [x] 前端契约（42 项）、本地冒烟及主站/管理中心 Playwright 浏览器测试（13 项）全部通过
 - [x] 四学科在线快照已就绪：`doctor.py --live` 报告 `0 errors, 9 warnings`（CS 30 校 3,032 任职、Math 5 校 1,050 任职、Microelectronics 30 校 514 任职、Bio 16 校 840 任职）
@@ -131,4 +133,4 @@ flowchart LR
   1. **生物 2 校上游访问限制**：UNC（`HTTP 403`）与 UW（`HTTP 429`）因校方站点访问控制策略未绕过，当前生物库收录其余 16 所通过校（840 名导师）；待校方策略允许后再补齐 18 校全量自动调度入库。
   2. **微电子引用观测补齐**：需由运维在 `.env` 配置有效 `OPENALEX_API_KEY`（及可选 `S2_API_KEY`）后重跑微电子采集，再核对引用覆盖率并开放微电子引用评分项。
   3. **推荐权重人工盲标调权**：评估框架（`blind.py`、`calibrate.py`）已就绪，需收集真实脱敏人工盲评标注后运行 `calibrate.py fit` 与 `gate` 放行。
-  4. **生产环境切换**：按 [deploy/README.md](deploy/README.md) 完成私网 TLS 证书、生产 `.env` 强密钥与独立数据库账号、按需开启向量日额度，并执行 `doctor.py --production --live --strict` 放行。
+  4. **生产环境切换**：按 [deploy/README.md](src/deploy/README.md) 完成私网 TLS 证书、生产 `.env` 强密钥与独立数据库账号、按需开启向量日额度，并执行 `doctor.py --production --live --strict` 放行。

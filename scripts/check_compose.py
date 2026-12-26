@@ -5,6 +5,11 @@ import os
 import subprocess
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+# Release archives place the application beside scripts/.
+if (ROOT / "src/compose.yaml").is_file():
+    ROOT = ROOT / "src"
+
 
 def render(files, expected, *, env_file=".env.example", profile=None, **settings):
     command = ["docker", "compose", "--env-file", env_file]
@@ -14,7 +19,7 @@ def render(files, expected, *, env_file=".env.example", profile=None, **settings
         command.extend(["--profile", profile])
     env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_CONFIG") if k in os.environ}
     result = subprocess.check_output(
-        [*command, "config", "--format", "json"], env={**env, **settings}
+        [*command, "config", "--format", "json"], cwd=ROOT, env={**env, **settings}
     )
     model = json.loads(result)
     assert set(model["services"]) == set(expected.split()), files
@@ -38,7 +43,7 @@ def assert_subjects(model, expected):
     for name in ("backend", "ai"):
         assert envs[name]["V2_DISCIPLINES"].split(",") == expected
     assert envs["data-update"]["FACULTY_SCHEDULE_SUBJECTS"].split(",") == expected
-    specs = json.loads(Path("backend/internal/subjects/subjects.json").read_bytes())
+    specs = json.loads((ROOT / "backend/internal/subjects/subjects.json").read_bytes())
     for spec in specs:
         prefix = spec["prefix"]
         assert envs["ai"][prefix + "_VECTOR_SYNC_ENABLED"] == str(spec["vectorDefault"]).lower()

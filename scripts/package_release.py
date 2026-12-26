@@ -57,22 +57,33 @@ def bundle(output: Path) -> Path:
 
     commit = git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
     names = git("ls-tree", "-r", "-z", "--name-only", commit).decode().split("\0")
-    files = sorted(path for path in names if runtime_file(path))
-    missing = REQUIRED.difference(files)
+    # Retain the flat deployment layout for both old and new commits.
+    nested = "src/compose.yaml" in names
+    selected = {path: path.removeprefix("src/") for path in names
+                if not nested or path.startswith(("src/", "scripts/"))}
+    files = sorted(path for path, name in selected.items() if runtime_file(name))
+    missing = REQUIRED.difference(selected[path] for path in files)
     if missing:
         raise ValueError(f"Missing runtime files: {sorted(missing)}")
     prefix = f"jiaoliu-{commit}/"
-    raw = git("archive", "--format=tar", f"--prefix={prefix}", commit, "--", *files)
-    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+    raw = git("archive", "--format=tar", commit, "--", *files)
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar, tarfile.open(fileobj=packed, mode="w") as out:
         actual = set()
         for member in tar:
             if member.isdir():
                 continue
-            if not member.isfile() or not member.name.startswith(prefix):
-                raise ValueError("Only regular files are permitted in a release")
-            actual.add(member.name[len(prefix):])
-        if actual != set(files):
+            if not member.isfile() or member.name not in files:
+                raise ValueError("Only selected regular files are permitted in a release")
+            name = selected[member.name]
+            if name in actual:
+                raise ValueError(f"Duplicate release path: {name}")
+            actual.add(name)
+            member.name = prefix + name
+            out.addfile(member, tar.extractfile(member))
+        if actual != {selected[path] for path in files}:
             raise ValueError("Git archive does not match the selected files")
+    raw = packed.getvalue()
     output.mkdir(parents=True, exist_ok=True)
     artifact = output / f"jiaoliu-{commit}.tar.gz"
     checksum = artifact.name + ".sha256"

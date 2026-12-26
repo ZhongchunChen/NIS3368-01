@@ -10,6 +10,9 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: src
 jobs:
   preflight:
     runs-on: ubuntu-24.04
@@ -23,10 +26,10 @@ jobs:
           python-version: "3.12"
       - name: Repository hygiene, Compose contracts, subject manifest, doctor and evaluation tests
         run: |
-          python3 scripts/check_repo_hygiene.py
+          python3 ../scripts/check_repo_hygiene.py
           docker compose config -q
-          python3 scripts/check_compose.py
-          python3 -B -m unittest scripts.test_subjects scripts.test_doctor scripts.test_package_release backend.evaluation.test_blind backend.evaluation.test_calibrate
+          python3 ../scripts/check_compose.py
+          PYTHONPATH=.. python3 -B -m unittest scripts.test_subjects scripts.test_doctor scripts.test_package_release backend.evaluation.test_blind backend.evaluation.test_calibrate
       - name: Validate public and admin Nginx gateway configurations
         run: |
           set -eu
@@ -52,6 +55,7 @@ jobs:
             -e ADMIN_HOST=ops.localhost -e 'NGINX_ENVSUBST_FILTER=^ADMIN_HOST$' \
             -v "$RUNNER_TEMP/certs:/certs:ro" \
             jl-ci-admin-gateway nginx -t
+          bash ../scripts/check_gateway.sh
 
   integration:
     needs: preflight
@@ -84,8 +88,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          go-version-file: src/backend/go.mod
+          cache-dependency-path: src/backend/go.sum
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -131,7 +135,7 @@ jobs:
           redis-server --bind 127.0.0.1 --port 16382 --daemonize yes --save "" --maxmemory-policy noeviction --user jl_revoke on '>disposable-ci' '%W~jiaoliu:auth:invalidate:*' +set +ping
           redis-server --bind 127.0.0.1 --port 16383 --daemonize yes --save "" --maxmemory-policy noeviction
       - name: Go format, vet, race tests, MySQL integration and multi-binary build
-        working-directory: backend
+        working-directory: src/backend
         run: |
           test -z "$(gofmt -l cmd internal pkg)"
           go mod verify
@@ -140,7 +144,7 @@ jobs:
           go test -race -p 1 -count=1 -tags=integration ./cmd/server ./internal/repository -run 'HTTPIntegration|MySQLIntegration'
           go build ./cmd/server ./cmd/admin ./cmd/mail-worker
       - name: Account and operations integration with restricted service logins
-        working-directory: backend
+        working-directory: src/backend
         env:
           OPS_DISPOSABLE: "1"
           LOCAL_ONLY: "true"
@@ -162,7 +166,7 @@ jobs:
           node frontend/smoke.cjs
           npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund playwright-core@1.66.0
           NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_BIN="$(command -v google-chrome)" node --test frontend/preferences.test.cjs admin/maintenance.test.cjs
-          OPS_DISPOSABLE=1 NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_BIN="$(command -v google-chrome)" python -B -m scripts.smoke_v2
+          OPS_DISPOSABLE=1 NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_BIN="$(command -v google-chrome)" PYTHONPATH=.. python -B -m scripts.smoke_v2
           python -m unittest discover -s frontend -p 'test_*.py'
           python -m venv "$RUNNER_TEMP/crawl"
           "$RUNNER_TEMP/crawl/bin/pip" install -r data_update/requirements.lock
@@ -183,7 +187,7 @@ jobs:
           set -eu
           scanner=aquasec/trivy:0.65.0
           mkdir -p "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/source"
-          git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
+          git -C .. archive HEAD | tar -x -C "$RUNNER_TEMP/source"
           docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" "$scanner" image --download-db-only \
             --db-repository public.ecr.aws/aquasecurity/trivy-db:2 --db-repository ghcr.io/aquasecurity/trivy-db:2
           docker run --rm --network none -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
@@ -218,7 +222,7 @@ jobs:
       - name: Verify the deployable source archive outside the checkout
         run: |
           set -eu
-          python3 -B -m scripts.package_release --output "$RUNNER_TEMP/release"
+          PYTHONPATH=.. python3 -B -m scripts.package_release --output "$RUNNER_TEMP/release"
           cd "$RUNNER_TEMP/release"
           sha256sum -c "jiaoliu-$GITHUB_SHA.tar.gz.sha256"
           tar -xzf "jiaoliu-$GITHUB_SHA.tar.gz" -C "$RUNNER_TEMP"

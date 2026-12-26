@@ -8,6 +8,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+# Release archives place the application beside scripts/.
+if (ROOT / "src/compose.yaml").is_file():
+    ROOT = ROOT / "src"
 
 
 def main():

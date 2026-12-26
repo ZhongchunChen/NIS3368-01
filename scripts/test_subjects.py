@@ -2,13 +2,16 @@
 
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(ROOT))
 
 from ai.app.subjects import ADAPTERS, selection
 from data_update.subjects import PREFIXES, SUBJECTS, scheduled
 
-ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = json.loads((ROOT / "backend/internal/subjects/subjects.json").read_bytes())
 
 

@@ -11,6 +11,7 @@ __pycache__/
 *.pyz
 *.gz
 /dist/
+/src/dist/
 *.sqlite*
 包版本.txt
 .导师脚本安装锁
@@ -18,7 +19,7 @@ __pycache__/
 .env
 .env.admin
 .env.mail
-deploy/*.env
+src/deploy/*.env
 certs/
 compose.override.yaml
 compose.admin.override.yaml
@@ -30,3 +31,7 @@ math_data/
 bundle-version.txt
 .bundle-install.lock
 baseline/
+references/
+test.env
+/test.env
+/.local-jl/

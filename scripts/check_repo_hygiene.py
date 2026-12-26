@@ -48,13 +48,14 @@ def forbidden(path: str) -> bool:
 
 def check_tracked_files() -> list[str]:
     out = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT, text=True)
-    return [f"Forbidden file tracked in Git: {path!r}" for path in out.split("\0") if forbidden(path)]
+    return [f"Forbidden file tracked in Git: {path!r}" for path in out.split("\0")
+            if forbidden(path.removeprefix("src/"))]
 
 
 def check_python_syntax() -> list[str]:
     errors: list[str] = []
     for rel in PYTHON_DIRS:
-        base = ROOT / rel
+        base = ROOT / rel if rel == "scripts" else ROOT / "src" / rel
         if not base.is_dir():
             continue
         for py_file in sorted(base.rglob("*.py")):

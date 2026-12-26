@@ -1,7 +1,7 @@
 #!/bin/sh
 # Existing SQL snapshots suffice. No importer or archive required.
 set -eu
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../src"
 docker compose config -q
 docker compose up -d --build --wait ai backend nginx data-update
 docker compose exec -T ai python - <<'PY'
