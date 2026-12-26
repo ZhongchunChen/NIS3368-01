@@ -102,9 +102,13 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     await el("discipline").nth(1).uncheck();
     await page.locator(".v2-row").nth(1).waitFor();
     for (const meta of await page.locator(".v2-row .v2-meta").allTextContents()) {
-      assert.match(meta, /数学项目.*纯数学.*博士.*校内/);
+      assert.equal(meta.trim(), "Math");
       assert.doesNotMatch(meta, /OpenAlex|样本|已完成查询/);
     }
+    await page.locator(".name-button").first().click();
+    assert.equal(await page.locator(".drawer").evaluate(el => getComputedStyle(el).position), "fixed");
+    assert.match(await page.locator(".drawer").innerText(), /数学项目.*纯数学.*博士.*校内/);
+    await page.locator('[data-action="close-panel"]').click();
     await addFilter("track");
     await el("track").selectOption("applied");
     await addFilter("mathDegree");

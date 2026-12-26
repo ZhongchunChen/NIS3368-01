@@ -858,10 +858,16 @@
   }
 
   function showPanel(type, id, trigger) {
+    // Keep the clicked row in place when the new column wraps earlier rows.
+    const rowTop = type === "detail" ? trigger?.closest(".advisor-row")?.getBoundingClientRect().top : null;
     const panel = { type, id };
     state.panel = panel;
     state.returnFocus = trigger ? { action: trigger.dataset.action, id, className: trigger.classList[0] } : null;
     render();
+    if (rowTop != null) {
+      const row = main.querySelector(".advisor-row.selected");
+      if (row) window.scrollBy(0, row.getBoundingClientRect().top - rowTop);
+    }
     document.querySelector("#drawer-title").focus({ preventScroll: true });
   }
 
@@ -894,11 +900,14 @@
       ${profileLink(advisor)}
       ${api.submitFeedback ? `<button class="text-button" data-action="feedback" data-id="${escapeHTML(advisor.id)}">信息勘误</button>` : ""}
     </div></div>
+    ${advisor.subjectDetail && !advisor.math && !advisor.microelectronics ? `<p class="supporting muted">${escapeHTML(advisor.subjectDetail)}</p>` : ""}
     ${advisor.microelectronics ? `<section class="detail-section"><h3>微电子方向依据</h3>
+      <p>${escapeHTML(advisor.subjectDetail)}</p>
       <p>${advisor.microelectronics.tier === "label" ? "方向来自研究标签。" : "方向来自公开页面或个人署名论文。"}</p>
       <p>${advisor.microelectronics.sources.map((url, i) => plainLink("查看来源 " + (i+1), url)).join(" · ")}</p></section>` : ""}
     ${advisor.math ? `<section class="detail-section"><h3>数学项目</h3>
-      <p>${escapeHTML(advisor.math.programName)} · ${plainLink("院系名录", advisor.math.sourceUrl)} · ${plainLink("项目申请说明", advisor.math.admissionsUrl)}</p>
+      <p>${escapeHTML(advisor.subjectDetail)}</p>
+      <p>${plainLink("院系名录", advisor.math.sourceUrl)} · ${plainLink("项目申请说明", advisor.math.admissionsUrl)}</p>
       <p class="supporting">论文只统计可归属到该导师的期刊成果。</p></section>` : ""}
     <section class="detail-section"><h3>研究方向</h3><p>${escapeHTML(advisor.directions)}</p></section>
     <section class="detail-section"><h3>近期论文</h3>${advisor.papers?.length
@@ -907,7 +916,7 @@
     <section class="detail-section"><h3>招生信息</h3>${advisor.admissions?.length
       ? `<ul class="detail-list">${advisor.admissions.map(notice => `<li>${admissionsLine(notice)} ${notice.url ? plainLink("查看公示", notice.url) : ""}</li>`).join("")}</ul>`
       : "<p>未公开</p>"}</section>
-    ${advisor.citationSources?.length ? `<section class="detail-section"><h3>各来源总引用</h3><ul class="detail-list">${advisor.citationSources.map(item => `<li>${plainLink(item.provider,item.url)} · ${count(item.total)} <span class="muted">${escapeHTML(item.observedAt)}${item.status === "retained" ? "（历史读数）" : ""}</span></li>`).join("")}</ul><p class="supporting muted">${advisor.microelectronics ? "微电子引用量暂不参与排序或匹配。" : "引用排序与匹配仅使用 Google Scholar。"}</p></section>` : advisor.citationObservedAt ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
+    ${advisor.citationSources?.length ? `<section class="detail-section"><h3>各来源总引用</h3><ul class="detail-list">${advisor.citationSources.map(item => `<li>${plainLink(item.provider,item.url)} · ${count(item.total)} <span class="muted">${escapeHTML(item.observedAt)}${item.status === "retained" ? "（历史读数）" : ""}</span></li>`).join("")}</ul><p class="supporting muted">${advisor.microelectronics ? "微电子引用量暂不参与排序或匹配。" : "引用排序与匹配仅使用 Google Scholar。"}</p></section>` : advisor.citationObservedAt && !advisor.subjectDetail ? `<p class="supporting muted">引用量观测于 ${escapeHTML(advisor.citationObservedAt)}</p>` : ""}
     ${iconButton("save", "bookmark", state.favorites.has(advisor.id) ? "管理收藏" : "收藏导师", advisor.id, state.favorites.has(advisor.id))}`;
   }
 

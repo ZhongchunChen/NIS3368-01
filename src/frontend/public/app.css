@@ -196,6 +196,15 @@ dialog header { display: flex; justify-content: space-between; align-items: cent
 dialog p + p, dialog ul { margin-top: 12px; }
 dialog ul { padding-left: 23px; }
 
+@media (min-width: 961px) {
+  .has-drawer .drawer {
+    position: fixed; top: var(--nav-height); bottom: 0; z-index: 3;
+    right: max(0px, (100% - var(--content-width)) / 2);
+    width: max(340px, min(30%, var(--content-width) * .3));
+    overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  }
+  body:has(.has-drawer) .footer-inner { padding-right: max(340px, 30%); }
+}
 @media (max-width: 960px) {
   .workspace.has-drawer, .workspace.has-composer { grid-template-columns: minmax(0, 1fr); }
   .drawer { overscroll-behavior: contain; z-index: 5; position: fixed; right: 0; top: 0; bottom: 0; width: min(490px, 100%); overflow: auto; box-shadow: -6px 0 24px #23364823; }

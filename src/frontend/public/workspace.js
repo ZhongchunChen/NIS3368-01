@@ -489,7 +489,7 @@ window.createWorkspace = function createWorkspace(ui) {
       }
       result = data;
       for (const item of data.items) names.set(item.advisor.id, item.advisor.name);
-      remember(data.items.map((x) => ({ ...x.advisor, math: x.math, microelectronics: x.microelectronics, multiSource: x.multiSource })));
+      remember(data.items.map((x) => ({ ...x.advisor, subjectDetail: subjectDetail(x), math: x.math, microelectronics: x.microelectronics, multiSource: x.multiSource })));
       return true;
     } catch (error) {
       if (signal.aborted) return;
@@ -660,6 +660,21 @@ window.createWorkspace = function createWorkspace(ui) {
       ${running ? button("pause", paused ? "本封结束后暂停" : "暂停队列", paused) : button("generate", "确认名单并起草", !selected.size, "", true)}
     </section>`;
   }
+  function subjectDetail(row) {
+    const { microelectronics: micro, math: m, advisor } = row;
+    if (micro) {
+      const labels = catalog.items.find(x => x.id === "microelectronics")?.topicNames;
+      const tier = {both:"主页与论文印证", direct:"页面证据", papers:"论文证据", label:"短标签"}[micro.tier];
+      return [tier, micro.topics.map(x => labels?.[x] || x).join("、")].filter(Boolean).join(" · ");
+    }
+    if (m) {
+      const role = {core:"核心教职", affiliate:"关联教职", emeritus:"荣休", other_appointment:"其他任职"}[m.role] || "任职类型未知";
+      return [m.programName, role, m.track === "pure" ? "纯数学" : "应用数学",
+        m.degree === "ms" ? "硕士" : "博士", m.delivery === "online" ? "线上" : "校内"].join(" · ");
+    }
+    return (row.disciplineId || advisor.id.split("__")[0]) === "cs" && advisor.citationObservedAt
+      ? "引用观测 " + advisor.citationObservedAt : "";
+  }
   function item(row) {
     const a = row.advisor,
       draft = state.drafts.get(a.id);
@@ -669,14 +684,7 @@ window.createWorkspace = function createWorkspace(ui) {
       ? `<label><input type="checkbox" aria-label="选择 ${esc(a.name)}" data-pick="${esc(a.id)}" ${selected.has(a.id) ? "checked" : ""} ${running ? "disabled" : ""}></label>
       ${draft?.version ? button("edit", "编辑草稿", running, a.id) : ""}
       <span>${esc(draft?.status)}</span>`
-      : discipline === "cs" && a.citationObservedAt ? `<span>引用观测 ${esc(a.citationObservedAt)}</span>` : "";
-    const micro = row.microelectronics;
-    const labels = micro && catalog.items.find((x) => x.id === "microelectronics")?.topicNames;
-    const tier = micro && {both:"主页与论文印证", direct:"页面证据", papers:"论文证据", label:"短标签"}[micro.tier];
-    const badge = micro ? `<span>${esc(tier)} · ${esc(micro.topics.map((x) => labels?.[x] || x).join("、"))}</span>` : "";
-    const m = row.math;
-    const role = {core:"核心教职", affiliate:"关联教职", emeritus:"荣休", other_appointment:"其他任职"}[m?.role] || "任职类型未知";
-    const program = m ? `<span>${esc(m.programName)} · ${esc(role)} · ${m.track === "pure" ? "纯数学" : "应用数学"} · ${m.degree === "ms" ? "硕士" : "博士"} · ${m.delivery === "online" ? "线上" : "校内"}</span>` : "";
+      : "";
     const score = Number.isFinite(row.matchScore)
       ? `<details class="v2-score">
       <summary>匹配 ${row.matchScore.toFixed(1)} 分 · 覆盖率 ${Math.round(row.coverage * 100)}%</summary>
@@ -696,7 +704,7 @@ window.createWorkspace = function createWorkspace(ui) {
         .join("")}
       <p>${esc(row.reason)}</p><p class="supporting">${esc(row.evidence)}</p></details>`
       : "";
-    return `<div class="v2-row"><div class="v2-meta">${subjectBadge}${meta}${badge}${program}</div>${renderAdvisor({ ...a, math: m, microelectronics: row.microelectronics, multiSource: row.multiSource })}${score}</div>`;
+    return `<div class="v2-row"><div class="v2-meta">${subjectBadge}${meta}</div>${renderAdvisor({ ...a, math: row.math, microelectronics: row.microelectronics, multiSource: row.multiSource })}${score}</div>`;
   }
   function html() {
     const sorts = [["name", "姓名"]];
