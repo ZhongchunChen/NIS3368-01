@@ -155,8 +155,14 @@ test("偏好只在可用范围生效，重排失败保留原匹配", async () =>
     await addFilter("modelOrganisms");
     await el("modelOrganisms").selectOption("小鼠");
     await el("preset").selectOption("facet");
+    assert.match(await el("direction").getAttribute("placeholder"), /生物/);
+    await el("direction").fill("");
+    await page.locator(".research-inputs summary").click();
+    await el("summary").fill("project summary only");
     await primary.click();
     await page.locator('[data-do="reorder"]:enabled').waitFor();
+    assert.equal(calls.at(-1).body.direction, "");
+    assert.equal(calls.at(-1).body.summary, "project summary only");
     assert.deepEqual(calls.at(-1).body.preferences.bio, {modelOrganisms:["小鼠"]});
     await page.evaluate(() => { location.hash = "#rank"; });
     await page.locator('[data-form="ai"]:not(:checked)').waitFor();

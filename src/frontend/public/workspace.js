@@ -162,11 +162,12 @@ window.createWorkspace = function createWorkspace(ui) {
     return "";
   }
   const hasResearch = () => Boolean(form.direction.trim() || form.summary.trim());
-  const researchExample = () => ({
+  const researchExamples = {
+    cs: "如计算机视觉",
     math: "如偏微分方程",
     microelectronics: "如模拟集成电路设计",
     bio: "如细胞生物学",
-  }[subject().id] || "如计算机视觉");
+  };
   function researchHint() {
     if (!activeWeights().semantic) return "研究契合权重为 0，本次只按其他条件评分。";
     return hasResearch() ? "可同时填写方向和摘要。请隐去个人信息。" : "研究方向和项目摘要至少填一项。";
@@ -176,9 +177,9 @@ window.createWorkspace = function createWorkspace(ui) {
     const input = section.querySelector('details[open] textarea') || section.querySelector("input");
     section.querySelector("[aria-invalid]")?.removeAttribute("aria-invalid");
     input.setAttribute("aria-invalid", "true");
-    section.querySelector("#research-hint").textContent = "请先填写研究方向或项目摘要。本次未消耗额度。";
+    section.querySelector("#research-hint").textContent = "请填方向或摘要。本次未消耗额度。";
     input.focus({preventScroll: true});
-    section.scrollIntoView({block: "center"});
+    section.scrollIntoView({block: "nearest"});
   }
   function weightHint() {
     const problem = weightProblem(true);
@@ -653,7 +654,7 @@ window.createWorkspace = function createWorkspace(ui) {
         ${form.ai ? `<div class="weight-controls v2-stack">
         <div class="research-inputs">
           <label>研究方向<input class="field" data-form="direction" maxlength="200" value="${esc(form.direction)}"
-            aria-describedby="research-hint" placeholder="${researchExample()}"></label>
+            aria-describedby="research-hint" placeholder="${researchExamples[form.discipline.length === 1 ? form.discipline[0] : ""] || "如机器学习、计算生物学"}"></label>
           <details ${form.summary ? "open" : ""}>
             <summary>项目摘要</summary>
             <textarea class="field" rows="4" data-form="summary" maxlength="4000" aria-label="项目摘要"
