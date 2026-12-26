@@ -451,6 +451,45 @@ def is_lab(url, label):
     )
 
 
+def appointment(r, names, day, title, status):
+    k = r["school_key"]
+    cfg = CONFIG[k]
+    url, source = r["official_profile"], r["source"]
+    school = names[k]
+    row = dict(
+        id=k + "-bio-" + hashlib.sha256(f"{k}|bio|{url}".encode()).hexdigest()[:20],
+        name=r["name"],
+        school_key=k,
+        school=school,
+        as_of=day,
+        official_profile=url,
+        discipline_codes=["bio"],
+        department=cfg[0],
+        country="US",
+        title=title,
+        role_group=classify_role(title),
+        scope_basis="official_directory_or_program",
+        roster_sources=[source],
+        profile_status=status,
+        official_topics=[],
+        subfields=[],
+        research_statements=[],
+        group=dict(links={}, lab_sources=[]),
+        publication_summary=dict(scope="profile_selection" if status == "read" else "directory_only", listed_count=None),
+        current_appointment=dict(
+            as_of=day,
+            source=source if title == r.get("listing_detail") else url,
+            title=title,
+            school=school,
+            method="faculty_directory",
+            status="listed",
+        ),
+    )
+    for t in r["directory_tags"]:
+        topic(row, t, source)
+    return row
+
+
 def parse(r, file, names):
     k = r["school_key"]
     cfg = CONFIG[k]
@@ -475,38 +514,7 @@ def parse(r, file, names):
         )
     ):
         title = r.get("listing_detail")
-    school = names[k]
-    row = dict(
-        id=k + "-bio-" + hashlib.sha256(f"{k}|bio|{url}".encode()).hexdigest()[:20],
-        name=r["name"],
-        school_key=k,
-        school=school,
-        as_of=day,
-        official_profile=url,
-        discipline_codes=["bio"],
-        department=cfg[0],
-        country="US",
-        title=title,
-        role_group=classify_role(title),
-        scope_basis="official_directory_or_program",
-        roster_sources=[source],
-        profile_status="read",
-        official_topics=[],
-        subfields=[],
-        research_statements=[],
-        group=dict(links={}, lab_sources=[]),
-        publication_summary=dict(scope="profile_selection", listed_count=None),
-        current_appointment=dict(
-            as_of=day,
-            source=source if title == r.get("listing_detail") else url,
-            title=title,
-            school=school,
-            method="faculty_directory",
-            status="listed",
-        ),
-    )
-    for t in r["directory_tags"]:
-        topic(row, t, source)
+    row = appointment(r, names, day, title, "read")
     if k == "illinois":
         for tag in s.select(
             '.field-name-field-dircore-research-areas a[href^="/research/areas/"]'

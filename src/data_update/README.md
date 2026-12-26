@@ -200,3 +200,10 @@ A total belongs to its provider. A split candidate needs at least two independen
 Install the dependencies from `requirements.txt` in a Python 3.10+ environment. Run `python -m unittest discover -s tests` from this directory before publishing. A cold collection can take tens of minutes. Store the output outside the source tree, keep keys in environment variables or private files, and verify the release before importing it. A fresh collection never seeds its faculty data from a past database. It may reuse HTTP responses and provider pages already collected during that same invocation.
 
 For a remaining DBLP gap, a differently spelled given name may be considered when the same school's current CSRankings entries share a personal URL and a valid ORCID or Scholar ID. A nickname or shared surname alone is insufficient. A second pass checks the returned PID against independent profile links, institutional text, author IDs or matching publications. The same PID cannot be newly assigned to multiple faculty. Inspect `refresh.secondary_dblp_identity` for the decision. Conflicting identifiers are flagged and cannot supply an OpenAlex total without additional work evidence.
+
+### UNC 生物学目录预览
+
+若导师主页返回 403，保留暂停标记。在 data_update 目录下运行
+`python -m biology.unc_preview <批次中的目录索引路径> <批次路径>/profiles/cache/unc <新输出路径>`。
+该命令只读取本地目录及缓存。姓名核验通过的主页可补充个人信息，其余记录标记为
+`directory_only`。预览单独导出，不写数据库，也不计入全量批次的主页覆盖率。
