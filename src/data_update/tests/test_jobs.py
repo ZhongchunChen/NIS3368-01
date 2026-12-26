@@ -209,6 +209,46 @@ class Jobs(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     jobs.load_bio(self.root)
 
+    def test_bio_sync_retains_only_failed_school(self):
+        pilot = self.root / "pilot"
+        full = self.root / "profiles/full"
+        directory = self.root / "directory-test"
+        test_bio.write_pilot_batch(pilot)
+        coverage = jobs.read(pilot / "coverage.json")
+        coverage.update(limit_per_school=None)
+        coverage["schools"][0].update(directory_unique=1, sample_limited=False)
+        writejson(pilot / "coverage.json", coverage)
+        test_bio.write_profiles_batch(full)
+        manifest = jobs.read(full / "manifest.json")
+        manifest["counts"]["uw"].update(downloaded=1, title=1, research_any=1)
+        writejson(full / "manifest.json", manifest)
+        writejson(directory / "report.json", {"uw": 1})
+        writejson(directory / "uw.jsonl", {})
+        writejson(self.root / "profiles/cache/uw/paused.txt", "HTTP 403")
+        person = jobs.read(full / "uw/faculty.jsonl")
+        person["name"] = "Retained Name"
+        papers = list(jobs.import_bio.read_jsonl(full / "uw/publications.jsonl"))
+        history = [[["snapshot", {"batches": [{"schools": ["uw"], "observed_on": "2026-12-01"}]}]],
+                   [person], papers, [{"url": None, "rotation_policy": None}]]
+        with patch.object(jobs, "RULES", {"uw"}), patch.object(jobs, "SOURCES", {"stanford"}), \
+                patch.object(jobs, "mysql", side_effect=lambda _: (["mysql"], {})) as mysql, \
+                patch.object(subprocess, "check_output") as query:
+            with self.assertRaises(ValueError):
+                jobs.validate("bio", self.root)
+            mysql.assert_not_called()
+            query.return_value = b""
+            with self.assertRaisesRegex(ValueError, "No previous"):
+                jobs.validate("bio", self.root, retain=True)
+            query.side_effect = [b"\n".join(json.dumps(row).encode() for row in group)
+                                 for group in history] * 2
+            data, audit = jobs.validate("bio", self.root, retain=True)
+            self.assertEqual(audit["retainedSchools"], ["uw"])
+            self.assertEqual(audit["schools"]["uw"]["attributions"], len(papers))
+            self.assertEqual(audit["rows"]["faculty"], 2)
+            self.assertIn("Retained Name", str(data))
+            self.assertIn("2026-12-01", str(data))
+            self.assertEqual(data, jobs.load_bio(self.root, retain=True))
+
     @unittest.skipUnless(os.getenv("MYSQL_TEST_COMMAND"), "requires disposable MySQL")
     def test_all_importers_same_database(self):
         command = json.loads(os.environ["MYSQL_TEST_COMMAND"])
