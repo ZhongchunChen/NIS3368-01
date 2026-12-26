@@ -31,7 +31,7 @@ async function run() {
     if (await cs.count()) await cs.check();
     await el('[data-form="ai"]').check();
     await el("#v2-search .primary:enabled").waitFor();
-    await el("[data-add-filter]").selectOption("direction");
+    await el('[data-form="direction"]').waitFor();
     await el('[data-form="direction"]').fill("robotics");
     await el("#v2-search .primary").click();
     await el(".v2-score").first().waitFor();

@@ -161,12 +161,31 @@ window.createWorkspace = function createWorkspace(ui) {
       return "研究权重跨过零值，候选范围会变化。请点击「开始匹配」重新搜索。";
     return "";
   }
+  const hasResearch = () => Boolean(form.direction.trim() || form.summary.trim());
+  const researchExample = () => ({
+    math: "如偏微分方程",
+    microelectronics: "如模拟集成电路设计",
+    bio: "如细胞生物学",
+  }[subject().id] || "如计算机视觉");
+  function researchHint() {
+    if (!activeWeights().semantic) return "研究契合权重为 0，本次只按其他条件评分。";
+    return hasResearch() ? "可同时填写方向和摘要。请隐去个人信息。" : "研究方向和项目摘要至少填一项。";
+  }
+  function promptForResearch() {
+    const section = main.querySelector(".research-inputs");
+    const input = section.querySelector('details[open] textarea') || section.querySelector("input");
+    section.querySelector("[aria-invalid]")?.removeAttribute("aria-invalid");
+    input.setAttribute("aria-invalid", "true");
+    section.querySelector("#research-hint").textContent = "请先填写研究方向或项目摘要。本次未消耗额度。";
+    input.focus({preventScroll: true});
+    section.scrollIntoView({block: "center"});
+  }
   function weightHint() {
     const problem = weightProblem(true);
     if (problem) return problem;
     const w = activeWeights();
     if (w.semantic === 0) return "按结构化条件评分，免费。调权只重排本次候选。";
-    if (!form.direction.trim() && !form.summary.trim()) return "在「添加筛选条件」中填写研究方向或项目摘要。";
+    if (!hasResearch()) return "请先填写研究方向或项目摘要。只按其他条件排序时，将研究契合调至 0。";
     if (w.school > w.semantic)
       return "院校偏好只影响候选内排序。必须包含指定院校时，请在上方「院校」筛选后重新匹配。";
     return "先按研究方向召回最多 100 位候选，再按偏好排序。免费调权不会增加候选。";
@@ -175,6 +194,14 @@ window.createWorkspace = function createWorkspace(ui) {
     const hint = main.querySelector("#v2-weight-hint");
     if (!hint) return;
     hint.textContent = weightHint();
+    const section = main.querySelector(".research-inputs");
+    const invalid = section.querySelector("[aria-invalid]");
+    if (!invalid || hasResearch() || !activeWeights().semantic) {
+      invalid?.removeAttribute("aria-invalid");
+      const note = section.querySelector("#research-hint");
+      const text = researchHint();
+      if (note.textContent !== text) note.textContent = text;
+    }
     main.querySelector('[data-do="reorder"]').disabled = loading || !result.matchId || !!weightProblem(true);
     main.querySelector("#v2-search .primary").disabled = loading || !!weightProblem(false);
   }
@@ -408,6 +435,10 @@ window.createWorkspace = function createWorkspace(ui) {
   }
 
   async function load(page = 1, action = "browse") {
+    if (action === "match" && activeWeights().semantic && !hasResearch()) {
+      promptForResearch();
+      return false;
+    }
     controller?.abort();
     controller = new AbortController();
     const { signal } = controller;
@@ -435,8 +466,6 @@ window.createWorkspace = function createWorkspace(ui) {
         if (!!p.degree !== !!p.entryYear || (form.first && form.first === form.other))
           throw Error("请同时填写学位和入学年，且首选、备选院校不能相同。");
         if (weightProblem(false)) throw Error(weightProblem(false));
-        if (activeWeights().semantic && !form.direction.trim() && !form.summary.trim())
-          throw Error("请在「添加筛选条件」中填写研究方向或项目摘要。");
         data = await api.personalize(
           {
             releaseId: catalog.releaseId,
@@ -551,8 +580,6 @@ window.createWorkspace = function createWorkspace(ui) {
       ["degree", "year", "strictAdmission"]);
     }
     if (!form.ai) return fields;
-    add("direction", "研究方向", () => `<label>研究方向<input class="field" data-form="direction" maxlength="200" value="${esc(form.direction)}"></label>`);
-    add("summary", "项目摘要", () => `<label>项目摘要<textarea class="field" data-form="summary" maxlength="4000">${esc(form.summary)}</textarea></label>`);
     if (schools.length > 1 && common("school")) {
       select("first", "首选院校", schools);
       select("other", "备选院校", schools);
@@ -590,7 +617,10 @@ window.createWorkspace = function createWorkspace(ui) {
       if (!Object.hasOwn(current.schools, form[item])) form[item] = "";
     }
     if (!current.fields.includes(form.field)) form.field = "";
-    if (!form.ai) form.strictAdmission = false;
+    if (!form.ai) {
+      form.strictAdmission = false;
+      form.direction = form.summary = "";
+    }
   }
 
   function filterList() {
@@ -617,10 +647,20 @@ window.createWorkspace = function createWorkspace(ui) {
         <fieldset class="discipline-list"><legend>学科</legend>
           ${catalog.items.map(d => `<label><input type="checkbox" data-form="discipline" value="${esc(d.id)}" ${form.discipline.includes(d.id) ? "checked" : ""}> ${esc(disciplineName(d))}</label>`).join("")}
         </fieldset>
-        <label>关键词<input type="search" maxlength="120" class="field" data-form="q" value="${esc(form.q)}" placeholder="导师、学校或研究主题"></label>
+        <label>${form.ai ? "关键词筛选（选填）" : "关键词"}<input type="search" maxlength="120" class="field" data-form="q" value="${esc(form.q)}" placeholder="导师、学校或研究主题"></label>
         ${filterList()}
         <label class="v2-toggle"><input type="checkbox" data-form="ai" ${catalog.matchingEnabled === false ? "disabled" : ""} ${form.ai ? "checked" : ""}> 启用 AI 搜索${catalog.matchingEnabled === false ? "（暂时停用）" : ""}</label>
         ${form.ai ? `<div class="weight-controls v2-stack">
+        <div class="research-inputs">
+          <label>研究方向<input class="field" data-form="direction" maxlength="200" value="${esc(form.direction)}"
+            aria-describedby="research-hint" placeholder="${researchExample()}"></label>
+          <details ${form.summary ? "open" : ""}>
+            <summary>项目摘要</summary>
+            <textarea class="field" rows="4" data-form="summary" maxlength="4000" aria-label="项目摘要"
+              aria-describedby="research-hint" placeholder="简述研究问题、方法或项目目标">${esc(form.summary)}</textarea>
+          </details>
+          <p id="research-hint" class="supporting muted" role="status">${esc(researchHint())}</p>
+        </div>
         ${control("preset", "权重预设", [
           ["balanced", "均衡"],
           ["research", "研究优先"],
@@ -904,8 +944,9 @@ window.createWorkspace = function createWorkspace(ui) {
     }
     if (previous) {
       reconcileFilters(previous);
-      result = empty();
+      if (key === "discipline" || result.matchId) result = empty();
       void load();
+      if (key === "ai" && form.ai) main.querySelector(".research-inputs")?.scrollIntoView({block: "nearest"});
       return;
     }
     if (form.ai) updateWeightControls();
