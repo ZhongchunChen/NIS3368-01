@@ -43,14 +43,17 @@ skinparam sequenceGroupBackgroundColor white
 skinparam sequenceGroupBorderColor black
 skinparam sequenceLifeLineBackgroundColor white
 skinparam sequenceLifeLineBorderColor black
-[调度与补跑] --> [CS]
-[调度与补跑] --> [数学]
-[调度与补跑] --> [微电子]
-[调度与补跑] --> [生物学]
+[按需执行与补跑] ..> [采集事件] : 联网任务每 60 秒上报
+[采集事件] ..> [管理中心概览] : 5 分钟无心跳提示中断
+[按需执行与补跑] --> [CS]
+[按需执行与补跑] --> [数学]
+[按需执行与补跑] --> [微电子]
+[按需执行与补跑] --> [生物学]
 [CS] --> [分科校验]
 [数学] --> [分科校验]
 [微电子] --> [分科校验]
 [生物学] --> [分科校验]
+[已发布学校记录] ..> [分科校验] : 受限学校沿用并标注
 [分科校验] --> [按学科事务入库] : 通过
 [分科校验] --> [保留待复核批次] : 异常
 [按学科事务入库] --> [快照]
@@ -59,6 +62,6 @@ skinparam sequenceLifeLineBorderColor black
 [快照] --> [统一目录]
 [已发布排名] --> [统一目录]
 [修订账本] --> [统一目录]
-[快照] --> [按授权同步向量]
-[修订账本] --> [按授权同步向量]
+[快照] --> [四科向量自动同步]
+[修订账本] --> [四科向量自动同步]
 @enduml

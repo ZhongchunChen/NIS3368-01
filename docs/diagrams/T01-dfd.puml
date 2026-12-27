@@ -52,13 +52,12 @@ rectangle "TB2 应用网络" {
  rectangle "P3 AI" as A
  database "DS3 Chroma" as V
 }
-rectangle "TB3 私网存储" {
+rectangle "TB3 内部存储" {
  database "DS1 MySQL" as D
  database "DS2 应用 Redis" as R
 }
 cloud "E2 模型服务" as M
-cloud "E3 人机验证" as H
-U --> N : F1 请求
+U --> N : F1 公网 HTTPS
 N --> U : F2 页面与响应头
 N --> B : F3 可信转发
 B --> D : F4 账号与目录
@@ -68,5 +67,5 @@ A --> D : F7 公开列
 A --> V : F8 向量
 A --> M : F9 脱敏输入
 M --> A : F10 回复
-B --> H : F11 验证
+B --> R : F11 本地图形验证码
 @enduml

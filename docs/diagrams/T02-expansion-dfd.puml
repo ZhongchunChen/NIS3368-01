@@ -43,11 +43,11 @@ skinparam sequenceGroupBackgroundColor white
 skinparam sequenceGroupBorderColor black
 skinparam sequenceLifeLineBackgroundColor white
 skinparam sequenceLifeLineBorderColor black
-actor "E4 VPN 管理员" as U
+actor "E4 授权管理员" as U
 cloud "E5 公开来源" as S
 cloud "E6 邮件服务及回执适配器" as X
 rectangle "TB4 管理网络" {
- rectangle "P4 管理网关" as N
+ rectangle "P4 管理网关\n127.0.0.1:8081" as N
  rectangle "P5 管理 API" as G
  database "DS4 管理会话" as V
 }
@@ -56,18 +56,18 @@ rectangle "TB2 后台任务" {
  rectangle "P7 邮件任务" as M
  database "DS5 采集卷" as F
 }
-rectangle "TB3 私网存储" {
+rectangle "TB3 内部存储" {
  database "DS1 MySQL" as D
  database "DS2 应用 Redis" as R
 }
-U --> N : F12 HTTPS
-N --> G : F13 会话与写请求
+U --> N : F12 SSH 隧道内 HTTPS
+N --> G : F13 密码与 TOTP\n会话与写请求
 G --> V : F14 会话
-G --> R : F15 受限吊销
-G --> D : F16 修订与审计
+G --> R : F15 受限吊销及配额读取
+G --> D : F16 账号、修订与审计
 S --> C : F17 来源
 C --> F : F18 校验批次
-C --> D : F19 快照与排名
+C --> D : F19 快照、排名与心跳
 M --> D : F20 发件箱与回执
 M --> X : F21 投递
 X ..> M : F22 可选签名回执

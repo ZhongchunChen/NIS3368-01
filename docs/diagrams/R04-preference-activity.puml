@@ -44,7 +44,12 @@ skinparam sequenceGroupBorderColor black
 skinparam sequenceLifeLineBackgroundColor white
 skinparam sequenceLifeLineBorderColor black
 start
-:选择学科，分开提交硬筛选与偏好;
+:选择学科，启用 AI 搜索;
+if (研究契合权重大于零且研究方向、项目摘要均为空？) then (是)
+ :保留列表并聚焦输入框，不请求匹配、不扣额度;
+ stop
+endif
+:分开提交硬筛选与偏好;
 :检查版本、学科能力和权重;
 if (筛选后超过 20,000 条？) then (是)
  :提示缩小范围;

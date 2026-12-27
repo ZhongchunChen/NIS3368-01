@@ -45,29 +45,29 @@ skinparam sequenceLifeLineBackgroundColor white
 skinparam sequenceLifeLineBorderColor black
 left to right direction
 actor 申请者 as U
-actor VPN管理员 as A
-node "Linux 应用主机" {
+actor 管理员 as A
+node "华为云 · 单台 Linux 主机" {
  node "jl-prod · 主站网络" {
-  node "Nginx 主站" as N
+  node "Nginx 主站网关" as N
   node "backend :8080" as B
   node "ai :8000\nChroma 卷" as I
   node "mail-worker" as M
-  node "data-update\n采集卷" as C
+  node "手动 data-update\n采集卷" as C
  }
  node "jl-ops · 管理网络" {
-  node "管理网关" as O
+  node "管理网关\n127.0.0.1:8081" as O
   node "admin :8080" as G
  }
-}
-node "私网存储 · TLS" {
+ node "内部存储网络 · TLS" {
  database "MySQL 8.4\njiaoliu / jl_management" as D
  database "应用 Redis 7" as R
  database "会话 Redis 7" as S
 }
-U --> N : WEB_IP:443
-A --> O : VPN_IP:443
-N --> B
-O --> G
+}
+U --> N : 公网 IP · HTTPS 443
+A --> O : 本地 SSH 端口转发
+N --> B : /api/v2
+O --> G : /ops/v1 · 密码与 TOTP
 B --> I
 I --> D
 B --> D

@@ -44,10 +44,10 @@ skinparam sequenceGroupBorderColor black
 skinparam sequenceLifeLineBackgroundColor white
 skinparam sequenceLifeLineBorderColor black
 left to right direction
-[主站前端] --> [主站网关]
+[主站前端] --> [主站网关] : 公网 HTTPS
 [主站网关] --> [Go 业务 API] : /api/v2
-[管理前端] --> [管理网关]
-[管理网关] --> [Go 管理 API] : /ops/v1
+[管理前端] --> [管理网关] : SSH 隧道内 HTTPS
+[管理网关] --> [Go 管理 API] : /ops/v1\n密码与 TOTP
 database MySQL as D
 database 应用Redis as R
 [Go 业务 API] --> R : 会话与结果
@@ -61,5 +61,5 @@ database 应用Redis as R
 [Go 管理 API] ..> R : 仅吊销
 [采集与排名任务] --> D : 导入角色
 [邮件 Worker] --> D : jl_mail
-[邮件 Worker] --> [投递服务]
+[邮件 Worker] --> [QQ 邮箱 SMTP]
 @enduml
