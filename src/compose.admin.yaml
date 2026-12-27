@@ -30,6 +30,9 @@ services:
       ADMIN_DSN: ${ADMIN_DSN:?set admin MySQL DSN}
       ADMIN_KEY: ${ADMIN_KEY:?set independent TOTP key}
       REVOCATION_REDIS_URL: ${REVOCATION_REDIS_URL:?set restricted Redis URL}
+      ADMIN_QUOTA_REDIS_URL: ${ADMIN_QUOTA_REDIS_URL:-}
+      AI_QUOTA_TIER1_DAILY: ${AI_QUOTA_TIER1_DAILY:-3}
+      AI_QUOTA_TIER2_DAILY: ${AI_QUOTA_TIER2_DAILY:-10}
       MAIL_KEYS: ${MAIL_KEYS:?set outbox encryption key}
       MAIL_DAILY_LIMIT: ${MAIL_DAILY_LIMIT:-500}
     healthcheck:

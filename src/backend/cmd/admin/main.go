@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +20,8 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/ops"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/private"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/repository"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/telemetry"
 )
 
@@ -47,6 +50,17 @@ func main() {
 	s.Origin = private.Origin("ADMIN_PUBLIC_ORIGIN").String()
 	s.Sessions = private.Redis("ADMIN_REDIS_URL")
 	s.Revocations = private.Redis("REVOCATION_REDIS_URL")
+	if os.Getenv("ADMIN_QUOTA_REDIS_URL") != "" {
+		// Separate read-only identity. Do not broaden the revocation ACL.
+		reader := private.Redis("ADMIN_QUOTA_REDIS_URL")
+		defer reader.Close()
+		loc, err := time.LoadLocation("Asia/Shanghai")
+		if err != nil {
+			log.Fatal("timezone unavailable")
+		}
+		s.Quota = service.NewQuotaService(repository.NewRedisQuotaStore(reader), loc,
+			dailyLimit("AI_QUOTA_TIER1_DAILY"), dailyLimit("AI_QUOTA_TIER2_DAILY"))
+	}
 	s.Queue, err = mailer.Load()
 	if err != nil {
 		log.Fatal(err)
@@ -74,6 +88,17 @@ func main() {
 		log.Fatal(err)
 	}
 	<-stopped
+}
+
+func dailyLimit(name string) int {
+	if os.Getenv(name) == "" {
+		return 0 // Use the same defaults as the main service.
+	}
+	n, err := strconv.Atoi(os.Getenv(name))
+	if err != nil || n < 1 {
+		log.Fatalf("invalid %s", name)
+	}
+	return n
 }
 
 // Never log raw database errors, which can include submitted values.

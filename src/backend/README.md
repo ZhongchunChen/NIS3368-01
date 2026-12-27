@@ -53,9 +53,20 @@
 | `GET/POST /ops/v1/rankings` | `ops` / `data` / `owner` | 查看排名版本与任务队列，TOTP 保护触发更新、发布或驳回待审榜单 |
 | `GET/POST /ops/v1/campus` | `ops` / `data` / `owner` | 检索并经 TOTP 审计维护高校认证邮箱域名白名单 `campus_domains` |
 | `POST /ops/v1/users`、`POST /ops/v1/status` | `support`(查) / `accounts` / `owner` | 精确查找用户、封禁/解封并同步吊销 Redis |
+| `POST /ops/v1/user-directory` | `owner` | 浏览未注销用户、分页筛选、查看脱敏详情和当日 AI 用量。列表与详情查询写入审计，检索词不进入 URL |
 | `GET/POST /ops/v1/tickets` | `support` / `owner` | 反馈工单认领、分类、内部备注、公开邮件回复、标记待修订及待核入站邮件归档 |
-| `GET/POST /ops/v1/mail-jobs`、`suppressions` | `ops` / `owner` | 邮件发件箱查看与提前重试、抑制名单解除 |
-| `GET /ops/v1/audit`、`GET/POST /ops/v1/accounts` | `audit` / `owner` | 多维审计检索、管理员角色调整与停用 |
+| `GET/POST /ops/v1/mail-jobs`、`suppressions` | `ops` / `owner` | 邮件发件箱查看与提前重试、移出邮箱黑名单 |
+| `GET /ops/v1/audit` | `audit` / `owner` | 多维审计检索 |
+| `GET/POST /ops/v1/accounts` | `owner` | 查看、新增、调整角色及停用管理员，写操作要求新的动态口令与操作原因 |
+
+#### 新增管理员
+
+系统所有者从「用户管理 → 管理员列表 → 新增管理员」填写账号、角色、12–72 字节密码、操作原因和本人新的动态口令。成功后仅显示一次设置密钥与 8 枚单次恢复码。新管理员在 Google Authenticator 中选择「输入设置密钥」，类型选择「基于时间」，并单独离线保管恢复码。首次开通与丢失密钥后的恢复见[管理身份、会话与恢复](docs/mail-admin.md)。
+
+#### 升级用户管理
+
+- 既有数据库由迁移账号执行 `GRANT SELECT(nickname) ON jiaoliu.users TO 'jl_admin';` 后即可查看和搜索昵称。未授权时列表保留其他字段和筛选条件。新库的 `database/roles.sql` 已包含该权限。
+- 当日用量为可选项。管理站的 `ADMIN_QUOTA_REDIS_URL` 需指向主站同一 Redis 库，使用独立账号，权限限于 `+get +ping %R~jiaoliu:quota:ai:*`。本地 Compose 可通过主站的 `QUOTA_READER_PASSWORD` 创建 `jl_quota_read`。管理站的 `AI_QUOTA_TIER1_DAILY`、`AI_QUOTA_TIER2_DAILY` 须与主站一致。若未配置只读连接或查询失败，详情仍展示配额等级，用量显示“暂不可用”。
 
 ---
 

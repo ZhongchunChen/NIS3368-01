@@ -40,7 +40,7 @@ GRANT SELECT,INSERT,UPDATE(disposition,sender,body) ON jiaoliu.inbound_receipts 
 GRANT SELECT,UPDATE(disposition) ON jiaoliu.inbound_receipts TO 'jl_admin';
 GRANT SELECT,INSERT,UPDATE ON jiaoliu.ops_metrics TO 'jl_api','jl_mail';
 GRANT SELECT ON jiaoliu.ops_metrics TO 'jl_admin';
-GRANT SELECT(id,public_id,email,email_verified_at,is_edu_verified,ai_quota_tier,status,deleted_at,token_version,created_at),
+GRANT SELECT(id,public_id,nickname,email,email_verified_at,is_edu_verified,ai_quota_tier,status,deleted_at,token_version,created_at),
  UPDATE(status,token_version) ON jiaoliu.users TO 'jl_admin';
 GRANT SELECT(id,email,email_verified_at,status,deleted_at) ON jiaoliu.users TO 'jl_mail';
 GRANT SELECT,INSERT,UPDATE ON jl_management.admin_accounts TO 'jl_admin';

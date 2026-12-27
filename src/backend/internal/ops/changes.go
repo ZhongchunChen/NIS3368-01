@@ -17,6 +17,7 @@ type change struct {
 	Revision                                       uint32
 	ResolveTicket                                  bool
 	Target, Action, Reason, Body, Code, Value      string
+	Password                                       string
 	Provider, Discipline, Mode                     string
 	Year                                           int
 }
@@ -39,6 +40,17 @@ func (s *Server) apply(tx *gorm.DB, v session, path string, in change, out map[s
 	case "accounts":
 		if in.Target == v.Name {
 			return "", "", denied
+		}
+		if in.Action == "create" {
+			if v.Role != "owner" || validateProvision(in.Target, in.Value, in.Password, in.Reason) != nil {
+				return "", "", denied
+			}
+			seed, codes, err := s.writeAdmin(tx, in.Target, in.Value, in.Password, false)
+			if err != nil {
+				return "", "", err
+			}
+			out["setupKey"], out["recoveryCodes"] = seed, codes
+			return "", in.Value, nil
 		}
 		var role string
 		if err := tx.Raw("SELECT role FROM jl_management.admin_accounts WHERE name=? AND enabled=1 FOR UPDATE", in.Target).Row().Scan(&role); err != nil {

@@ -24,6 +24,7 @@ import (
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/discipline"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/mailer"
+	"github.com/ZhongchunChen/NIS3368-01/backend/internal/service"
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/telemetry"
 )
 
@@ -34,6 +35,7 @@ type Server struct {
 	Key                   cipher.AEAD
 	Queue                 *mailer.Queue
 	Catalog               *discipline.Store
+	Quota                 *service.QuotaService
 	Origin                string
 }
 type account struct {
@@ -57,7 +59,7 @@ var permissions = map[string]string{
 	"ops":      "overview runtime mail-jobs suppressions rankings campus",
 	"data":     "overview corrections rankings advisors quality campus",
 	"audit":    "audit",
-	"owner":    "overview runtime users status tickets corrections mail-jobs suppressions rankings audit accounts advisors quality campus",
+	"owner":    "overview runtime users user-directory status tickets corrections mail-jobs suppressions rankings audit accounts advisors quality campus",
 }
 
 func allowed(role, permission string) bool {
@@ -73,55 +75,76 @@ type ProvisionError string
 
 func (e ProvisionError) Error() string { return string(e) }
 
-// Provision is CLI-only. Recovery invalidates sessions, old factors and codes.
-func (s *Server) Provision(name, role, password, reason string, recovering bool) (string, []string, error) {
+func validateProvision(name, role, password, reason string) error {
 	switch {
 	case !nameOK.MatchString(name):
-		return "", nil, ProvisionError("invalid administrator name")
+		return ProvisionError("invalid administrator name")
 	case permissions[role] == "":
-		return "", nil, ProvisionError("unknown administrator role")
+		return ProvisionError("unknown administrator role")
 	case password == "":
-		return "", nil, ProvisionError("empty password on stdin")
-	case len(password) < 12 || len(password) > 72:
-		return "", nil, ProvisionError("password must be 12-72 bytes")
+		return ProvisionError("empty password on stdin")
+	case len(password) < 12 || len(password) > 72 || strings.TrimSpace(password) == "":
+		return ProvisionError("password must be 12-72 bytes")
 	case strings.TrimSpace(reason) == "":
-		return "", nil, ProvisionError("reason required")
+		return ProvisionError("reason required")
 	}
+	return nil
+}
+
+// Provision is the CLI entry point. Recovery remains CLI-only.
+func (s *Server) Provision(name, role, password, reason string, recovering bool) (string, []string, error) {
+	if err := validateProvision(name, role, password, reason); err != nil {
+		return "", nil, err
+	}
+	var seed string
+	var codes []string
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		seed, codes, err = s.writeAdmin(tx, name, role, password, recovering)
+		if err != nil {
+			return err
+		}
+		action := "create"
+		if recovering {
+			action = "recover"
+		}
+		return audit(tx, "cli", name, action, reason, mailer.Random(16), "ok", "", role)
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	return seed, codes, nil
+}
+
+// The caller owns the transaction including the audit event. Only return the
+// setup material to the operator after that transaction commits.
+func (s *Server) writeAdmin(tx *gorm.DB, name, role, password string, recovering bool) (string, []string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
 	if err != nil {
 		return "", nil, err
 	}
 	raw, _ := hex.DecodeString(mailer.Random(20))
 	secret := s.Key.Seal(nil, nil, raw, []byte(name))
-	var codes []string
-	err = s.DB.Transaction(func(tx *gorm.DB) error {
-		action := "create"
-		if recovering {
-			action = "recover"
-			res := tx.Exec("UPDATE jl_management.admin_accounts SET secret=?,password_hash=?,last_step=0,version=version+1 WHERE name=? AND role=? AND enabled=1", secret, hash, name, role)
-			if res.Error != nil {
-				return res.Error
-			}
-			if res.RowsAffected != 1 {
-				return ProvisionError("no enabled administrator matches this name and role")
-			}
-			if err := tx.Exec("DELETE FROM jl_management.recovery_codes WHERE name=?", name).Error; err != nil {
-				return err
-			}
-		} else if err := tx.Exec("INSERT INTO jl_management.admin_accounts(name,role,password_hash,secret) VALUES(?,?,?,?)", name, role, hash, secret).Error; err != nil {
-			return err
+	if recovering {
+		res := tx.Exec("UPDATE jl_management.admin_accounts SET secret=?,password_hash=?,last_step=0,version=version+1 WHERE name=? AND role=? AND enabled=1", secret, hash, name, role)
+		if res.Error != nil {
+			return "", nil, res.Error
 		}
-		for range 8 {
-			code := mailer.Random(16)
-			if err := tx.Exec("INSERT INTO jl_management.recovery_codes VALUES(?,?)", name, mailer.Digest(code)).Error; err != nil {
-				return err
-			}
-			codes = append(codes, code)
+		if res.RowsAffected != 1 {
+			return "", nil, ProvisionError("no enabled administrator matches this name and role")
 		}
-		return audit(tx, "cli", name, action, reason, mailer.Random(16), "ok", "", role)
-	})
-	if err != nil {
+		if err := tx.Exec("DELETE FROM jl_management.recovery_codes WHERE name=?", name).Error; err != nil {
+			return "", nil, err
+		}
+	} else if err := tx.Exec("INSERT INTO jl_management.admin_accounts(name,role,password_hash,secret) VALUES(?,?,?,?)", name, role, hash, secret).Error; err != nil {
 		return "", nil, err
+	}
+	codes := make([]string, 8)
+	for i := range codes {
+		codes[i] = mailer.Random(16)
+		if err := tx.Exec("INSERT INTO jl_management.recovery_codes VALUES(?,?)", name, mailer.Digest(codes[i])).Error; err != nil {
+			return "", nil, err
+		}
 	}
 	return base32.StdEncoding.EncodeToString(raw), codes, nil
 }
@@ -217,7 +240,13 @@ func (s *Server) authenticate(r *http.Request) (session, string, error) {
 		return v, "", denied
 	}
 	key := sessionKey(c.Value)
-	raw, err := s.Sessions.GetEx(r.Context(), key, 15*time.Minute).Bytes()
+	var raw []byte
+	if r.Method == http.MethodGet && r.URL.Path == "/ops/v1/runtime" && r.URL.Query().Get("watch") == "1" {
+		// Background status checks must not extend an idle administrator's session.
+		raw, err = s.Sessions.Get(r.Context(), key).Bytes()
+	} else {
+		raw, err = s.Sessions.GetEx(r.Context(), key, 15*time.Minute).Bytes()
+	}
 	if err != nil || json.Unmarshal(raw, &v) != nil || time.Now().Unix() >= v.Until {
 		return v, key, denied
 	}

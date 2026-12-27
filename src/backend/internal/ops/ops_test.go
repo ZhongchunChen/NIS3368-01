@@ -98,7 +98,9 @@ func TestOperations(t *testing.T) {
 	}
 	req("POST", "session", login, 401)
 	req("POST", "users", data{"query": "anything"}, 403)
+	req("POST", "user-directory", data{}, 403)
 	check(json.Unmarshal(body, &v))
+	req("POST", "user-directory", data{"size": 999}, 400)
 	for _, path := range []string{"overview", "tickets", "audit", "suppressions", "mail-jobs", "accounts", "corrections"} {
 		result := req("GET", path, nil, 200)
 		if path == "overview" {
@@ -120,6 +122,10 @@ func TestOperations(t *testing.T) {
 	b := req("POST", "users", data{"query": email}, 200)
 	if strings.Contains(string(b), email) || !strings.Contains(string(b), id) {
 		t.Fatal("lookup masking")
+	}
+	b = req("POST", "user-directory", data{"query": email}, 200)
+	if strings.Contains(string(b), email) || !strings.Contains(string(b), id) {
+		t.Fatal("directory masking")
 	}
 	for _, action := range []string{"claim", "note", "reply", "resolve"} {
 		req("POST", "tickets", change{Target: ticket, Action: action, Body: "<b>test</b>"}, 200)

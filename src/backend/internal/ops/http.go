@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/httpguard"
@@ -138,6 +139,22 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		respond(w, value)
 		return
 	}
+	// Keep all directory searches out of URLs. Exact lookup stays a separate
+	// permission so other roles cannot enumerate accounts.
+	if path == "user-directory" && r.Method == "POST" {
+		var input directoryFilter
+		if !decode(r, &input) || !input.valid() {
+			fail(w, 400)
+			return
+		}
+		value, err := s.directory(db, v, input, id)
+		if err != nil {
+			fail(w, 503)
+			return
+		}
+		respond(w, value)
+		return
+	}
 	if path == "users" && r.Method == "POST" {
 		var input struct{ Query string }
 		if !decode(r, &input) {
@@ -155,6 +172,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	var in change
 	if r.Method != "POST" || !decode(r, &in) || len(in.Reason) > 255 || len(in.Target) > 255 || len(in.Action) > 40 {
 		fail(w, 400)
+		return
+	}
+	createAdmin := path == "accounts" && in.Action == "create"
+	if createAdmin && validateProvision(in.Target, in.Value, in.Password, in.Reason) != nil {
+		fail(w, http.StatusBadRequest)
 		return
 	}
 	high := path == "status" || path == "suppressions" || path == "accounts" || path == "rankings" || path == "advisors" || path == "campus"
@@ -181,12 +203,19 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return audit(tx, v.Name, in.Target, path+"."+in.Action, in.Reason, id, "ok", before, after)
 	})
 	if err != nil {
-		audit(db, v.Name, in.Target, path, "", id, "failed", "", "")
+		action := path
+		if createAdmin {
+			action = "accounts.create"
+		}
+		audit(db, v.Name, in.Target, action, "", id, "failed", "", "")
 		if errors.Is(err, staleReview) {
 			s.Catalog.Invalidate()
 		}
+		var dbErr *mysql.MySQLError
 		if errors.Is(err, denied) {
 			fail(w, 403)
+		} else if createAdmin && !(errors.As(err, &dbErr) && dbErr.Number == 1062) {
+			fail(w, 503)
 		} else if errors.Is(err, mailer.ErrLimit) {
 			fail(w, 429)
 		} else {

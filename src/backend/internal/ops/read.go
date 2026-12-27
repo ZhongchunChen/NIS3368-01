@@ -12,6 +12,9 @@ import (
 
 type data = map[string]any
 
+const campusSummarySQL = "SELECT school,COUNT(*) domains FROM campus_domains GROUP BY school ORDER BY school"
+const rankingSummarySQL = `SELECT status,COUNT(*) total,MAX(IF(status='pending',TIMESTAMPDIFF(SECOND,created_at,NOW()),0)) delay_seconds FROM ranking_update_jobs GROUP BY status`
+
 func rows(db *gorm.DB, query string, args ...any) ([]data, error) {
 	result := []data{}
 	err := db.Raw(query, args...).Scan(&result).Error
@@ -32,7 +35,7 @@ func (s *Server) read(db *gorm.DB, v session, path string, r *http.Request) (any
 	case "overview":
 		return s.overview(db, v, r)
 	case "accounts":
-		return rows(db, "SELECT name,role,enabled FROM jl_management.admin_accounts ORDER BY name LIMIT 50 OFFSET ?", offset)
+		return rows(db, "SELECT name,role,enabled,OCTET_LENGTH(secret)>0 AS totp_enabled FROM jl_management.admin_accounts ORDER BY name LIMIT 50 OFFSET ?", offset)
 	case "users":
 		// A lookup uses POST to keep email addresses out of URL logs.
 		return nil, denied
@@ -55,10 +58,15 @@ func (s *Server) read(db *gorm.DB, v session, path string, r *http.Request) (any
 		}
 		return rows(db, sql+" ORDER BY id DESC LIMIT 50 OFFSET ?", append(args, offset)...)
 	case "mail-jobs":
-		return rows(db, "SELECT id,template_type,masked,status,failure,attempts,next_attempt_at,expires_at FROM mail_outbox ORDER BY id DESC LIMIT 50 OFFSET ?", offset)
+		status := p.Get("status")
+		return rows(db, `SELECT id,template_type,masked,status,failure,attempts,next_attempt_at,expires_at
+ FROM mail_outbox WHERE (?='' OR status=?) ORDER BY id DESC LIMIT 50 OFFSET ?`, status, status, offset)
 	case "suppressions":
 		return rows(db, "SELECT masked,email_hash,reason,created_at FROM mail_suppressions WHERE released_at IS NULL ORDER BY created_at DESC LIMIT 50 OFFSET ?", offset)
 	case "campus":
+		if p.Get("summary") == "1" {
+			return rows(db, campusSummarySQL)
+		}
 		return s.readCampus(db, r, offset)
 	case "corrections":
 		st := strings.TrimSpace(p.Get("status"))
@@ -70,6 +78,9 @@ func (s *Server) read(db *gorm.DB, v session, path string, r *http.Request) (any
  FROM feedback_tickets f WHERE f.correction=1 AND (?='' OR f.status=?)
  ORDER BY f.updated_at DESC,f.id LIMIT 50 OFFSET ?`, st, st, offset)
 	case "rankings":
+		if p.Get("summary") == "1" {
+			return rows(db, rankingSummarySQL)
+		}
 		releases, err := rows(db, `SELECT release_id,provider,discipline_id,edition_year,subject_label,status,origin,row_count,
  CAST(diff_summary AS CHAR) diff_summary,observed_at,published_at,published_by
  FROM ranking_releases ORDER BY observed_at DESC,release_id DESC LIMIT 50 OFFSET ?`, offset)
@@ -139,7 +150,8 @@ var overviewSnapshotsSQL = map[string]string{
 }
 
 func (s *Server) overview(db *gorm.DB, v session, r *http.Request) (any, error) {
-	tickets, err := rows(db, "SELECT status,COUNT(*) total FROM feedback_tickets GROUP BY status")
+	tickets, err := rows(db, `SELECT status,COUNT(*) total FROM feedback_tickets
+ WHERE (?<>'support' OR assignee IS NULL OR assignee=?) GROUP BY status`, v.Role, v.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +164,7 @@ func (s *Server) overview(db *gorm.DB, v session, r *http.Request) (any, error) 
 	for name, sql := range map[string]string{
 		"mail":        `SELECT status,COUNT(*) total,MAX(IF(status='pending',TIMESTAMPDIFF(SECOND,created_at,NOW()),0)) delay_seconds FROM mail_outbox GROUP BY status`,
 		"suppressed":  "SELECT COUNT(*) total FROM mail_suppressions WHERE released_at IS NULL",
-		"campus":      "SELECT school,COUNT(*) domains FROM campus_domains GROUP BY school",
+		"campus":      campusSummarySQL,
 		"metrics":     "SELECT metric,amount,updated_at FROM ops_metrics WHERE day_key=CURDATE() ORDER BY metric",
 		"degradation": "SELECT ROUND(100*SUM(IF(metric='keywords',amount,0))/NULLIF(SUM(amount),0),2) percent_today FROM ops_metrics WHERE day_key=CURDATE() AND metric IN ('semantic','keywords')",
 	} {
