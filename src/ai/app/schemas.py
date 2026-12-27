@@ -66,7 +66,9 @@ class SyncVectorsRequest(StrictModel):
 
 
 class SyncVectorsResponse(StrictModel):
-    snapshot_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    # Full sync can report a content-addressed snapshot or a disabled worker.
+    # The optional request selector remains a CS calendar date.
+    snapshot_date: str = Field(..., pattern=r"^(?:\d{4}-\d{2}-\d{2}|[0-9a-f]{64}|disabled)$")
     total_faculty: int = Field(..., ge=0)
     upserted: int = Field(..., ge=0)
     skipped_unchanged: int = Field(..., ge=0)

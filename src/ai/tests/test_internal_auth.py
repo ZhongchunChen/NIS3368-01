@@ -196,13 +196,14 @@ def test_internal_drafts_and_stream_endpoints():
     assert "event: done" in stream_res.text
 
 
-def test_internal_sync_vectors_endpoint():
+@pytest.mark.parametrize("default_snapshot", ["2026-12-07", "ab" * 32, "disabled"])
+def test_internal_sync_vectors_endpoint(default_snapshot):
     from worker.sync_vectors import SyncSummary
 
     class _StubSyncService:
         def sync_once(self, snapshot_date=None):
             return SyncSummary(
-                snapshot_date=snapshot_date or "2026-12-07",
+                snapshot_date=snapshot_date or default_snapshot,
                 total_faculty=3,
                 upserted=3,
                 skipped_unchanged=0,
@@ -229,6 +230,15 @@ def test_internal_sync_vectors_endpoint():
     assert body["data"]["snapshot_date"] == "2026-12-07"
     assert body["data"]["upserted"] == 3
 
+    headers = {"X-Internal-Token": "sync-secret"}
+    full = client.post("/internal/v1/sync-vectors", headers=headers, json={})
+    assert full.status_code == 200
+    assert full.json()["data"]["snapshot_date"] == default_snapshot
+    if default_snapshot != "2026-12-07":
+        invalid = client.post(
+            "/internal/v1/sync-vectors", headers=headers, json={"snapshot_date": default_snapshot}
+        )
+        assert invalid.status_code == 400
 
 
 
