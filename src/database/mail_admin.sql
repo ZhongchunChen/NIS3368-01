@@ -53,9 +53,17 @@ CREATE TABLE IF NOT EXISTS mail_outbox (
 );
 CREATE TABLE IF NOT EXISTS mail_suppressions (
  email_hash CHAR(64) CHARACTER SET ascii PRIMARY KEY, masked VARCHAR(160) NOT NULL,
- reason ENUM('hard_bounce','complaint') NOT NULL, receipt_id BIGINT UNSIGNED NOT NULL,
+ -- Manual entries have no inbound receipt. Reserve receipt_id=0 for these.
+ reason ENUM('hard_bounce','complaint','manual') NOT NULL, receipt_id BIGINT UNSIGNED NOT NULL,
  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, released_at DATETIME, released_by VARCHAR(64)
 );
+SET @ddl = IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+ AND table_name='mail_suppressions' AND column_name='reason' AND column_type='enum(''hard_bounce'',''complaint'')'),
+ 'ALTER TABLE mail_suppressions MODIFY reason ENUM(''hard_bounce'',''complaint'',''manual'') NOT NULL, ALGORITHM=INSTANT',
+ 'SELECT 1');
+PREPARE migration FROM @ddl;
+EXECUTE migration;
+DEALLOCATE PREPARE migration;
 CREATE TABLE IF NOT EXISTS inbound_receipts (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, mailbox VARCHAR(100) NOT NULL, message_id VARCHAR(255) CHARACTER SET ascii NOT NULL,
  kind VARCHAR(32) NOT NULL, disposition VARCHAR(32) NOT NULL, sender VARCHAR(128), body TEXT,

@@ -27,6 +27,7 @@ var webhookReqIDOK = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 // validated sender at that gateway, never a client-supplied email header.
 type Event struct {
 	Kind, MessageID, Address, InReplyTo, AutoSubmitted, Precedence, Text string
+	EnhancedStatus                                                       string // Optional delivery status code from the gateway, e.g. 5.1.1.
 	References                                                           []string
 	Authenticated                                                        bool
 }
@@ -154,8 +155,13 @@ func (e Event) apply(tx *gorm.DB) error {
 			return tx.Exec("UPDATE inbound_receipts SET disposition='review',sender=? WHERE id=?", e.Address, rid).Error
 		}
 		status := "bounced"
+		failure := e.Kind
 		switch e.Kind {
 		case "hard_bounce", "complaint":
+			if e.Kind == "hard_bounce" && strings.TrimSpace(e.EnhancedStatus) == "5.1.1" {
+				failure = "mailbox_not_found"
+				break
+			}
 			if e.Kind == "complaint" {
 				status = "complaint"
 			}
@@ -169,7 +175,7 @@ func (e Event) apply(tx *gorm.DB) error {
 			status = "sent"
 		}
 		if err := tx.Exec(`UPDATE mail_outbox SET status=?,failure=?,lease_until=NULL,payload_ciphertext=IF(?='pending',payload_ciphertext,NULL)
- WHERE id=? AND (status IN ('sending','unknown') OR (status='sent' AND ? IN ('bounced','complaint')))`, status, e.Kind, status, j.ID, status).Error; err != nil {
+ WHERE id=? AND (status IN ('sending','unknown') OR (status='sent' AND ? IN ('bounced','complaint')))`, status, failure, status, j.ID, status).Error; err != nil {
 			return err
 		}
 	}

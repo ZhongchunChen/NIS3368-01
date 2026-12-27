@@ -1,6 +1,7 @@
 package mailer_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/hmac"
@@ -9,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -111,6 +113,14 @@ func TestActionLifecycle(t *testing.T) {
 			t.Fatalf("receipt status %d", rec.Code)
 		}
 	}
+	missing := mailer.Event{MessageID: mailer.Random(8), Address: u.Email, Kind: "hard_bounce", EnhancedStatus: "5.1.1", InReplyTo: mid}
+	event(missing)
+	var matches int
+	check(db.Raw(`SELECT COUNT(*) FROM mail_outbox o WHERE provider_msg_id=? AND status='bounced' AND failure='mailbox_not_found'
+ AND NOT EXISTS (SELECT 1 FROM mail_suppressions WHERE email_hash=o.recipient_hash)`, mid).Row().Scan(&matches))
+	if matches != 1 {
+		t.Fatal("missing mailbox receipt must not suppress future delivery")
+	}
 	bounce := mailer.Event{MessageID: mailer.Random(8), Address: u.Email, Kind: "hard_bounce", InReplyTo: mid}
 	event(bounce)
 	event(bounce)
@@ -185,9 +195,42 @@ func TestResendExpiryAndDeletion(t *testing.T) {
 	}
 }
 
-type refused struct{}
+func rejectingSMTP(t *testing.T, reply string) mailer.SMTP {
+	t.Helper()
+	s, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	go func() {
+		conn, err := s.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(3 * time.Second))
+		fmt.Fprint(conn, "220 example.test\r\n")
+		in := bufio.NewScanner(conn)
+		for in.Scan() {
+			if strings.HasPrefix(in.Text(), "RCPT TO:") {
+				fmt.Fprint(conn, reply+"\r\n")
+				return
+			}
+			fmt.Fprint(conn, "250 OK\r\n")
+		}
+	}()
+	return mailer.SMTP{Addr: s.Addr().String(), Local: true}
+}
 
-func (refused) Send(context.Context, mailer.Message) string { return "hard_bounce" }
+func TestSMTPRecipientStatus(t *testing.T) {
+	for reply, want := range map[string]string{"550 5.1.1 No such user": "mailbox_not_found", "550 5.1.1": "mailbox_not_found", "550 5.1.10 Other": "rejected", "450 4.2.0 Busy": "temporary"} {
+		s := rejectingSMTP(t, reply)
+		if got := s.Send(t.Context(), mailer.Message{From: "from@example.test", To: "to@example.test"}); got != want {
+			t.Errorf("%s: got %s, want %s", reply, got, want)
+		}
+	}
+}
+
 func TestSMTPRefusal(t *testing.T) {
 	if os.Getenv("OPS_DISPOSABLE") != "1" {
 		t.Skip("requires disposable MySQL")
@@ -197,7 +240,7 @@ func TestSMTPRefusal(t *testing.T) {
 	app := private.DB("TEST_APP_DSN")
 	repo := repository.NewUserRepository(app)
 	repo.Queue = q
-	w := mailer.Worker{Queue: q, DB: private.DB("MAIL_DSN"), Provider: refused{}, Domain: "example.test"}
+	w := mailer.Worker{Queue: q, DB: private.DB("MAIL_DSN"), Provider: rejectingSMTP(t, "550 5.1.1 No such user"), Domain: "example.test"}
 	u := &model.User{PublicID: mailer.Random(16), Email: mailer.Random(8) + "@example.test", PasswordHash: "unused"}
 	if err := app.Create(u).Error; err != nil {
 		t.Fatal(err)
@@ -209,10 +252,10 @@ func TestSMTPRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	err := w.DB.Raw(`SELECT COUNT(*) FROM mail_outbox o JOIN mail_suppressions s ON s.email_hash=o.recipient_hash
- WHERE o.user_id=? AND o.status='bounced' AND o.payload_ciphertext IS NULL AND s.reason='hard_bounce'`, u.ID).Row().Scan(&n)
+	err := w.DB.Raw(`SELECT COUNT(*) FROM mail_outbox o LEFT JOIN mail_suppressions s ON s.email_hash=o.recipient_hash
+ WHERE o.user_id=? AND o.status='bounced' AND o.failure='mailbox_not_found' AND o.payload_ciphertext IS NULL AND s.email_hash IS NULL`, u.ID).Row().Scan(&n)
 	if err != nil || n != 1 {
-		t.Fatal("SMTP hard bounce", err, n)
+		t.Fatal("missing mailbox should only mark this message as bounced", err, n)
 	}
 }
 
