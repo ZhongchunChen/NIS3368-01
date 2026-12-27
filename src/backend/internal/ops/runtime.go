@@ -54,8 +54,40 @@ func optionalRows(db *gorm.DB, query string) ([]data, error) {
 	return items, err
 }
 
+// A heartbeat is evidence of liveness only for its own active batch. It
+// cannot override a final event or displace the last 40 phase changes.
+const collectionHistorySQL = `SELECT discipline_id,batch,phase,scheduled,created_at
+ FROM ops_collection_events WHERE phase <> 'heartbeat' ORDER BY id DESC LIMIT 40`
+
+const latestCollectionSQL = `WITH recent AS (
+ SELECT e.discipline_id,e.batch,e.phase,e.created_at,
+   TIMESTAMPDIFF(SECOND,COALESCE((
+     SELECT h.created_at FROM ops_collection_events h
+     WHERE e.phase='collecting' AND h.discipline_id=e.discipline_id AND h.batch=e.batch
+       AND h.scheduled=e.scheduled AND h.id>e.id AND h.phase='heartbeat'
+     ORDER BY h.id DESC LIMIT 1),e.created_at),NOW()) age_seconds
+ FROM ops_collection_events e JOIN (
+   SELECT MAX(id) id FROM ops_collection_events WHERE phase <> 'heartbeat' GROUP BY discipline_id
+ ) last_seen USING(id)
+)
+SELECT discipline_id,batch,created_at,age_seconds,
+ IF(phase='collecting' AND age_seconds>=300,'collection_interrupted',phase) phase,
+ phase='collecting' AS watching
+FROM recent ORDER BY discipline_id`
+
 func (s *Server) runtime(db *gorm.DB, r *http.Request) (any, error) {
 	ctx := r.Context()
+	out := data{}
+	for name, query := range map[string]string{"collection": collectionHistorySQL, "latest": latestCollectionSQL} {
+		items, err := rows(db, query)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = items
+	}
+	if r.URL.Query().Get("watch") == "1" {
+		return out, nil
+	}
 	services := []traffic{}
 	if err := db.Raw(`SELECT service,SUM(requests) requests,SUM(client_errors) client_errors,SUM(server_errors) server_errors,
    ROUND(SUM(elapsed_ms)/NULLIF(SUM(requests),0),1) mean_ms,
@@ -73,7 +105,9 @@ func (s *Server) runtime(db *gorm.DB, r *http.Request) (any, error) {
 			services[i].Availability = 100
 		}
 	}
-	out := data{"services": services, "sessions": s.Sessions.Ping(ctx).Err() == nil, "revocations": s.Revocations.Ping(ctx).Err() == nil}
+	out["services"] = services
+	out["sessions"] = s.Sessions.Ping(ctx).Err() == nil
+	out["revocations"] = s.Revocations.Ping(ctx).Err() == nil
 	for name, query := range map[string]string{
 		"trend": `SELECT FROM_UNIXTIME((bucket DIV 3600)*3600) hour_start,service,SUM(requests) requests,
     SUM(client_errors) client_errors,SUM(server_errors) server_errors, ROUND(SUM(elapsed_ms)/NULLIF(SUM(requests),0),1) mean_ms
@@ -85,10 +119,7 @@ func (s *Server) runtime(db *gorm.DB, r *http.Request) (any, error) {
     SUM(IF(metric='structured',amount,0)) structured,
     ROUND(100*SUM(IF(metric='keywords',amount,0))/NULLIF(SUM(IF(metric IN ('semantic','keywords'),amount,0)),0),1) fallback_percent FROM ops_metrics
     WHERE metric IN ('semantic','keywords','structured') AND day_key>=CURDATE()-INTERVAL 6 DAY GROUP BY day_key ORDER BY day_key DESC`,
-		"mail":       `SELECT status,COUNT(*) total,MAX(IF(status='pending',TIMESTAMPDIFF(SECOND,created_at,NOW()),0)) delay_seconds FROM mail_outbox GROUP BY status`,
-		"collection": `SELECT discipline_id,batch,phase,scheduled,created_at FROM ops_collection_events ORDER BY id DESC LIMIT 40`,
-		"latest": `SELECT e.discipline_id,e.phase,e.created_at, TIMESTAMPDIFF(SECOND,e.created_at,NOW()) age_seconds
-    FROM ops_collection_events e JOIN (SELECT MAX(id) id FROM ops_collection_events GROUP BY discipline_id) last_seen USING(id) ORDER BY discipline_id`,
+		"mail": `SELECT status,COUNT(*) total,MAX(IF(status='pending',TIMESTAMPDIFF(SECOND,created_at,NOW()),0)) delay_seconds FROM mail_outbox GROUP BY status`,
 	} {
 		items, err := rows(db, query)
 		if err != nil {

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from threading import Event, enumerate as threads
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -22,6 +23,59 @@ class Jobs(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.config = dict(data_parent=self.root, timezone="Asia/Shanghai")
+
+    def test_collection_heartbeat_is_scoped_to_online_batch(self):
+        seen = Event()
+
+        def write(subject, batch, phase, cycle):
+            if phase == "heartbeat":
+                seen.set()
+
+        with patch.dict(os.environ, COLLECTION_METRICS="true"), \
+                patch.object(jobs, "HEARTBEAT_SECONDS", .01), \
+                patch.object(jobs, "record_event", side_effect=write) as events, \
+                patch.object(jobs, "collect", side_effect=lambda *_: self.assertTrue(seen.wait(2))), \
+                patch.object(jobs, "validate", return_value=(1, {})), patch.object(jobs, "publish"):
+            jobs.job(self.config, "math", "run")
+        batch = jobs.read(self.root / "jobs/math/manual.json")["batch"]
+        self.assertTrue(all(c.args[:2] == ("math", batch) for c in events.call_args_list))
+        phases = [c.args[2] for c in events.call_args_list]
+        self.assertEqual(phases[0], "collecting")
+        self.assertEqual(set(phases[1:-3]), {"heartbeat"})
+        self.assertEqual(phases[-3:], ["collected", "pending", "imported"])
+        self.assertFalse(any(t.name == "math-heartbeat" for t in threads()))
+
+    def test_scheduled_cs_stops_heartbeat_before_failure(self):
+        seen = Event()
+
+        def crawl(_, on_start):
+            on_start("cs-test")
+            self.assertTrue(seen.wait(2))
+            raise OSError("interrupted")
+
+        def write(subject, batch, phase, cycle):
+            if phase == "heartbeat":
+                seen.set()
+            if phase == "collection_failed":
+                self.assertFalse(any(t.name == "cs-heartbeat" for t in threads()))
+
+        with patch.dict(os.environ, COLLECTION_METRICS="true"), \
+                patch.object(jobs, "HEARTBEAT_SECONDS", .01), \
+                patch.object(jobs, "record_event", side_effect=write) as events, \
+                patch.object(update_database, "run", side_effect=crawl), self.assertRaises(OSError):
+            update_database.update(dict(self.config, history_dir=self.root), cycle="2026-12-26")
+        self.assertEqual(events.call_args.args, ("cs", "cs-test", "collection_failed", "2026-12-26"))
+
+    def test_interrupted_batch_cannot_be_imported(self):
+        with patch.object(jobs, "collect", side_effect=KeyboardInterrupt()), \
+                patch.object(jobs, "record_event") as events, patch.object(jobs, "publish") as publish:
+            with self.assertRaises(KeyboardInterrupt):
+                jobs.job(self.config, "cs", "run")
+            self.assertEqual(events.call_args.args[2], "collection_interrupted")
+            self.assertEqual(jobs.read(self.root / "jobs/cs/manual.json")["phase"], "collection_interrupted")
+            with self.assertRaisesRegex(ValueError, "No completed"):
+                jobs.job(self.config, "cs", "sync")
+            publish.assert_not_called()
 
     def test_events_dont_connect_during_offline_runs_or_interrupt_collection(self):
         with patch.dict(os.environ, COLLECTION_METRICS="true", MYSQL_PASSWORD="disposable"), \

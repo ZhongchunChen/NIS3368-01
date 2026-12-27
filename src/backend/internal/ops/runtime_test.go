@@ -10,6 +10,58 @@ import (
 	"github.com/ZhongchunChen/NIS3368-01/backend/internal/telemetry"
 )
 
+func TestCollectionHeartbeat(t *testing.T) {
+	if os.Getenv("OPS_DISPOSABLE") != "1" || os.Getenv("TEST_MYSQL_DSN") == "" {
+		t.Skip("requires disposable MySQL with collection event fixtures")
+	}
+	tx := private.DB("TEST_MYSQL_DSN").Begin()
+	defer tx.Rollback()
+	// A pulse from another batch, an old attempt or a finished run must not
+	// promote a dead job back to collecting.
+	if err := tx.Exec(`INSERT INTO ops_collection_events(discipline_id,batch,phase,scheduled,created_at) VALUES
+ ('cs','a','collecting',0,NOW()-INTERVAL 3 HOUR),
+ ('cs','a','heartbeat',0,NOW()-INTERVAL 5 MINUTE),
+ ('cs','old','heartbeat',0,NOW()),
+ ('math','b','collecting',1,NOW()-INTERVAL 3 HOUR),
+ ('math','b','heartbeat',1,NOW()),
+ ('bio','c','collecting',0,NOW()-INTERVAL 3 HOUR),
+ ('bio','c','imported',0,NOW()-INTERVAL 2 HOUR),
+ ('bio','c','heartbeat',0,NOW()),
+ ('microelectronics','d','collecting',0,NOW()-INTERVAL 1 HOUR)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	current := func(subject, want string) {
+		t.Helper()
+		items, err := rows(tx, latestCollectionSQL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range items {
+			if row["discipline_id"] == subject && row["phase"] == want {
+				return
+			}
+		}
+		t.Fatalf("wanted %s %s, got %v", subject, want, items)
+	}
+	current("cs", "collection_interrupted")
+	current("math", "collecting")
+	current("bio", "imported")
+	current("microelectronics", "collection_interrupted")
+	if err := tx.Exec("INSERT INTO ops_collection_events(discipline_id,batch,phase,scheduled) VALUES('cs','a','heartbeat',0)").Error; err != nil {
+		t.Fatal(err)
+	}
+	current("cs", "collecting")
+	history, err := rows(tx, collectionHistorySQL)
+	if err != nil || len(history) < 5 {
+		t.Fatal(err, history)
+	}
+	for _, row := range history {
+		if row["phase"] == "heartbeat" {
+			t.Fatal("pulse in event history")
+		}
+	}
+}
+
 func TestLatencyBounds(t *testing.T) {
 	for _, v := range []struct {
 		count int64

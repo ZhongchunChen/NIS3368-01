@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import time
+from contextlib import ExitStack
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -88,17 +89,23 @@ def update(config, *, cycle=None, sync_only=False, force=False):
         if cycle and state.get("completed_cycle", "") >= cycle:
             return
 
+        started = None
+
         def record_start(version):
+            nonlocal started
             state["pending"] = {"cycle": cycle, "version": version}
             writejson(journal, state)
-
+            started = version
             jobs.record_event("cs", version, "collecting", cycle)
+            monitors.enter_context(jobs.collection_heartbeat("cs", version, cycle))
 
         try:
-            result = run(config, on_start=record_start)
-        except Exception:
-            if state.get("pending"):
-                jobs.record_event("cs", state["pending"]["version"], "collection_failed", cycle)
+            with ExitStack() as monitors:
+                result = run(config, on_start=record_start)
+        except (Exception, KeyboardInterrupt, SystemExit) as exc:
+            if started:
+                phase = "collection_failed" if isinstance(exc, Exception) else "collection_interrupted"
+                jobs.record_event("cs", started, phase, cycle)
             raise
         release = Path(result["release"])
         monitored_merge(release, cycle)

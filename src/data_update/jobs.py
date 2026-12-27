@@ -7,9 +7,11 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
 from types import SimpleNamespace
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -197,8 +199,9 @@ def mysql(subject):
     return command, {**os.environ, "MYSQL_PWD": password}
 
 
-_PHASES = {"collecting", "collected", "collection_failed", "invalid", "pending",
-           "import_failed", "imported"}
+HEARTBEAT_SECONDS = 60
+_INCOMPLETE = {"collecting", "collection_failed", "collection_interrupted"}
+_PHASES = _INCOMPLETE | {"heartbeat", "collected", "invalid", "pending", "import_failed", "imported"}
 
 
 def record_event(subject, batch, phase, scheduled):
@@ -218,6 +221,32 @@ def record_event(subject, batch, phase, scheduled):
                        stderr=subprocess.DEVNULL, check=True, timeout=5)
     except (KeyError, OSError, subprocess.SubprocessError):
         LOG.warning("collection telemetry unavailable for %s", subject)
+
+
+@contextmanager
+def collection_heartbeat(subject, batch, scheduled, *, online=True):
+    """Keep long crawls visible. Always finish the last write before the next phase."""
+    if not online or os.getenv("COLLECTION_METRICS", "").lower() != "true":
+        yield
+        return
+    stopped = Event()
+
+    def pulse():
+        while not stopped.wait(HEARTBEAT_SECONDS):
+            record_event(subject, batch, "heartbeat", scheduled)
+
+    thread = Thread(target=pulse, name=f"{subject}-heartbeat", daemon=True)
+    try:
+        thread.start()
+    except RuntimeError:
+        LOG.warning("could not start collection heartbeat for %s", subject)
+        yield
+        return
+    try:
+        yield
+    finally:
+        stopped.set()
+        thread.join()
 
 
 def publish(subject, data):
@@ -264,7 +293,7 @@ def job(config, subject, action, *, cycle=None, interval=1, pending_only=False):
 
         if action == "resume":
             require(subject in ("microelectronics", "bio") and not cycle
-                    and state.get("phase") in ("collecting", "collection_failed")
+                    and state.get("phase") in _INCOMPLETE
                     and re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{8}", state.get("batch", "")),
                     "Expected an interrupted manual microelectronics or biology batch")
             root = base / state["batch"]
@@ -280,20 +309,21 @@ def job(config, subject, action, *, cycle=None, interval=1, pending_only=False):
             checkpoint()
             LOG.info("%s collecting in %s", subject, root)
             try:
-                if action == "resume" and subject == "bio":
-                    collect_bio(root, resume=True)
-                elif action == "resume":
-                    discipline.run(config, root / "export", CODE / "microelectronics_sources.json", resume=True)
-                else:
-                    collect(config, subject, root)
-            except Exception:
-                state["phase"] = "collection_failed"
+                with collection_heartbeat(subject, state["batch"], cycle, online=action == "run"):
+                    if action == "resume" and subject == "bio":
+                        collect_bio(root, resume=True)
+                    elif action == "resume":
+                        discipline.run(config, root / "export", CODE / "microelectronics_sources.json", resume=True)
+                    else:
+                        collect(config, subject, root)
+            except (Exception, KeyboardInterrupt, SystemExit) as exc:
+                state["phase"] = "collection_failed" if isinstance(exc, Exception) else "collection_interrupted"
                 checkpoint()
                 raise
             state["phase"] = "collected"
             checkpoint()
         else:
-            require(state and state["phase"] not in ("collecting", "collection_failed"),
+            require(state and state["phase"] not in _INCOMPLETE,
                     f"No completed {subject} batch in {journal}")
             root = base / state["batch"]
             require(root.resolve().parent == base.resolve() and not root.is_symlink(), "Invalid batch path")
