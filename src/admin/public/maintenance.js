@@ -15,22 +15,12 @@ const maintenance = (() => {
     revision_conflict:"来源变更与人工值冲突", revision_orphan:"人工修订对应任职缺失或迁校",
     history_unavailable:"历史数据不可读"
   };
-  const names = Object.freeze({quality:"数据质量", advisors:"导师修订", corrections:"修订线索", rankings:"学科排名", campus:"校园域名"});
   let knownSchools = {};
 
-  const sections = role => role==="ops" ? ["rankings","campus"] : Object.keys(names);
-  const tabs = () => '<div class="tools sections">'+sections(session.Role).map(k=>
-    `<button data-page="${k}" ${k===page?'aria-current="page"':""}>${names[k]}</button>`).join("")+"</div>";
   const options = (list, current) => Object.entries(list).map(([k,v])=>
     `<option value="${esc(k)}" ${k===current?"selected":""}>${esc(v)}</option>`).join("");
 
   function search(currentPage = "advisors") {
-    if (currentPage === "corrections") {
-      const ticketStates = {open:"待处理", processing:"处理中", waiting:"待用户回复", resolved:"已解决"};
-      return `<form id="search">
-        <label>处理状态 <select name="status"><option value="">全部线索</option>${options(ticketStates, filters.status)}</select></label>
-        <button class="primary">筛选</button></form>`;
-    }
     if (currentPage === "campus") {
       return `<form id="search">
         <label>检索域名或学校 <input type="search" name="q" maxlength="160" placeholder="如 sjtu.edu.cn 或 上海交通大学" value="${esc(filters.q||"")}"></label>
@@ -67,7 +57,7 @@ const maintenance = (() => {
     if (!Array.isArray(data.scores) || !data.scores.length) return "";
     const ov = data.overall || {};
     const banner = `<section class="panel ${ov.critical_alerts>0?"alert":""}">
-      <div class="tools" style="justify-content:space-between">
+      <div class="tools spread">
         <div><strong>全站数据质量综合评分 · ${esc(ov.score ?? 0)} 分（等级 ${esc(ov.grade || "N/A")}）</strong>
           <small>已启用学科 ${esc(ov.active_disciplines ?? 0)} 个 · 在库任职 ${esc(ov.total_appointments ?? 0)} 条 · 严重异常 ${esc(ov.critical_alerts ?? 0)} 项 · 告警 ${esc(ov.warning_alerts ?? 0)} 项 · 提示 ${esc(ov.info_alerts ?? 0)} 项</small></div>
       </div></section>`;
@@ -76,7 +66,7 @@ const maintenance = (() => {
         ? `（治理提升 +${(s.governed_completeness - s.raw_completeness).toFixed(1)}）` : "";
       const gradeClass = s.grade === "A" ? "grade-a" : s.grade === "B" ? "grade-b" : s.grade === "C" ? "grade-c" : "grade-d";
       return `<section class="panel">
-        <div class="tools" style="justify-content:space-between">
+        <div class="tools spread">
           <span>${esc(subjects[s.discipline_id] || s.discipline_id)}</span>
           <span class="badge ${gradeClass}">${esc(s.grade)} · ${esc(s.score)}</span>
         </div>
@@ -243,5 +233,5 @@ const maintenance = (() => {
       finally{submit.disabled=false;delete form.dataset.busy;}
     };
   }
-  return {names,sections,tabs,search,quality,listing,campus,campusForm,campusDelete,inspect};
+  return {search,quality,listing,campus,campusForm,campusDelete,inspect};
 })();

@@ -52,9 +52,10 @@ test("TLS admin, mailbox confirmation, feedback isolation and reset", {skip:env.
     await ops.fill('[name="Password"]',env.TEST_OPERATOR_PASSWORD);
     await ops.fill('[name="Code"]',env.TEST_OPERATOR_CODE);
     await ops.getByText("登录",{exact:true}).click();
-    await ops.getByText("学科目录").waitFor();
+    await ops.getByText("学科数据概况").waitFor();
     assert((await ctx.cookies(admin)).some(c=>c.name==="__Host-admin"&&c.httpOnly&&c.secure));
     assert(!(await ctx.cookies(app)).some(c=>c.name==="__Host-admin"));
+    await ops.click('[data-page="maintenance"]');
     await ops.click('[data-page="tickets"]');
     const act = action=>ops.click(`[data-target="${ticket.id}"][data-action="${action}"]`);
     await act("claim");
